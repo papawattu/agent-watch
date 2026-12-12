@@ -800,3 +800,31 @@ func TestAgentAlertShown(t *testing.T) {
 	h := newWith(t, f, 200, 30)
 	h.has("busy (stalled 25m)")
 }
+
+// D149: while an action is under way, a spinner turns beside it on the crumbs line; it stops
+// when the action reports.
+func TestSpinnerWhileDoing(t *testing.T) {
+	f := fixture()
+	hs := &harness{t: t, f: f, now: t0, w: 120, h: 20}
+	hs.a = New(f, Options{Now: func() time.Time { return hs.now }, Version: "test", Spin: time.Millisecond})
+	hs.send(tea.WindowSizeMsg{Width: 120, Height: 20})
+	hs.run(hs.a.Init())
+	hs.send(tickMsg{})
+	hs.send(tea.KeyMsg{Type: tea.KeyCtrlD})
+	_, action := hs.a.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("y")}) // not run yet: the kill is under way
+	if !hs.a.spinning || !strings.Contains(hs.view(), spinFrames[0]+" ") {
+		t.Fatalf("no spinner while killing:\n%s", hs.view())
+	}
+	if _, next := hs.a.Update(spinMsg{}); next == nil || !strings.Contains(hs.view(), spinFrames[1]+" ") {
+		t.Fatalf("the spinner didn't turn:\n%s", hs.view())
+	}
+	hs.run(action) // the kill reports
+	if _, next := hs.a.Update(spinMsg{}); next != nil || hs.a.spinning {
+		t.Fatal("the spinner kept turning after the action reported")
+	}
+	for _, fr := range spinFrames {
+		if strings.Contains(hs.view(), fr) {
+			t.Fatalf("a spinner frame is left:\n%s", hs.view())
+		}
+	}
+}

@@ -17,6 +17,7 @@ import (
 type Options struct {
 	Now     func() time.Time
 	Refresh time.Duration // 0: no automatic refresh (tests send tickMsg themselves)
+	Spin    time.Duration // D149: the spinner's frame time while an action runs; 0: no spinner
 	Version string
 	// [ui] in aw.toml (D86).
 	DefaultView                    string   // a : command; "" = agents
@@ -84,6 +85,8 @@ type App struct {
 	// doing is shown on the crumbs line from y until the action reports (D121); doingNext is
 	// what the pending question will show, "" for its own wording.
 	doing, doingNext string
+	spinning         bool // D149: a spinner tick is pending
+	spin             int  // the spinner's frame
 	sel              int  // the highlighted : suggestion (D93)
 	selMoved         bool // the user chose one with the arrows
 
@@ -95,6 +98,15 @@ type App struct {
 }
 
 type tickMsg struct{}
+
+// spinMsg turns the spinner by a frame while an action is under way (D149).
+type spinMsg struct{}
+
+var spinFrames = []string{"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"}
+
+func (a *App) spinTick() tea.Cmd {
+	return tea.Tick(a.opts.Spin, func(time.Time) tea.Msg { return spinMsg{} })
+}
 
 type loadedMsg struct {
 	snap Snapshot
@@ -255,7 +267,7 @@ func (a *App) harnessPrompt(ag AgentRow) {
 			return nil
 		}})
 	cur := harnessOf(ag)
-	a.prompt.choices, a.prompt.title, a.prompt.initial = a.harnessChoices(name), "Harnesses in use", cur
+	a.prompt.choices, a.prompt.title, a.prompt.initial = a.harnessChoices(name, cur), "Harnesses in use", cur
 	a.input = []rune(cur)
 }
 
@@ -269,12 +281,12 @@ func harnessOf(ag AgentRow) string {
 
 // harnessChoices are the harnesses the team's other agents run on now, most used first, each
 // with who uses it (D147): switching an agent is mostly moving it to one of those.
-func (a *App) harnessChoices(except string) []suggestion {
+func (a *App) harnessChoices(except, current string) []suggestion {
 	users := map[string][]string{}
 	var order []string
 	for _, ag := range a.snap.Agents {
 		h := harnessOf(ag)
-		if ag.Name == except || h == "" || h == "-" || strings.HasPrefix(h, "-") || ag.Runtime == "" {
+		if ag.Name == except || h == current || h == "" || h == "-" || strings.HasPrefix(h, "-") || ag.Runtime == "" {
 			continue
 		}
 		if _, ok := users[h]; !ok {
@@ -311,7 +323,25 @@ func (a *App) choose(question, yesLabel string, yes tea.Cmd, noLabel string, no 
 	a.yesCmd, a.yesLabel, a.noCmd, a.noLabel = yes, yesLabel, no, noLabel
 }
 
+// Update runs update, and keeps a spinner turning for as long as an action is under way (D149).
 func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	if _, ok := msg.(spinMsg); ok {
+		if a.doing == "" {
+			a.spinning = false
+			return a, nil
+		}
+		a.spin++
+		return a, a.spinTick()
+	}
+	m, cmd := a.update(msg)
+	if a.doing != "" && !a.spinning && a.opts.Spin > 0 {
+		a.spinning = true
+		cmd = tea.Batch(cmd, a.spinTick())
+	}
+	return m, cmd
+}
+
+func (a *App) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch m := msg.(type) {
 	case tea.WindowSizeMsg:
 		a.w, a.h = m.Width, m.Height
@@ -540,7 +570,9 @@ func (a *App) typing(k tea.KeyMsg) tea.Cmd {
 		case filtering:
 			a.setFilter(a.top().(*tableView), text)
 		case prompting:
-			if a.selMoved { // D147: a choice picked with the arrows
+			// D147: enter takes the highlighted choice, as the list shows; an empty line that
+			// the arrows never touched stays empty (the persona's harnesses).
+			if len(a.prompt.choices) > 0 && (a.selMoved || strings.TrimSpace(text) != "") {
 				if _, ss := a.promptSuggestions(text); len(ss) > 0 {
 					text = ss[min(a.sel, len(ss)-1)].name
 				}
@@ -643,17 +675,23 @@ func (a *App) suggestions() (head string, out []suggestion) {
 func (a *App) choosing() bool { return a.mode == prompting && len(a.prompt.choices) > 0 }
 
 // promptSuggestions are the prompt's choices that fit line: all of them while it's as prefilled
-// (or empty), else those containing it, ignoring case (D147).
+// (or empty), else those containing it, ignoring case, then the line itself "as typed" unless it
+// is one of them (D147), so enter can always take what was typed.
 func (a *App) promptSuggestions(line string) (string, []suggestion) {
 	t := strings.ToLower(strings.TrimSpace(line))
 	if t == "" || t == strings.ToLower(strings.TrimSpace(a.prompt.initial)) {
 		return "", a.prompt.choices
 	}
 	var out []suggestion
+	exact := false
 	for _, c := range a.prompt.choices {
 		if strings.Contains(strings.ToLower(c.name), t) {
 			out = append(out, c)
+			exact = exact || strings.ToLower(c.name) == t
 		}
+	}
+	if !exact {
+		out = append(out, suggestion{name: strings.TrimSpace(line), help: "as typed"})
 	}
 	return "", out
 }
@@ -662,6 +700,9 @@ func (a *App) moveSel(d int) {
 	_, ss := a.suggestions()
 	if len(ss) == 0 {
 		return
+	}
+	if a.mode == prompting && len(a.input) == 0 && !a.selMoved && d > 0 {
+		d = 0 // D147: nothing is highlighted on an empty line, so the first ↓ takes the top one
 	}
 	a.sel = min(max(a.sel+d, 0), len(ss)-1)
 	a.selMoved = true
@@ -715,7 +756,7 @@ func (a *App) suggestBox(body []string, w, h int) []string {
 	copy(out, body)
 	out[0] = dialogStyle.Render("┌" + clip(title+strings.Repeat("─", max(dw-ansi.StringWidth(title), 0)), dw) + "┐")
 	for i, l := range lines {
-		if first+i == a.sel {
+		if first+i == a.sel && !(a.mode == prompting && len(a.input) == 0 && !a.selMoved) { // D147: an empty line takes none
 			l = "▸ " + strings.TrimPrefix(l, "  ")
 			out[i+1] = "│" + crumbStyle.Render(fit(l, dw)) + dialogStyle.Render("│")
 			continue
@@ -1037,7 +1078,7 @@ func (a *App) footer() string {
 	left := " " + strings.Join(cs, " > ")
 	right := ""
 	if a.doing != "" { // D121: an action under way, however long it takes
-		right = flashStyle.Render(a.doing) + " "
+		right = flashStyle.Render(spinFrames[a.spin%len(spinFrames)]+" "+a.doing) + " "
 	} else if a.flash != "" && a.now().Sub(a.flashAt) < flashFor {
 		st := flashStyle
 		if a.flashBad {

@@ -183,18 +183,39 @@ func TestSaveHarnessKey(t *testing.T) {
 }
 
 // D147: h lists the harnesses the team's other agents run on now, most used first, with who uses
-// each. The arrows and tab or enter take one; typing narrows the list; typed text not in it is
-// still what enter switches to.
+// each, leaving out the one the agent is on. Enter takes the highlighted one: on the prefilled
+// line that is the top one (the 2026-12-12 bug: enter took the prefilled harness instead).
+// Typing narrows the list and offers the line itself "as typed" last; an empty line is the
+// persona's harnesses unless the arrows chose one.
 func TestHarnessChoices(t *testing.T) {
 	f := fixture()
 	f.snap.Agents = append(f.snap.Agents,
 		AgentRow{Name: "qa", Persona: "qa", State: "running", Model: "claude-opus-5-5", Runtime: "claude-code (switched)"},
+		AgentRow{Name: "ux", Persona: "ux", State: "running", Model: "opus-5-5", Runtime: "pi"},
 		AgentRow{Name: "cox-1", Persona: "builder", State: "remote", Runtime: "coxswain"})
 	h := newWith(t, f, 120, 30)
-	h.keys("jj") // reviewer: pi opus-5-5, which no one else runs on
+	switchTo := func(want string, keys func()) {
+		t.Helper()
+		h.keys("gjj") // reviewer: pi opus-5-5, as ux is
+		h.keys("h")
+		keys()
+		h.key(tea.KeyEnter)
+		h.keys("n") // switch now
+		var got []string
+		for _, c := range h.f.calls {
+			if strings.HasPrefix(c, "harness ") {
+				got = append(got, c)
+			}
+		}
+		if len(got) != 1 || got[0] != "harness reviewer "+want {
+			t.Fatalf("want a switch to %q: calls = %v", want, h.f.calls)
+		}
+		h.f.calls = nil
+	}
+	h.keys("gjj")
 	h.keys("h")
 	v := h.view()
-	for _, want := range []string{"Harnesses in use", "claude-code sonnet-5-5", "builder-1, builder-2", "claude-code claude-opus-5-5", "coxswain"} {
+	for _, want := range []string{"Harnesses in use", "▸ claude-code sonnet-5-5", "builder-1, builder-2", "claude-code claude-opus-5-5", "coxswain"} {
 		if !strings.Contains(v, want) {
 			t.Fatalf("list lacks %q:\n%s", want, v)
 		}
@@ -202,30 +223,24 @@ func TestHarnessChoices(t *testing.T) {
 	if strings.Index(v, "claude-code sonnet-5-5") > strings.Index(v, "claude-code claude-opus-5-5") {
 		t.Fatalf("the most used comes first:\n%s", v)
 	}
-	if strings.Contains(v, "pi opus-5-5  reviewer") {
-		t.Fatalf("its own harness isn't offered:\n%s", v)
+	if strings.Count(v, "pi opus-5-5") != 1 { // the input line only
+		t.Fatalf("the harness it's on isn't offered, though ux runs on it too:\n%s", v)
 	}
-	h.key(tea.KeyDown)
-	h.key(tea.KeyTab)
-	if got := string(h.a.input); got != "claude-code claude-opus-5-5" {
-		t.Fatalf("tab took %q", got)
-	}
+	h.key(tea.KeyEsc)
+	switchTo("claude-code sonnet-5-5", func() {})                                                        // enter on the prefilled line: the highlighted one
+	switchTo("claude-code claude-opus-5-5", func() { h.key(tea.KeyDown) })                               // arrows
+	switchTo("claude-code claude-opus-5-5", func() { h.key(tea.KeyDown); h.key(tea.KeyTab) })            // tab fills it in
+	switchTo("claude-code claude-opus-5-5", func() { h.a.input = nil; h.keys("opus") })                  // typing narrows
+	switchTo("vllm qwen", func() { h.a.input = nil; h.keys("vllm qwen") })                               // matches nothing: as typed
+	switchTo("code", func() { h.a.input = nil; h.keys("code"); h.key(tea.KeyDown); h.key(tea.KeyDown) }) // as typed, offered last
+	h.keys("gjj")
+	h.keys("h")
 	h.a.input = nil
 	h.keys("opus")
-	if v := h.view(); strings.Contains(v, "builder-1, builder-2") || !strings.Contains(v, "claude-code claude-opus-5-5") {
-		t.Fatalf("typing narrows the list:\n%s", v)
+	if v := h.view(); strings.Contains(v, "builder-1, builder-2") || !strings.Contains(v, "claude-code claude-opus-5-5") || !strings.Contains(v, "as typed") {
+		t.Fatalf("typing narrows the list and offers the line as typed:\n%s", v)
 	}
-	h.key(tea.KeyDown) // the one match, chosen with the arrows
-	h.key(tea.KeyEnter)
-	h.keys("n")
-	if h.f.count("harness reviewer claude-code claude-opus-5-5") != 1 {
-		t.Fatalf("calls = %v", h.f.calls)
-	}
-	h.keys("h")
-	h.a.input = []rune("vllm qwen")
-	h.key(tea.KeyEnter)
-	h.keys("n")
-	if h.f.count("harness reviewer vllm qwen") != 1 {
-		t.Fatalf("typed text not in the list: calls = %v", h.f.calls)
-	}
+	h.key(tea.KeyEsc)
+	switchTo("", func() { h.a.input = nil })                                           // empty: the persona's harnesses
+	switchTo("claude-code sonnet-5-5", func() { h.a.input = nil; h.key(tea.KeyDown) }) // the first ↓ on an empty line takes the top one
 }

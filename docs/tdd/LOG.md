@@ -3172,3 +3172,14 @@ The gap: when a remote task's Loop fails, D118 blocks the task. When the human u
 - TestKillAndRestartAskFirst: Start asks, cancels three ways, and runs once on y.
 - TestAttach, the e2e TUI test and the golden header now use `a` to attach.
 - **Mutants caught:** no list; unsorted; own harness offered; tab ignored; arrows ignored on enter; no narrowing. The narrowing mutant first survived because an assertion matched padding the box never draws.
+
+## Cycle 50: enter takes the highlighted harness; a spinner while an action runs (D147 fix, D149)
+
+- **The bug.** "harness change is broken now, they are not switching". In pixme the human chose `claude-code claude-opus-5-5` for qa and reviewer, and both were switched to `pi`. The list highlighted the top choice with ▸, but enter took the prefilled line (their current harness, `pi`) unless the arrows had been used. The list also offered bare `pi`, the agent's own harness, because ux ran on it too. A separate typo (`clause-opus-5-5`) left devops stuck on a model Claude Code rejects.
+- **The fix (D147).** Enter takes the highlighted choice, as the list shows, except on an empty line the arrows never touched, which is still the persona's harnesses (nothing is highlighted there, and the first ↓ takes the top one). Typed text that isn't exactly a choice is offered last, "as typed", so a harness nobody runs yet can still be chosen. The agent's current harness isn't offered.
+- **D149.** "when long tasks are started there should be a spinner next to the operation in the bottom right - so when switching projects you can see its doing something". While `doing` is set (a project switch, kill, restart, start, harness switch…) a braille spinner turns before it on the crumbs line, at `Options.Spin` (100ms in aw tui; 0, none, in tests). It stops when the action reports.
+
+### Tests
+- TestHarnessChoices, rewritten around the bug: enter on the prefilled line switches to the highlighted top choice; the arrows, tab, typing, as typed, an empty line, and the first ↓ on an empty line. It checks the one harness call exactly: the prefix match `count` used before let an empty line's wrong switch pass.
+- TestSpinnerWhileDoing: a spinner frame shows while a kill is under way, turns on each tick, and stops (no tick, no frame) once the kill reports.
+- **Mutants caught:** enter ignoring the highlight (the bug); an empty line taking the top choice (it survived until the exact check); the current harness offered; no as-typed entry; the first ↓ skipping the top; no narrowing; unsorted; no spinner frame; no turning; a spinner that never stops (it hangs, so mutants run with `-timeout`); one that never starts.
