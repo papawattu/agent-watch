@@ -169,9 +169,30 @@ func TestAgentStatus(t *testing.T) {
 		"failed first": {[]Loop{{Phase: "Failed", Labels: mine, Created: at(1)}, {Phase: "Succeeded", Labels: mine, Created: at(2)}}, "idle"},
 		"not mine":     {[]Loop{{Phase: "Implementing", Labels: other}, {Phase: "Failed", Labels: nil}}, "idle"},
 	} {
-		if got := AgentStatus(c.loops, "cox-1"); got != c.want {
+		if got := AgentStatus(c.loops, "cox-1", nil); got != c.want {
 			t.Errorf("%s: %s, want %s", name, got, c.want)
 		}
+	}
+}
+
+// D143: a failed Loop is an error only while its task is still the agent's to do.
+func TestAgentStatusFailedTaskMoved(t *testing.T) {
+	at := func(h int) time.Time { return time.Date(2026, 12, 12, h, 0, 0, 0, time.UTC) }
+	loops := []Loop{
+		{Phase: "Succeeded", Labels: map[string]string{AgentLabel: "cox-1", TaskLabel: "T-64"}, Created: at(1)},
+		{Phase: "Failed", Labels: map[string]string{AgentLabel: "cox-1", TaskLabel: "T-66"}, Created: at(2)},
+	}
+	still := func(id string) bool { return id == "T-66" }
+	gone := func(id string) bool { return id == "T-64" } // T-66 moved, closed or done
+	if got := AgentStatus(loops, "cox-1", still); got != "error" {
+		t.Fatalf("its failed task is still its own: want error, got %s", got)
+	}
+	if got := AgentStatus(loops, "cox-1", gone); got != "idle" {
+		t.Fatalf("its failed task is no longer its own: want idle, got %s", got)
+	}
+	loops = append(loops, Loop{Phase: "AwaitingApproval", Labels: map[string]string{AgentLabel: "cox-1", TaskLabel: "T-70"}, Created: at(3)})
+	if got := AgentStatus(loops, "cox-1", gone); got != "waiting" {
+		t.Fatalf("a Loop waiting on the human still shows: want waiting, got %s", got)
 	}
 }
 

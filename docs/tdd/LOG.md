@@ -3114,3 +3114,13 @@ The gap: when a remote task's Loop fails, D118 blocks the task. When the human u
 - TestStatusNotification: idle_prompt and auth_success leave idle; permission_prompt and elicitation_dialog report waiting; no type, and no input, report waiting; without the flag stdin is ignored.
 - TestClaudeCodeHooks: Notification carries the matcher and `--notification`; the other hooks have no matcher.
 - **Mutants caught:** no filter; every type ignored; stdin read without the flag; an empty type ignored; no matcher; no flag.
+
+## Cycle 45: a remote agent isn't "error" for a task it no longer has (D143)
+
+- **The bug.** cox-builder-1 showed `error` after T-66 moved to builder-2: a remote agent's status was `error` whenever its newest Loop had failed (D108), whatever had become of that Loop's task since.
+- **D143.** A failed newest Loop makes a remote agent `error` only while that Loop's task is still the agent's to do: it owns it and it's open (blocked counts as open). A task moved to another agent, closed or finished leaves it `idle`. Busy and waiting are unchanged. `aw who` and the TUI pass the task list. When `aw who` can't read the tasks, the old rule holds. The task label moves to the coxswain package (`remote.TaskLabel` is the same value).
+
+### Tests
+- TestAgentStatusFailedTaskMoved: still its task gives error; moved gives idle; a Loop awaiting approval still gives waiting. TestAgentStatus passes nil (old rule).
+- TestOwns: owned and open (including blocked) is true; moved, closed, unknown or empty is false.
+- **Mutants caught:** no ownership check; the agent label read in place of the task label; owner not checked; open not checked.

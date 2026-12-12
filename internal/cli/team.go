@@ -13,6 +13,7 @@ import (
 	"agent-watch/internal/agent"
 	"agent-watch/internal/coxswain"
 	"agent-watch/internal/mail"
+	"agent-watch/internal/task"
 	"agent-watch/internal/tmux"
 	"agent-watch/internal/watch"
 )
@@ -373,6 +374,22 @@ func remoteStatuses(d Deps, p *project) func(agent string) string {
 		if err != nil {
 			return "?"
 		}
-		return coxswain.AgentStatus(loops, name)
+		var ow func(string) bool
+		if ts, terr := p.Tasks.List(); terr == nil {
+			ow = owns(ts, name)
+		}
+		return coxswain.AgentStatus(loops, name, ow)
+	}
+}
+
+// owns reports whether a task is still the agent's to do: it owns it and it's open (D143).
+func owns(ts []*task.Task, agent string) func(string) bool {
+	return func(id string) bool {
+		for _, t := range ts {
+			if t.ID == id {
+				return t.Owner == agent && t.Open()
+			}
+		}
+		return false
 	}
 }

@@ -25,7 +25,7 @@ import (
 
 // Labels on every Loop aw creates.
 const (
-	TaskLabel    = "agent-watch/task"
+	TaskLabel    = coxswain.TaskLabel
 	ProjectLabel = "agent-watch/project"
 )
 

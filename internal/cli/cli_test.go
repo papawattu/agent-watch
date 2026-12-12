@@ -14,6 +14,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 
 	"agent-watch/internal/procs"
+	"agent-watch/internal/task"
 	"agent-watch/internal/tmux"
 	"agent-watch/internal/tmux/tmuxtest"
 )
@@ -527,5 +528,21 @@ func TestRestart(t *testing.T) {
 	}
 	if !e.tmux.HasSession("aw-watcher") {
 		t.Fatal("restart killed the watcher")
+	}
+}
+
+// D143: owns says whether a task is still the agent's to do: its owner and open.
+func TestOwns(t *testing.T) {
+	ts := []*task.Task{
+		{ID: "T-1", Owner: "cox-1", State: "in-progress"},
+		{ID: "T-2", Owner: "builder-2", State: "in-progress"}, // moved
+		{ID: "T-3", Owner: "cox-1", State: "closed"},
+		{ID: "T-4", Owner: "cox-1", State: "blocked"},
+	}
+	o := owns(ts, "cox-1")
+	for id, want := range map[string]bool{"T-1": true, "T-2": false, "T-3": false, "T-4": true, "T-9": false, "": false} {
+		if got := o(id); got != want {
+			t.Errorf("owns(%q) = %v, want %v", id, got, want)
+		}
 	}
 }

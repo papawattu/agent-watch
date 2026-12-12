@@ -198,12 +198,17 @@ func oneLine(s string) string {
 	return s
 }
 
-// AgentLabel labels the Loops aw creates for a remote agent.
-const AgentLabel = "agent-watch/agent"
+// AgentLabel labels the Loops aw creates for a remote agent; TaskLabel, the task each is for.
+const (
+	AgentLabel = "agent-watch/agent"
+	TaskLabel  = "agent-watch/task"
+)
 
 // AgentStatus is a remote agent's status from the Loops labelled for it (D108): busy while any
 // works, else waiting while any waits on the human, else error if its newest one failed, else idle.
-func AgentStatus(loops []Loop, agent string) string {
+// D143: a failed Loop is an error only while its task is still the agent's to do: owns reports
+// that (nil: always). A task moved to another agent, closed or finished leaves it idle.
+func AgentStatus(loops []Loop, agent string, owns func(task string) bool) string {
 	var newest *Loop
 	waiting := false
 	for i, l := range loops {
@@ -223,7 +228,7 @@ func AgentStatus(loops []Loop, agent string) string {
 	switch {
 	case waiting:
 		return "waiting"
-	case newest != nil && newest.Phase == "Failed":
+	case newest != nil && newest.Phase == "Failed" && (owns == nil || owns(newest.Labels[TaskLabel])):
 		return "error"
 	}
 	return "idle"

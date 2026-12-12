@@ -213,7 +213,7 @@ func (b *tuiBackend) Load() (ui.Snapshot, error) {
 				a.Runtime = "coxswain (switched)"
 			}
 			if s.Coxswain != "" && s.LoopsErr == "" {
-				a.Status = coxswain.AgentStatus(s.Loops, a.Name)
+				a.Status = coxswain.AgentStatus(s.Loops, a.Name, owns(s.Tasks, a.Name))
 			}
 		}
 	}
