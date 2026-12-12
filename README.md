@@ -8,7 +8,7 @@ make install          # build and put aw in ~/.local/bin (BINDIR=... to change)
 cd your-project
 aw init               # .aw/aw.toml + .aw/personas/*.md
 aw up                 # start the team + watcher (builder/reviewer/qa need a git repo with a commit)
-aw tui                # k9s-style UI: :agents :tasks :mail :inbox :threads :log (tab completes), / filter, enter pane,
+aw tui                # k9s-style UI: :agents :tasks :mail :inbox :threads :log (tab completes), / filter, enter pane (a remote agent's: its Loop),
                       #   s attach, p prompt, r restart, h harness, ctrl-d kill, d describe, ? help, :q quit,
                       #   m compose (ctrl-s send), R reply, tasks: a assign, b block/unblock, D diff,
                       #   mail: t thread, u read/unread, F flag, ctrl-d delete (to trash/),

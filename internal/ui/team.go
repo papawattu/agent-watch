@@ -169,7 +169,7 @@ func init() {
 			return out
 		},
 		bindings: []binding{
-			{hint{"enter", "Pane"}, func(a *App, _ *tableView, r row) tea.Cmd { return a.push(newPane(r.key)) }},
+			{hint{"enter", "Pane"}, func(a *App, _ *tableView, r row) tea.Cmd { return a.openPane(r.key) }},
 		},
 	}
 }

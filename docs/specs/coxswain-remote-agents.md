@@ -59,6 +59,7 @@ template = "builder"        # .aw/loops/builder.yaml (optional; defaults below)
   - `--handoff` first has the watcher ask the agent to commit its work and note what's next (D136).
   - Back from coxswain (`--clear`, or a local runtime) is refused while any of its tasks is in progress there. Otherwise its session starts.
   - The switch is applied to the config every part of aw reads, by every process, on every load and watcher pass.
+- **D138 A remote agent's pane** (2026-12-12): Enter on a remote agent in the TUI shows its Loop instead of a tmux error. The pane shows its current Loop (newest unfinished, else newest): phase, iteration, waiting or blocked, tokens, cost, judge, rejection, PR. It lists the agent's open tasks and follows the tail of the live component's logs; once the Loop has finished or its pod is gone, it shows the history instead. The `:loops` keys (a x v D z d h l T Y o) act on that Loop. With no Loop, the pane says why.
 
 ## Configuration
 

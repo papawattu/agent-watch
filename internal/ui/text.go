@@ -16,6 +16,7 @@ type textView struct {
 	lines   []string
 	offset  int
 	pane    string // agent name for a pane view
+	remote  string // agent name for a remote agent's pane: its Loop (D138)
 	follow  bool
 	bottom  bool     // show the end of the text (panes)
 	wrap    bool     // wrap long lines instead of clipping them (D39)
@@ -84,12 +85,16 @@ func newHelp(of string, view, global []hint) *textView {
 }
 
 func (v *textView) title() string {
-	if v.pane != "" {
+	if v.pane != "" || v.remote != "" {
+		kind, name := "Pane", v.pane
+		if v.remote != "" {
+			kind, name = "Remote", v.remote
+		}
 		state := "following"
 		if !v.follow {
 			state = "paused"
 		}
-		return "Pane(" + v.pane + ")[" + state + "]"
+		return kind + "(" + name + ")[" + state + "]"
 	}
 	return v.name
 }
@@ -99,6 +104,9 @@ func (v *textView) hints() []hint { return v.keys }
 
 // fetch loads the text as a command (off the UI goroutine).
 func (v *textView) fetch(a *App) tea.Cmd {
+	if v.remote != "" {
+		return remoteFetch(a, v)
+	}
 	if v.load == nil {
 		return nil
 	}
@@ -119,13 +127,18 @@ func (v *textView) set(text string, err error) {
 }
 
 func (v *textView) refresh(a *App) tea.Cmd {
-	if v.pane != "" && v.follow {
+	if (v.pane != "" || v.remote != "") && v.follow {
 		return v.fetch(a)
 	}
 	return nil
 }
 
 func (v *textView) handle(a *App, k tea.KeyMsg) (tea.Cmd, bool) {
+	if v.remote != "" {
+		if cmd, ok := v.remoteKey(a, k.String()); ok {
+			return cmd, true
+		}
+	}
 	switch k.String() {
 	case "s": // D123: attach from the pane, as from the Agents row
 		if v.pane == "" {
@@ -133,7 +146,7 @@ func (v *textView) handle(a *App, k tea.KeyMsg) (tea.Cmd, bool) {
 		}
 		return a.attach(v.pane), true
 	case "f":
-		if v.pane == "" {
+		if v.pane == "" && v.remote == "" {
 			return nil, false
 		}
 		v.follow = !v.follow

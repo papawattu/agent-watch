@@ -3026,3 +3026,24 @@ The gap: when a remote task's Loop fails, D118 blocks the task. When the human u
 - S5 TestSwitchHandoffToCoxswain: the hand-off line asks for a commit and notes; after them the agent is stopped and remote, and the next pass neither starts nor types into it.
 - S6 TestSwitchFromAnotherProcess: a remote agent switched to claude-code by another Manager is kicked off by the watcher's next pass.
 - **Mutants caught:** noapply (the watcher pass doesn't apply overrides) fails S6; mainbase (a carried task starts from main) fails R1; nocommit (uncommitted work isn't committed) fails A1.
+
+## Cycle 39: a remote agent's pane (D138)
+
+- **The request.** "for remote agents what can we show in the pane?", then "build the remote pane". Enter on a remote agent gave "agent … is not running": the pane reads a tmux session, and a remote agent's work happens in its Loops.
+- **D138:**
+  - **(a) What it shows.** The agent's current Loop: its newest unfinished one, else its newest. The header comes from the snapshot the TUI already loads (phase with pause origin, iteration, plan attempt, failure reason, waiting or blocked, tokens, cost, last activity, judge, rejection, suspicious verify, PR or failed delivery or branch). The agent's open tasks follow, then the tail of the live component's logs (agent, verify or deliver, as in `:loops` l), sized to fill the screen. A finished Loop, or one whose pod coxswain has removed between steps, shows its history instead.
+  - **(b) It follows.** Like a tmux pane, it refreshes on every tick until `f` pauses it. Only the logs call runs off the UI goroutine; the header is built from the snapshot before it.
+  - **(c) It steers.** The `:loops` keys (a x v D z d h l T Y o) run the same bindings on the pane's Loop, with the same guards. With no Loop, they say so.
+  - **(d) No Loop, said plainly.** A task waiting for dispatch, tasks that are with others (in review, QA), or no open tasks each get their own line.
+  - **(e) Where.** Enter on `:agents` and on `:team` goes through `openPane`, which picks the remote pane for a remote agent.
+
+### Tests
+- R1 TestRemotePane: Enter on a remote agent shows Remote(cox-b)[following] with the current Loop (not the older failed one), its header, its open tasks (not the closed one) and the agent logs, captures no tmux, refreshes on a tick, and fetches nothing while paused.
+- R2 TestRemotePaneKeys: a approves the pane's Loop after the question; v shows its plan.
+- R3 TestRemotePaneNoLoop: a Succeeded Loop shows its history and PR and fetches no logs; an agent with no Loop says why, and a says it has no Loop and calls nothing; noLoop's three cases.
+- TestAgentLoop: unfinished beats newer finished; newest finished otherwise; another agent's Loop is ignored.
+- **Mutants caught:** noopen (Enter opens the tmux pane) fails R1–R3; nounfinished (newest wins) fails R1 and TestAgentLoop; logsfinished (logs fetched for a finished Loop) fails R3; nokeys (keys not passed to the Loop) fails R2.
+
+### Real run
+- pixme, builder-2 (remote, T-2 in qa-passed): "No Loop: nothing needs work from builder-2 now (T-2 is qa-passed)". The first version said "has no open tasks" over a list showing T-2, which led to (d).
+- coxswain, cox-builder-1: cox-builder-1-t-66-1 Implementing, 1.24M tokens, T-23/T-64/T-66, and the runner's log line; w wraps it; a says it isn't awaiting approval.
