@@ -185,6 +185,10 @@ func printReport(w io.Writer, r watch.Report) {
 	}
 	for _, a := range sortedKeys(r.Handoff) { // D131
 		switch v := r.Handoff[a]; {
+		case v == "asked for switch": // D136
+			fmt.Fprintf(w, "switch: asked %s for a hand-off before its harness switch\n", a)
+		case v == "switched":
+			fmt.Fprintf(w, "switch: moved %s to its new harness after its hand-off\n", a)
 		case strings.HasPrefix(v, "asked "):
 			fmt.Fprintf(w, "context: asked %s for a hand-off (%s full)\n", a, strings.TrimPrefix(v, "asked "))
 		case v == "restarted":

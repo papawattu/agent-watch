@@ -88,3 +88,19 @@ func TestPrintState(t *testing.T) {
 		t.Errorf("no %q in:\n%s", want, b.String())
 	}
 }
+
+// D136: a switch's hand-off and the switch itself have their own report lines, not the
+// context hand-off's "N% full".
+func TestPrintReportSwitch(t *testing.T) {
+	var b strings.Builder
+	printReport(&b, watch.Report{Handoff: map[string]string{"builder-2": "asked for switch", "qa": "switched"}})
+	out := b.String()
+	for _, want := range []string{"switch: asked builder-2 for a hand-off before its harness switch", "switch: moved qa to its new harness"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("missing %q in %q", want, out)
+		}
+	}
+	if strings.Contains(out, "full") {
+		t.Fatalf("context wording: %q", out)
+	}
+}

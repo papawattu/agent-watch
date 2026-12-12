@@ -236,7 +236,7 @@ func whoCmd(d Deps) *cobra.Command {
 				if s.State == agent.Remote { // D108
 					r.Status, r.Runtime = remote(s.Agent), "coxswain"
 					if o, _ := p.Manager.HarnessOverride(s.Agent); o != nil { // D137
-						r.Runtime, r.Switched = "coxswain (switched)", true
+						r.Switched = true // runtimeText adds "(switched)"
 					}
 					rows = append(rows, r)
 					continue

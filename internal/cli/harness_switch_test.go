@@ -112,7 +112,7 @@ func TestHarnessCmdCoxswain(t *testing.T) {
 	if out := e.run("", "harness", "orchestrator"); !strings.Contains(out, "coxswain (switched)") {
 		t.Fatalf("show: %s", out)
 	}
-	if out := e.run("", "who"); !strings.Contains(out, "coxswain (switched)") {
+	if out := e.run("", "who"); !strings.Contains(out, "coxswain (switched)") || strings.Contains(out, "(switched) (switched)") {
 		t.Fatalf("who: %s", out)
 	}
 	e.fails("", "already runs on coxswain", "harness", "orchestrator", "coxswain")
