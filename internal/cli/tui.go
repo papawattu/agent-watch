@@ -266,6 +266,9 @@ func (b *tuiBackend) Kill(name string) error {
 // Restart is kill then spawn (D23); a stopped agent is just started.
 func (b *tuiBackend) Restart(name string) error { return b.p.Manager.Restart(name) }
 
+// Start starts a stopped agent (D148); Spawn refuses one that's running.
+func (b *tuiBackend) Start(name string) error { return b.p.Manager.Spawn(name) }
+
 func (b *tuiBackend) SetHarness(name, harness string, handoff bool) (string, error) {
 	o, err := parseHarness(harness)
 	if err != nil {

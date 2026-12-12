@@ -100,6 +100,7 @@ func (f *fake) Prompt(a, text string) error {
 }
 func (f *fake) Kill(a string) error    { f.calls = append(f.calls, "kill "+a); return f.actErr }
 func (f *fake) Restart(a string) error { f.calls = append(f.calls, "restart "+a); return f.actErr }
+func (f *fake) Start(a string) error   { f.calls = append(f.calls, "start "+a); return f.actErr }
 func (f *fake) Attach(a string) (*exec.Cmd, error) {
 	f.calls = append(f.calls, "attach "+a)
 	if f.actErr != nil {
@@ -609,6 +610,7 @@ func TestKillAndRestartAskFirst(t *testing.T) {
 	}{
 		{tea.KeyMsg{Type: tea.KeyCtrlD}, "Kill builder-1?", "kill builder-1", "killed builder-1"},
 		{tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("r")}, "Restart builder-1?", "restart builder-1", "restarted builder-1"},
+		{tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("s")}, "Start builder-1?", "start builder-1", "started builder-1"}, // D148
 	} {
 		for _, cancel := range []tea.KeyMsg{
 			{Type: tea.KeyRunes, Runes: []rune("n")}, {Type: tea.KeyEsc}, {Type: tea.KeyEnter},
@@ -637,7 +639,7 @@ func TestKillAndRestartAskFirst(t *testing.T) {
 // V13
 func TestAttach(t *testing.T) {
 	h := newH(t, 100, 20)
-	_, cmd := h.a.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("s")})
+	_, cmd := h.a.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("a")})
 	if cmd == nil || h.f.count("attach builder-1") != 1 {
 		t.Fatalf("attach: cmd=%v calls=%v", cmd != nil, h.f.calls)
 	}
@@ -648,7 +650,7 @@ func TestAttach(t *testing.T) {
 	}
 
 	h.f.actErr = errors.New("agent builder-1 is not running")
-	_, cmd = h.a.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("s")})
+	_, cmd = h.a.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("a")})
 	if cmd != nil {
 		t.Fatal("attach to a stopped agent should exec nothing")
 	}
@@ -665,7 +667,7 @@ func TestAttachFromPane(t *testing.T) {
 	if !ok || v.pane == "" {
 		t.Fatalf("enter didn't open a pane: %T", h.a.top())
 	}
-	_, cmd := h.a.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("s")})
+	_, cmd := h.a.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("a")})
 	if cmd == nil || h.f.count("attach "+v.pane) != 1 {
 		t.Fatalf("s in %s's pane: cmd=%v calls=%v", v.pane, cmd != nil, h.f.calls)
 	}

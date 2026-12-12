@@ -181,3 +181,51 @@ func TestSaveHarnessKey(t *testing.T) {
 	}
 	h.has("saved " + name + "'s harness to aw.toml")
 }
+
+// D147: h lists the harnesses the team's other agents run on now, most used first, with who uses
+// each. The arrows and tab or enter take one; typing narrows the list; typed text not in it is
+// still what enter switches to.
+func TestHarnessChoices(t *testing.T) {
+	f := fixture()
+	f.snap.Agents = append(f.snap.Agents,
+		AgentRow{Name: "qa", Persona: "qa", State: "running", Model: "claude-opus-5-5", Runtime: "claude-code (switched)"},
+		AgentRow{Name: "cox-1", Persona: "builder", State: "remote", Runtime: "coxswain"})
+	h := newWith(t, f, 120, 30)
+	h.keys("jj") // reviewer: pi opus-5-5, which no one else runs on
+	h.keys("h")
+	v := h.view()
+	for _, want := range []string{"Harnesses in use", "claude-code sonnet-5-5", "builder-1, builder-2", "claude-code claude-opus-5-5", "coxswain"} {
+		if !strings.Contains(v, want) {
+			t.Fatalf("list lacks %q:\n%s", want, v)
+		}
+	}
+	if strings.Index(v, "claude-code sonnet-5-5") > strings.Index(v, "claude-code claude-opus-5-5") {
+		t.Fatalf("the most used comes first:\n%s", v)
+	}
+	if strings.Contains(v, "pi opus-5-5  reviewer") {
+		t.Fatalf("its own harness isn't offered:\n%s", v)
+	}
+	h.key(tea.KeyDown)
+	h.key(tea.KeyTab)
+	if got := string(h.a.input); got != "claude-code claude-opus-5-5" {
+		t.Fatalf("tab took %q", got)
+	}
+	h.a.input = nil
+	h.keys("opus")
+	if v := h.view(); strings.Contains(v, "builder-1, builder-2") || !strings.Contains(v, "claude-code claude-opus-5-5") {
+		t.Fatalf("typing narrows the list:\n%s", v)
+	}
+	h.key(tea.KeyDown) // the one match, chosen with the arrows
+	h.key(tea.KeyEnter)
+	h.keys("n")
+	if h.f.count("harness reviewer claude-code claude-opus-5-5") != 1 {
+		t.Fatalf("calls = %v", h.f.calls)
+	}
+	h.keys("h")
+	h.a.input = []rune("vllm qwen")
+	h.key(tea.KeyEnter)
+	h.keys("n")
+	if h.f.count("harness reviewer vllm qwen") != 1 {
+		t.Fatalf("typed text not in the list: calls = %v", h.f.calls)
+	}
+}

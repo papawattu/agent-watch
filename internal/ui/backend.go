@@ -94,6 +94,8 @@ type Backend interface {
 	Capture(agent string, lines int) (string, error)
 	Prompt(agent, text string) error
 	Kill(agent string) error
+	// Start starts a stopped agent; a running one is an error (D148).
+	Start(agent string) error
 	Restart(agent string) error
 	Attach(agent string) (*exec.Cmd, error)
 	// Describe returns a kubectl-describe style text. kind is agent, task or mail;

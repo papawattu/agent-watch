@@ -3160,3 +3160,15 @@ The gap: when a remote task's Loop fails, D118 blocks the task. When the human u
 - TestLoopActions: an orchestrator without the capability is refused, naming it.
 - TestApprovalMailToPlanDeciders: approval mail reaches the human and the capable orchestrator, not the reviewer or a capable remote agent. A failure goes to the human only.
 - **Mutants caught:** no capability check; reject still human-only; deciders not mailed; remote agents included; every event mailed to deciders.
+
+## Cycle 49: harness suggestions and a Start key in the TUI (D147, D148)
+
+- **The requests.** "when switching harness it should have auto complete based on what other agents are using as its too much work to type in the tui"; "there's a kill agent but not a start"; "change the shortcut keys to be more obvious - a attach s start".
+- **D147.** `h` on an agent still prefills its own harness. It now also lists the harnesses the team's other agents run on, most used first, each with up to three of its users. The list is like `:`'s: ↑↓ move, tab fills in the highlighted one, and enter takes it if the arrows were used. Otherwise enter switches to the typed text, so a harness nobody runs yet can still be typed. The list shows every choice while the line is as prefilled or empty. Typing narrows it to choices containing the text, ignoring case. The agent's own harness isn't offered.
+- **D148.** A Start action (`s`), the other half of Kill. It asks first, works on marked rows, and starts a stopped agent through `Manager.Spawn`, which refuses one that's running and a remote one. Attach moves from `s` to `a`, in the Agents view and in an agent's pane.
+
+### Tests
+- TestHarnessChoices: the list's contents, order and users; the agent's own harness left out; tab fills in; typing narrows; arrows then enter switch to the chosen one; typed text not in the list is still switched to.
+- TestKillAndRestartAskFirst: Start asks, cancels three ways, and runs once on y.
+- TestAttach, the e2e TUI test and the golden header now use `a` to attach.
+- **Mutants caught:** no list; unsorted; own harness offered; tab ignored; arrows ignored on enter; no narrowing. The narrowing mutant first survived because an assertion matched padding the box never draws.

@@ -40,7 +40,7 @@ var textKeys = []hint{{"esc", "Back"}, {"j/k", "Scroll"}, {"g/G", "Top/Bottom"},
 
 func newPane(agent string) *textView {
 	return &textView{pane: agent, crumbS: agent, follow: true, bottom: true,
-		keys: append([]hint{{"s", "Attach"}, {"f", "Follow"}}, textKeys...),
+		keys: append([]hint{{"a", "Attach"}, {"f", "Follow"}}, textKeys...),
 		load: func(a *App, lines int) (string, error) { return a.b.Capture(agent, lines) }}
 }
 
@@ -141,7 +141,7 @@ func (v *textView) handle(a *App, k tea.KeyMsg) (tea.Cmd, bool) {
 		}
 	}
 	switch k.String() {
-	case "s": // D123: attach from the pane, as from the Agents row
+	case "a": // D123, D148: attach from the pane, as from the Agents row
 		if v.pane == "" {
 			return nil, false
 		}

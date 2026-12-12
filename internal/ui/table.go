@@ -575,7 +575,7 @@ func init() {
 		},
 		bindings: []binding{
 			{hint{"enter", "Pane"}, func(a *App, _ *tableView, r row) tea.Cmd { return a.openPane(r.key) }},
-			{hint{"s", "Attach"}, func(a *App, _ *tableView, r row) tea.Cmd { return a.attach(r.key) }},
+			{hint{"a", "Attach"}, func(a *App, _ *tableView, r row) tea.Cmd { return a.attach(r.key) }},
 			{hint{"p", "Prompt"}, func(a *App, _ *tableView, r row) tea.Cmd {
 				agent := r.key
 				a.startPrompt(prompt{label: "prompt " + agent + ">", run: func(text string) tea.Cmd {
@@ -593,6 +593,10 @@ func init() {
 			}},
 			{hint{"ctrl+d", "Kill"}, func(a *App, v *tableView, r row) tea.Cmd {
 				a.askBulk(v, r, "Kill", "killed", a.b.Kill)
+				return nil
+			}},
+			{hint{"s", "Start"}, func(a *App, v *tableView, r row) tea.Cmd { // D148: the other half of Kill; a attaches
+				a.askBulk(v, r, "Start", "started", a.b.Start)
 				return nil
 			}},
 			{hint{"space", "Mark"}, nil},

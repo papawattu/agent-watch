@@ -2,6 +2,7 @@ package ui
 
 import (
 	"fmt"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -50,6 +51,11 @@ type prompt struct {
 	label      string
 	allowEmpty bool
 	run        func(text string) tea.Cmd
+	// D147: what the line may be, offered in a list like :'s; title heads it. The list shows
+	// every choice while the line is as prefilled, then those containing what's typed.
+	choices []suggestion
+	title   string
+	initial string
 }
 
 const flashFor = 5 * time.Second
@@ -224,7 +230,7 @@ func (a *App) edit(kind, name, what string) tea.Cmd {
 }
 
 func (a *App) startPrompt(p prompt) {
-	a.mode, a.prompt, a.input = prompting, p, nil
+	a.mode, a.prompt, a.input, a.sel, a.selMoved = prompting, p, nil, 0, false
 }
 
 // harnessPrompt asks for the runtime and model to switch an agent to, prefilled with what it
@@ -248,11 +254,45 @@ func (a *App) harnessPrompt(ag AgentRow) {
 				"Hand off first", set(text, true), "Switch now", set(text, false))
 			return nil
 		}})
-	cur := strings.TrimSpace(strings.TrimSuffix(strings.TrimSuffix(ag.Runtime, " (switched)"), " (fallback)") + " " + ag.Model)
-	if ag.State == "remote" {
-		cur = "coxswain" // D137: its harness is the Loop's; edit to switch it back
-	}
+	cur := harnessOf(ag)
+	a.prompt.choices, a.prompt.title, a.prompt.initial = a.harnessChoices(name), "Harnesses in use", cur
 	a.input = []rune(cur)
+}
+
+// harnessOf is what an agent runs on, as aw harness takes it: "runtime [model]", or coxswain.
+func harnessOf(ag AgentRow) string {
+	if ag.State == "remote" {
+		return "coxswain" // D137: its harness is the Loop's; edit to switch it back
+	}
+	return strings.TrimSpace(strings.TrimSuffix(strings.TrimSuffix(ag.Runtime, " (switched)"), " (fallback)") + " " + ag.Model)
+}
+
+// harnessChoices are the harnesses the team's other agents run on now, most used first, each
+// with who uses it (D147): switching an agent is mostly moving it to one of those.
+func (a *App) harnessChoices(except string) []suggestion {
+	users := map[string][]string{}
+	var order []string
+	for _, ag := range a.snap.Agents {
+		h := harnessOf(ag)
+		if ag.Name == except || h == "" || h == "-" || strings.HasPrefix(h, "-") || ag.Runtime == "" {
+			continue
+		}
+		if _, ok := users[h]; !ok {
+			order = append(order, h)
+		}
+		users[h] = append(users[h], ag.Name)
+	}
+	sort.SliceStable(order, func(i, j int) bool { return len(users[order[i]]) > len(users[order[j]]) })
+	out := make([]suggestion, 0, len(order))
+	for _, h := range order {
+		who := users[h]
+		help := strings.Join(who[:min(len(who), 3)], ", ")
+		if len(who) > 3 {
+			help += fmt.Sprintf(" +%d", len(who)-3)
+		}
+		out = append(out, suggestion{name: h, help: help})
+	}
+	return out
 }
 
 // act runs a backend action off the UI goroutine and flashes done or the error (D24).
@@ -455,7 +495,7 @@ func (a *App) keyMsg(k tea.KeyMsg) tea.Cmd {
 
 // typing edits the one-line input of the command, filter and prompt modes.
 func (a *App) typing(k tea.KeyMsg) tea.Cmd {
-	if a.mode == command { // D93: the suggestion list follows the input
+	if a.mode == command || a.choosing() { // D93, D147: the suggestion list follows the input
 		switch k.Type {
 		case tea.KeyUp, tea.KeyCtrlP:
 			a.moveSel(-1)
@@ -481,6 +521,11 @@ func (a *App) typing(k tea.KeyMsg) tea.Cmd {
 	case tea.KeyTab:
 		if a.mode == command {
 			a.complete()
+		} else if a.choosing() { // D147: tab takes the highlighted choice
+			if _, ss := a.suggestions(); len(ss) > 0 {
+				a.input = []rune(ss[min(a.sel, len(ss)-1)].name)
+				a.sel, a.selMoved = 0, false
+			}
 		}
 	case tea.KeyEnter:
 		text := string(a.input)
@@ -495,6 +540,12 @@ func (a *App) typing(k tea.KeyMsg) tea.Cmd {
 		case filtering:
 			a.setFilter(a.top().(*tableView), text)
 		case prompting:
+			if a.selMoved { // D147: a choice picked with the arrows
+				if _, ss := a.promptSuggestions(text); len(ss) > 0 {
+					text = ss[min(a.sel, len(ss)-1)].name
+				}
+			}
+			a.sel, a.selMoved = 0, false
 			if strings.TrimSpace(text) == "" && !a.prompt.allowEmpty {
 				return nil
 			}
@@ -557,6 +608,9 @@ type suggestion struct{ name, alias, help string }
 
 // suggestions are what the : line could become: commands, or mailboxes after "mail " (D93).
 func (a *App) suggestions() (head string, out []suggestion) {
+	if a.mode == prompting {
+		return a.promptSuggestions(string(a.input))
+	}
 	line := string(a.input)
 	if cmd, arg, ok := strings.Cut(line, " "); ok {
 		if cmd != "mail" && cmd != "m" {
@@ -583,6 +637,25 @@ func (a *App) suggestions() (head string, out []suggestion) {
 		}
 	}
 	return "", append(out, rest...)
+}
+
+// choosing reports whether the prompt offers a list of choices (D147).
+func (a *App) choosing() bool { return a.mode == prompting && len(a.prompt.choices) > 0 }
+
+// promptSuggestions are the prompt's choices that fit line: all of them while it's as prefilled
+// (or empty), else those containing it, ignoring case (D147).
+func (a *App) promptSuggestions(line string) (string, []suggestion) {
+	t := strings.ToLower(strings.TrimSpace(line))
+	if t == "" || t == strings.ToLower(strings.TrimSpace(a.prompt.initial)) {
+		return "", a.prompt.choices
+	}
+	var out []suggestion
+	for _, c := range a.prompt.choices {
+		if strings.Contains(strings.ToLower(c.name), t) {
+			out = append(out, c)
+		}
+	}
+	return "", out
 }
 
 func (a *App) moveSel(d int) {
@@ -633,6 +706,9 @@ func (a *App) suggestBox(body []string, w, h int) []string {
 	title := "─ Commands ↑↓ tab enter "
 	if head, _ := a.suggestions(); head != "" {
 		title = "─ Mailboxes ↑↓ tab enter "
+	}
+	if a.mode == prompting {
+		title = "─ " + a.prompt.title + " ↑↓ tab enter "
 	}
 	dw = min(max(dw, ansi.StringWidth(title)+1), w-2)
 	out := make([]string, h)
@@ -900,7 +976,7 @@ func (a *App) box() []string {
 	if a.mode == confirming {
 		body = a.dialog(body, cw, inner)
 	}
-	if a.mode == command {
+	if a.mode == command || a.choosing() {
 		body = a.suggestBox(body, cw, inner)
 	}
 	if a.mode == composing && a.form != nil {

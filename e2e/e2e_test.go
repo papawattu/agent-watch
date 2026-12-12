@@ -449,8 +449,8 @@ func TestE2ETUI(t *testing.T) {
 	s.shows("sent to architect")
 	p.inPane("architect", "true", "TUI-42")
 
-	// s: the TUI suspends and the attached session fills its pane; detaching resumes the TUI.
-	s.send("s")
+	// a: the TUI suspends and the attached session fills its pane; detaching resumes the TUI.
+	s.send("a") // D148: a attaches
 	s.waitFor("the attached architect session", func(scr string) bool {
 		return strings.Contains(scr, "TUI-42") && !strings.Contains(scr, "Agents(")
 	})
