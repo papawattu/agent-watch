@@ -152,6 +152,7 @@ type Report struct {
 	Handoff         map[string]string   // agent -> "asked N%" | "restarted" | "late" this pass (D131)
 	WakeLogErr      string              // writing the wake log failed (D75); typing went ahead
 	State           string              // a damaged state file this pass found and fixed (D132)
+	Bounced         []string            // remote agent/message id: told the sender it can't be read (D144)
 }
 
 type agentState struct {
@@ -281,6 +282,9 @@ func (w *Watcher) Tick() (Report, error) {
 			continue
 		}
 		if s.State == agent.Remote {
+			if err := w.bounce(s.Agent, &r); err != nil { // D144
+				return r, err
+			}
 			continue // D106: a remote agent has no session to supervise or nudge
 		}
 		as := st.Agents[s.Agent]
@@ -1351,6 +1355,48 @@ type RemoteResult struct {
 	Branches                   []string          // finished tasks' branches deleted (D129)
 	Resumed                    []string          // "T-n loop-name" per paused Loop resumed on unblock (D130)
 	Problems                   map[string]string // by task ID, "loop <name>" for a Loop that couldn't be deleted, or "branches"
+}
+
+// remoteReads are the mail kinds a remote agent's work takes in, or that need no answer (D144):
+// the task is in the task store, a changes-requested review goes into the next round's goal,
+// approval moves the task, and a merge notice is news only.
+var remoteReads = map[string]bool{"task": true, "changes-requested": true, "approved": true, "merged": true}
+
+// bounce tells the sender of each other unread message to a remote agent that it can't be read
+// (D144): a remote agent is a coxswain Loop with no session, so a question or an instruction
+// mailed to it is never seen. The message is marked read, so it is answered once.
+func (w *Watcher) bounce(name string, r *Report) error {
+	es, err := w.Store.List(name, true)
+	if err != nil {
+		return fmt.Errorf("%s's mail: %w", name, err)
+	}
+	for _, e := range es {
+		m := e.Message
+		if remoteReads[m.Kind] {
+			continue
+		}
+		if m.From != mail.Watcher { // never answer the watcher's own mail
+			about := "the task"
+			if m.Task != "" {
+				about = m.Task
+			}
+			body := fmt.Sprintf("%s is a remote agent: each task runs as a coxswain Loop, with no session to read mail, "+
+				"so it won't see this message or answer it.\n\n"+
+				"What reaches it: the task's text, when its next Loop starts; and the newest changes-requested review of "+
+				"the task, added to the goal of its next round. To change what it does, update %s or request changes on its PR. "+
+				"To see what it's doing, read its Loop: aw loop list, then aw loop plan or aw loop logs.\n", name, about)
+			if _, err := w.Store.Send(&mail.Message{From: mail.Watcher, To: []string{m.From}, Kind: "status", Task: m.Task,
+				Subject: subjectLine("Re: "+strings.TrimPrefix(m.Subject, "Re: "), 60), InReplyTo: m.ID,
+				References: append(append([]string{}, m.References...), m.ID), Body: body}); err != nil {
+				return fmt.Errorf("telling %s that %s can't read mail: %w", m.From, name, err)
+			}
+		}
+		if _, err := w.Store.Read(name, m.ID); err != nil {
+			return err
+		}
+		r.Bounced = append(r.Bounced, name+"/"+m.ID)
+	}
+	return nil
 }
 
 // remote runs the dispatcher and mails the human each new problem once (D111).

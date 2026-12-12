@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"agent-watch/internal/coxswain"
+	"agent-watch/internal/mail"
 )
 
 type cluster struct {
@@ -256,5 +257,61 @@ func TestRemoteDispatchReport(t *testing.T) {
 	fx.tick()
 	if ms := human(fx, "T-1"); len(ms) != 2 {
 		t.Fatalf("a problem that went away and came back is new: %d", len(ms))
+	}
+}
+
+// D144: a remote agent can't read mail, so the watcher tells the sender of a question or an
+// instruction, once. Mail its work takes in (task, changes-requested, approved) is left alone.
+func TestRemoteMailBounced(t *testing.T) {
+	fx := setup(t, "[team]\norchestrator = 1\n[[agent]]\nname = \"cox-builder-1\"\npersona = \"builder\"\nruntime = \"coxswain\"\n"+
+		"[coxswain]\ncontext = \"kc\"\nrepo = \"http://gitea/x.git\"\ngit_remote = \"cox\"\nnamespaces = [\"aw\"]\n")
+	fx.spawn("orchestrator")
+	fx.ready("orchestrator")
+	send := func(kind, subject string) {
+		if _, err := fx.store.Send(&mail.Message{From: "orchestrator", To: []string{"cox-builder-1"}, Kind: kind, Task: "T-64",
+			Subject: subject, Body: "b\n"}); err != nil {
+			t.Fatal(err)
+		}
+		fx.clk.Add(time.Millisecond)
+	}
+	send("question", "T-64: still waiting on the AC2 sweep?")
+	send("", "close the old drafts")
+	send("task", "T-64: Docs drift")
+	send("changes-requested", "T-64 review: CHANGES")
+	send("approved", "T-64 OK")
+	send("merged", "T-64 merged into main")
+	r := fx.tick()
+	fx.tick()
+	if len(r.Bounced) != 2 {
+		t.Fatalf("want the question and the plain message bounced, got %v", r.Bounced)
+	}
+	var replies []*mail.Message
+	for _, m := range fx.inbox("orchestrator") {
+		if m.From == mail.Watcher {
+			replies = append(replies, m)
+		}
+	}
+	if len(replies) != 2 {
+		t.Fatalf("want one reply per bounced message, got %d", len(replies))
+	}
+	for _, m := range replies {
+		if m.InReplyTo == "" || m.Task != "T-64" || !strings.HasPrefix(m.Subject, "Re: ") ||
+			!strings.Contains(m.Body, "cox-builder-1 is a remote agent") || !strings.Contains(m.Body, "update T-64") {
+			t.Fatalf("reply: %+v", m)
+		}
+	}
+	unread, err := fx.store.List("cox-builder-1", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var kinds []string
+	for _, e := range unread {
+		kinds = append(kinds, e.Message.Kind)
+	}
+	if strings.Join(kinds, ",") != "task,changes-requested,approved,merged" {
+		t.Fatalf("the mail its work takes in stays unread, got %v", kinds)
+	}
+	if len(fx.sent("cox-builder-1")) != 0 {
+		t.Fatalf("nothing is typed for a remote agent, got %q", fx.sent("cox-builder-1"))
 	}
 }

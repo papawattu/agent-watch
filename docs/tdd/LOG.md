@@ -3124,3 +3124,15 @@ The gap: when a remote task's Loop fails, D118 blocks the task. When the human u
 - TestAgentStatusFailedTaskMoved: still its task gives error; moved gives idle; a Loop awaiting approval still gives waiting. TestAgentStatus passes nil (old rule).
 - TestOwns: owned and open (including blocked) is true; moved, closed, unknown or empty is false.
 - **Mutants caught:** no ownership check; the agent label read in place of the task label; owner not checked; open not checked.
+
+## Cycle 46: mail to a remote agent is answered, not lost (D144)
+
+- **The bug.** A remote agent (a coxswain Loop) has no session, so it never reads mail. Only two things reach its work: the task's text when a Loop starts, and the newest changes-requested review of the task, added to the next round's goal (D110). Everything else sat unread, and nobody knew. cox-builder-1 had 37 unread messages, including 6 questions from the orchestrator that waited hours for answers that couldn't come. pixme's builder-2 never saw three addenda to T-21 that changed its scope.
+- **D144.** On every pass, for each remote agent, the watcher reads its unread mail. task, changes-requested, approved and merged messages are left alone: its work takes them in, or they need no answer. Anything else gets one reply from the watcher in the same thread: the agent can't read mail, what reaches it, and how to change or inspect its work (the task, a review, `aw loop plan` and `aw loop logs`). The message is then marked read, so it's answered once. The watcher's own mail is never answered.
+- Both orchestrator personas got a line saying remote builders don't read mail. On first install, the stale backlog was marked read by hand, and each orchestrator got one summary instead of a pile of replies. T-21's addenda were folded into its task text.
+- **Gap found.** aw has no command to amend a task. A read-only orchestrator can only reach a remote builder through the task, and can't change the task once it's created.
+- **Test fix.** TestFirstLineEnterAgain's whole-turn case wrote two status reports back to back. File times tick in milliseconds and the inode can be reused, so the two stamps could match, and the case failed 4 times in 30 runs. It now waits 20ms between them, as a real turn would.
+
+### Tests
+- TestRemoteMailBounced: a question and a plain message each get one threaded reply naming the agent and the task, and are marked read. task, changes-requested, approved and merged stay unread. Nothing is typed for the remote agent.
+- **Mutants caught:** no bounce call; no kind filter; not marked read; reply not threaded.

@@ -65,6 +65,9 @@ func TestFirstLineEnterAgain(t *testing.T) {
 		fx := start(t)
 		fx.clk.Add(time.Second)
 		fx.status("architect", "busy") // never seen by a pass: only the new report shows it
+		// A real turn takes seconds; file times tick in milliseconds, so two reports written
+		// back to back could share a stamp.
+		time.Sleep(20 * time.Millisecond)
 		fx.status("architect", "idle")
 		for i := 0; i < 3; i++ {
 			fx.clk.Add(kickWait)
