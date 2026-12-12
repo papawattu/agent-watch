@@ -89,6 +89,9 @@ func remoteHeader(a *App, agent string) (lines []string, l coxswain.Loop, ok boo
 		}
 		field("Phase", phase)
 		if w := l.Waiting(); w != "" {
+			if l.Phase == "AwaitingApproval" { // D140
+				w = attnStyle.Render(" your approval ") + "  v reads the plan, a approves, x rejects"
+			}
 			field("Waiting", w)
 		}
 		use := usage.Human(int64(l.Tokens)) + " tokens"

@@ -10,6 +10,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/x/ansi"
 
+	"agent-watch/internal/coxswain"
 	"agent-watch/internal/task"
 	"agent-watch/internal/usage"
 )
@@ -528,6 +529,10 @@ func init() {
 		rows: func(a *App, _ string) []row {
 			var out []row
 			today, burning := a.usageToday(), a.burning()
+			approving := map[string]bool{}
+			for _, l := range a.awaiting() {
+				approving[l.Labels[coxswain.AgentLabel]] = true
+			}
 			for _, ag := range a.snap.Agents {
 				u := today[ag.Name]
 				ag.Tokens, ag.Cost, ag.CostKnown = u.Tokens(), u.Cost, u.Turns == 0 || u.CostKnown
@@ -547,6 +552,10 @@ func init() {
 				}
 				if burning[ag.Name] {
 					notes = append(notes, "burning")
+				}
+				if ag.State == "remote" && approving[ag.Name] { // D140
+					notes = append(notes, "approve plan")
+					bold = true
 				}
 				if len(notes) > 0 {
 					status += " (" + strings.Join(notes, ", ") + ")"

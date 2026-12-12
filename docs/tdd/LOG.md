@@ -3067,3 +3067,17 @@ The gap: when a remote task's Loop fails, D118 blocks the task. When the human u
 
 ### Real run
 - A dry run of the edit on pixme's and coxswain's real aw.toml (nothing written): builder-2 → coxswain appends a block and stays remote; architect → pi appends a block with its model; cox-builder-1 → pi edits its block in place and drops `# template: .aw/loops/builder.yaml`. Each edited file loads.
+
+## Cycle 41: a Loop awaiting approval is hard to miss (D140)
+
+- **The request.** "its not obvious in the tui when a loop needs approval". A Loop waiting for the human showed only as a dim orange `Loops: 5 (1 awaiting)` in the footer, which the token line and doctor findings could push aside, a yellow row on `:loops`, and "approval" in the remote pane's Waiting field.
+- **D140:**
+  - **(a) Footer badge.** While any Loop is AwaitingApproval, the footer shows black on yellow, bold: `APPROVE: <loop> (:loops, a)`, or `APPROVE: <n> Loops, oldest <loop> (:loops, a)`. It replaces the loop and token lines. A doctor finding is shown after it, not instead of it: the first real run had the badge hidden by "binary replaced" right after `make install`. Flashes and actions under way still take the line for their few seconds. It is hidden while coxswain is unreachable, since the phases are stale; the unreachable line says so instead.
+  - **(b) The agent's row.** A remote agent with a Loop awaiting approval shows `(approve plan)` in STATUS and its row is bold, in every view that lists agents.
+  - **(c) `:loops`.** AwaitingApproval rows are bold as well as yellow.
+  - **(d) Remote pane.** Waiting reads `your approval` in the badge style, then the keys: `v reads the plan, a approves, x rejects`.
+
+### Tests
+- TestApprovalIsObvious: one awaiting Loop names it in the badge and marks its agent "(approve plan)"; two name the count and the oldest; the remote pane shows the keys; a doctor finding is shown beside the badge, not over it; an Implementing Loop shows neither badge nor note.
+- TestLoopsOffAndFooter: the footer shows the badge instead of the Loop count; unreachable coxswain still says so.
+- **Mutants caught:** nobadge (no footer badge) fails both; nonote (no row note) and nopanekeys (no keys in the pane) fail TestApprovalIsObvious.

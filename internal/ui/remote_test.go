@@ -136,3 +136,32 @@ func TestAgentLoop(t *testing.T) {
 		t.Fatal("found another agent's Loop")
 	}
 }
+
+// D140: a Loop awaiting approval is hard to miss: a footer badge naming it (the oldest when
+// there are several), "approve plan" on its agent's row, and the keys in the remote pane.
+func TestApprovalIsObvious(t *testing.T) {
+	older := coxLoop("cox-b-t-5-1", "AwaitingApproval", t0.Add(-time.Hour))
+	h := newWith(t, remoteFixture(older), 160, 40)
+	h.cmd("agents")
+	h.a.flash = ""
+	h.has("APPROVE: cox-b-t-5-1 (:loops, a)", "(approve plan)")
+	newer := coxLoop("cox-b-t-6-1", "AwaitingApproval", t0)
+	h.f.snap.Loops = append(h.f.snap.Loops, newer)
+	h.send(tickMsg{})
+	h.a.flash = ""
+	h.has("APPROVE: 2 Loops, oldest cox-b-t-5-1")
+	h.selectRow("cox-b")
+	h.key(tea.KeyEnter)
+	h.has("your approval", "v reads the plan, a approves, x rejects")
+
+	h.f.snap.Problems = []string{"aw process(es) running a binary that has since been replaced"}
+	h.key(tea.KeyEsc)
+	h.send(tickMsg{})
+	h.a.flash = ""
+	h.has("APPROVE: 2 Loops", "binary that has since been replaced") // a doctor finding doesn't hide it
+
+	quiet := newWith(t, remoteFixture(coxLoop("cox-b-t-5-1", "Implementing", t0)), 160, 40)
+	quiet.cmd("agents")
+	quiet.a.flash = ""
+	quiet.lacks("APPROVE", "approve plan")
+}

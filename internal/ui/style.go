@@ -31,6 +31,8 @@ var (
 	flashStyle  = lipgloss.NewStyle().Foreground(lipgloss.Color("51"))
 	flashErr    = lipgloss.NewStyle().Foreground(lipgloss.Color("196")).Bold(true)
 	dialogStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("226"))
+	// attnStyle is for what waits on the human, such as a Loop plan to approve (D140).
+	attnStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("0")).Background(lipgloss.Color("226")).Bold(true)
 )
 
 // agentStyle names the style of an agent row (V2): the session state wins over the hook status.

@@ -145,7 +145,7 @@ func TestLoopsOffAndFooter(t *testing.T) {
 	h2 := newWith(t, loopsFixture(t), 160, 30)
 	h2.send(tickMsg{})
 	h2.a.flash = ""
-	h2.has("Loops: 5 (1 awaiting)")
+	h2.has("APPROVE: awaiting (:loops, a)") // D140: the plan waiting on you outranks the count
 	h2.f.snap.LoopsErr = "context kc does not exist"
 	h2.send(tickMsg{})
 	h2.a.flash = ""

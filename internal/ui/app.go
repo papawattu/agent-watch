@@ -981,6 +981,13 @@ func (a *App) footer() string {
 		if ps := a.snap.Problems; len(ps) > 0 { // D132: a broken team outranks the loop and token lines
 			right = flashErr.Render(ps[0]+" (aw doctor)") + " "
 		}
+		if l := a.approvalLine(); l != "" { // D140: a plan waiting on the human is never hidden
+			if ps := a.snap.Problems; len(ps) > 0 {
+				right = l + right
+			} else {
+				right = l
+			}
+		}
 	}
 	rw := ansi.StringWidth(right)
 	if rw > a.w {

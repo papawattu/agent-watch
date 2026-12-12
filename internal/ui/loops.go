@@ -2,6 +2,7 @@ package ui
 
 import (
 	"fmt"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -88,6 +89,33 @@ func loopAct(verb, question string, ok func(coxswain.Loop) string) func(a *App, 
 	}
 }
 
+// awaiting is the Loops waiting for the human to approve their plan, oldest first (D140).
+func (a *App) awaiting() []coxswain.Loop {
+	var out []coxswain.Loop
+	for _, l := range a.snap.Loops {
+		if l.Phase == "AwaitingApproval" {
+			out = append(out, l)
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].Created.Before(out[j].Created) })
+	return out
+}
+
+// approvalLine is the footer's badge for Loops awaiting approval (D140): "" when there are none.
+func (a *App) approvalLine() string {
+	if a.snap.LoopsErr != "" { // stale: the unreachable line says so instead
+		return ""
+	}
+	ls := a.awaiting()
+	switch len(ls) {
+	case 0:
+		return ""
+	case 1:
+		return attnStyle.Render(" APPROVE: "+ls[0].Name+" (:loops, a) ") + " "
+	}
+	return attnStyle.Render(fmt.Sprintf(" APPROVE: %d Loops, oldest %s (:loops, a) ", len(ls), ls[0].Name)) + " "
+}
+
 // loopLine is the footer's coxswain part (D100): "" when coxswain is off.
 func (a *App) loopLine() string {
 	switch {
@@ -130,7 +158,7 @@ func init() {
 				if !l.Created.IsZero() {
 					created = age(a.now(), l.Created)
 				}
-				out = append(out, row{key: l.Namespace + "/" + l.Name, style: loopStyle(l.Phase), data: l, cells: []string{
+				out = append(out, row{key: l.Namespace + "/" + l.Name, style: loopStyle(l.Phase), bold: l.Phase == "AwaitingApproval", data: l, cells: []string{
 					l.Name, l.Namespace, l.PhaseLabel(), strconv.Itoa(l.Iteration), dash(l.Waiting()),
 					usage.Human(int64(l.Tokens)), cost, dash(l.PR), active, created}})
 			}
