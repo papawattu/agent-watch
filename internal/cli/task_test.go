@@ -211,3 +211,39 @@ func TestBlockCLI(t *testing.T) {
 	}
 	e.fails("orchestrator", "blocked", "task", "block", "T-1")
 }
+
+// D145: aw task amend adds to an open task's description. A local owner is mailed the
+// amendment; a remote owner isn't (it reads no mail, D144), and the output says its next Loop
+// is told. Only task.manage may amend.
+func TestTaskAmendCLI(t *testing.T) {
+	e := initialised(t)
+	e.run("", "task", "new", "-s", "Login", "-m", "Build the login page.")
+	e.run("", "task", "assign", "T-1", "builder-1")
+	out := e.run("orchestrator", "task", "amend", "T-1", "-m", "Also handle the expired-session redirect.")
+	if !strings.Contains(out, "T-1 amended, and builder-1 told") {
+		t.Fatalf("amend: %s", out)
+	}
+	if show := e.run("", "task", "show", "T-1"); !strings.Contains(show, "Build the login page.") ||
+		!strings.Contains(show, "## Amendment (orchestrator, ") || !strings.Contains(show, "expired-session redirect") ||
+		!strings.Contains(show, "amend: Also handle the expired-session redirect.") {
+		t.Fatalf("show:\n%s", show)
+	}
+	if inbox := e.run("builder-1", "mail", "inbox"); !strings.Contains(inbox, "T-1 amended: Login") {
+		t.Fatalf("owner not told:\n%s", inbox)
+	}
+	e.fails("builder-1", "task.manage", "task", "amend", "T-1", "-m", "x")
+	e.fails("orchestrator", "nothing to amend", "task", "amend", "T-1")
+
+	r := remoteEnv(t)
+	r.run("", "task", "new", "-s", "Docs", "-m", "Fix the docs.")
+	r.run("", "task", "assign", "T-1", "cox-builder-1")
+	before := r.run("cox-builder-1", "mail", "inbox")
+	out = r.run("orchestrator", "task", "amend", "T-1", "-m", "And the README.")
+	if !strings.Contains(out, "cox-builder-1 is remote: its next Loop for T-1 is told this") || strings.Contains(out, "told,") {
+		t.Fatalf("remote amend: %s", out)
+	}
+	if after := r.run("cox-builder-1", "mail", "inbox"); strings.Count(after, "\n") != strings.Count(before, "\n") ||
+		strings.Contains(after, "amended") {
+		t.Fatalf("a remote owner is not mailed:\nbefore %s\nafter %s", before, after)
+	}
+}

@@ -591,3 +591,48 @@ func TestStartHook(t *testing.T) {
 		t.Fatal("branch not saved")
 	}
 }
+
+// D145: Amend appends a dated amendment to an open task's description, notes it in the history,
+// and leaves the state, checks block and earlier text alone.
+func TestAmend(t *testing.T) {
+	b := newBoard(t)
+	k, err := b.New("orchestrator", Task{Title: "x", Body: "Do the thing.\n\n```checks\ngo test ./...\n```\n"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.Assign("orchestrator", k.ID, "builder-1", "reviewer"); err != nil {
+		t.Fatal(err)
+	}
+	got, err := b.Amend("orchestrator", k.ID, "  Also fix exifdate.go:48.\nSame PR.  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.State != Assigned {
+		t.Fatalf("state moved: %s", got.State)
+	}
+	again, err := b.Get(k.ID) // saved, not only returned
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(again.Body, "Do the thing.") || !strings.Contains(again.Body, "```checks\ngo test ./...\n```") ||
+		!strings.Contains(again.Body, "## Amendment (orchestrator, ") || !strings.HasSuffix(again.Body, "Also fix exifdate.go:48.\nSame PR.\n") {
+		t.Fatalf("body:\n%s", again.Body)
+	}
+	last := again.History[len(again.History)-1]
+	if last.By != "orchestrator" || last.Note != "amend: Also fix exifdate.go:48." || last.To != Assigned {
+		t.Fatalf("history: %+v", last)
+	}
+	if _, err := b.Amend("orchestrator", k.ID, "Second."); err != nil {
+		t.Fatal(err)
+	}
+	if again, _ = b.Get(k.ID); strings.Count(again.Body, "## Amendment") != 2 || !strings.Contains(again.Body, "Same PR.") {
+		t.Fatalf("a second amendment adds, keeping the first:\n%s", again.Body)
+	}
+	_, err = b.Amend("orchestrator", k.ID, "  \n")
+	wantErr(t, err, "nothing to amend")
+	if _, err := b.Close("orchestrator", k.ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	_, err = b.Amend("orchestrator", k.ID, "late")
+	wantErr(t, err, "closed")
+}

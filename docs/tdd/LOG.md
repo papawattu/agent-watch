@@ -3136,3 +3136,15 @@ The gap: when a remote task's Loop fails, D118 blocks the task. When the human u
 ### Tests
 - TestRemoteMailBounced: a question and a plain message each get one threaded reply naming the agent and the task, and are marked read. task, changes-requested, approved and merged stay unread. Nothing is typed for the remote agent.
 - **Mutants caught:** no bounce call; no kind filter; not marked read; reply not threaded.
+
+## Cycle 47: aw task amend (D145)
+
+- **The gap.** A task's description is what its builder is told, and for a remote builder it's the only thing that reaches it (D144). But a task couldn't be changed once it was created. The orchestrator is read-only, so it mailed three scope addenda for pixme T-21 to builder-2, which never saw them.
+- **D145.** `aw task amend T-n -m "…"` (task.manage) appends `## Amendment (<by>, <time>)` and the text to an open task's description. The history notes `amend: <first line>`. The state doesn't move, and earlier text and the checks block are kept. Empty text and finished tasks are refused. A local owner is mailed the amendment (kind task). A remote owner isn't, since it reads no mail; the output says its next Loop is told, and a Loop already running isn't.
+- The skill's manage reference, the built-in orchestrator persona, and both projects' orchestrator personas say to change a task with amend, not mail.
+- The all-Loop workflow spec is marked parked until the coxswain eval results are in.
+
+### Tests
+- TestAmend: the amendment is appended and saved; the state is unchanged; the checks block is kept; a second amendment keeps the first; empty and closed are refused.
+- TestTaskAmendCLI: a local owner is told and gets the mail; `task show` shows the amendment and its history note; a builder without task.manage is refused; a remote owner gets no mail, and the output says its next Loop is told.
+- **Mutants caught:** no open check; body replaced instead of appended; no history note; no empty check; no remote check; owner not mailed.

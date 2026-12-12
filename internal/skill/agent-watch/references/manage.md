@@ -5,7 +5,10 @@ aw task new -s "Login form" -m "What, and numbered acceptance criteria." [--spec
 aw task assign T-n builder-1 --reviewer reviewer    # also mails the owner
 aw task block T-n -m "why"                          # and aw task unblock T-n
 aw task close T-n -m "why"                          # stop it without finishing it
+aw task amend T-n -m "what changes"                 # add to its description; mails a local owner
 ```
+
+Change a task with `aw task amend`, not by mail. The description is what its builder is told. A remote builder (a coxswain Loop) reads no mail, so the description is the only way to reach it. Its next Loop sees the amendment; a Loop already running doesn't.
 
 ## Working from the plan
 - `aw plan list`: the project's plans (PLAN*.md and the like), their status, and slices done out of the total.

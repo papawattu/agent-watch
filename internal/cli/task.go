@@ -30,7 +30,7 @@ func taskGuard(b *task.Board) func(*mail.Message, func() error) error {
 func taskCmd(d Deps) *cobra.Command {
 	c := &cobra.Command{Use: "task", Short: "Create, assign and track tasks"}
 	c.AddCommand(taskNewCmd(d), taskReportCmd(d), taskListCmd(d), taskMineCmd(d), taskShowCmd(d),
-		taskAssignCmd(d), taskStartCmd(d), taskBlockCmd(d), taskUnblockCmd(d), taskCloseCmd(d))
+		taskAssignCmd(d), taskStartCmd(d), taskBlockCmd(d), taskUnblockCmd(d), taskCloseCmd(d), taskAmendCmd(d))
 	return c
 }
 
@@ -208,6 +208,34 @@ func taskUnblockCmd(d Deps) *cobra.Command {
 			}
 			return fmt.Sprintf("%s is %s", t.ID, t.State), nil
 		})
+}
+
+// taskAmendCmd appends to an open task's description and tells its owner (D145).
+func taskAmendCmd(d Deps) *cobra.Command {
+	var text string
+	c := managed(d, "amend <id>", "Add to an open task's description, and tell its owner (task.manage)",
+		func(p *project, me string, args []string) (string, error) {
+			t, err := p.Tasks.Amend(me, args[0], text)
+			if err != nil {
+				return "", err
+			}
+			out := t.ID + " amended"
+			if t.Owner == "" || t.Owner == me {
+				return out, nil
+			}
+			if o, _ := p.Manager.HarnessOverride(t.Owner); p.Manager.RemoteAfter(t.Owner, o) {
+				// A remote agent reads no mail (D144): the task's text is what its next Loop is told.
+				return out + "; " + t.Owner + " is remote: its next Loop for " + t.ID + " is told this, a Loop already running isn't", nil
+			}
+			if _, err := p.Store.Send(&mail.Message{From: me, To: []string{t.Owner}, Kind: "task", Task: t.ID,
+				Subject: t.ID + " amended: " + t.Title,
+				Body:    "Amendment to " + t.ID + ", now part of its description (aw task show " + t.ID + "):\n\n" + strings.TrimSpace(text) + "\n"}); err != nil {
+				return "", fmt.Errorf("%s is amended, but mailing %s failed: %w", t.ID, t.Owner, err)
+			}
+			return out + ", and " + t.Owner + " told", nil
+		})
+	c.Flags().StringVarP(&text, "message", "m", "", "the text to add")
+	return c
 }
 
 func taskCloseCmd(d Deps) *cobra.Command {

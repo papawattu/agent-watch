@@ -577,6 +577,29 @@ func (b *Board) Unblock(by, id string) (*Task, error) {
 	}, nil)
 }
 
+// Amend appends text to an open task's description, as a dated amendment by by (D145). The
+// description is what a builder, or a remote agent's next Loop, is told, so this is how to change
+// a task once it's been created. The history notes the amendment; the state doesn't move.
+func (b *Board) Amend(by, id, text string) (*Task, error) {
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return nil, errors.New("nothing to amend with: give the text")
+	}
+	return b.update(id, func(t *Task) error {
+		if err := open(t); err != nil {
+			return err
+		}
+		now := b.now()
+		t.Body = strings.TrimRight(t.Body, "\n") + fmt.Sprintf("\n\n## Amendment (%s, %s)\n\n%s\n", by, now.UTC().Format(time.RFC3339), text)
+		first, _, _ := strings.Cut(text, "\n")
+		if r := []rune(first); len(r) > 60 {
+			first = string(r[:60]) + "…"
+		}
+		b.record(t, by, t.State, "amend: "+first)
+		return nil
+	}, nil)
+}
+
 // Close ends an open task without finishing it.
 func (b *Board) Close(by, id, note string) (*Task, error) {
 	return b.update(id, func(t *Task) error {
