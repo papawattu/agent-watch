@@ -159,13 +159,20 @@ func (c *Client) ListSessions() ([]Session, error) {
 	return ss, nil
 }
 
-// SendText types text literally into the session, then presses Enter.
+// enterPause is the wait between typing a line and pressing Enter (D141).
+const enterPause = 150 * time.Millisecond
+
+// SendText types text literally into the session, then presses Enter; with no text, Enter alone.
 func (c *Client) SendText(name, text string) error {
 	if err := checkSession(name); err != nil {
 		return err
 	}
-	if _, err := c.run("send-keys", "-t", name, "-l", "--", text); err != nil {
-		return err
+	if text != "" {
+		if _, err := c.run("send-keys", "-t", name, "-l", "--", text); err != nil {
+			return err
+		}
+		// D141: a pause, so a harness doesn't read the Enter as part of a pasted burst.
+		time.Sleep(enterPause)
 	}
 	_, err := c.run("send-keys", "-t", name, "Enter")
 	return err

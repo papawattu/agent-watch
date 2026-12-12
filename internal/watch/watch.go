@@ -175,7 +175,13 @@ type agentState struct {
 	BurnSince   time.Time           `json:"burn_since,omitempty"` // above burn_alert since (D77)
 	BurnMailed  bool                `json:"burn_mailed,omitempty"`
 
-	KickedAt     time.Time `json:"kicked_at,omitempty"`     // when the session in Kicked was first seen (D131)
+	KickedAt time.Time `json:"kicked_at,omitempty"` // when the session in Kicked was first seen (D131)
+	// D141: the first line typed into the session in Kicked, until the harness reports it taken;
+	// the hook report it was typed on, and how often Enter was pressed again for it.
+	KickLine     string    `json:"kick_line,omitempty"`
+	KickStamp    string    `json:"kick_stamp,omitempty"`
+	KickEnter    int       `json:"kick_enter,omitempty"`
+	KickTry      time.Time `json:"kick_try,omitempty"`
 	HandoffAsked string    `json:"handoff_asked,omitempty"` // the session asked for a hand-off
 	HandoffAt    time.Time `json:"handoff_at,omitempty"`    // when it was asked
 	HandoffPct   int       `json:"handoff_pct,omitempty"`   // how full its context was
@@ -575,9 +581,13 @@ func (w *Watcher) keep(name string, as *agentState, tasks []*task.Task, now time
 			}
 			w.logWake(r, name, wk, "", "")
 			as.Kicked, as.KickedAt, as.HandedOff, as.HandedOffTo = sess.ID, now, 0, ""
+			as.KickLine, as.KickStamp, as.KickEnter, as.KickTry = oneLine(line, maxLine), stamp, 0, now
 			r.Kicked[name] = kind
 			return nil
 		}
+	}
+	if held, err := w.confirmKick(name, as, stamp, now, r); err != nil || held {
+		return err
 	}
 	if held, err := w.switchHandoff(name, sess.ID, as, now, r); err != nil || held {
 		return err
@@ -593,6 +603,67 @@ func (w *Watcher) keep(name string, as *agentState, tasks []*task.Task, now time
 }
 
 const maxLine = 300
+
+// Pressing Enter again for a session's first line (D141): how long after typing it, or the last
+// Enter, before looking; how many Enters; and how much of the line must show in the pane.
+const (
+	kickWait   = 10 * time.Second
+	kickEnters = 3
+	kickPrefix = 24
+)
+
+// confirmKick makes sure a session's first line was taken (D141). A harness reports idle as it
+// starts (SessionStart, session_start), which can be before its input box takes a submit, so
+// the line can be typed and its Enter lost. A submitted line always brings a new hook report
+// (busy); while none has come and the line still shows in the pane, Enter is pressed again, up
+// to kickEnters times. It reports whether the agent is held: Enter pressed this pass, so nothing
+// else is typed into it.
+func (w *Watcher) confirmKick(name string, as *agentState, stamp string, now time.Time, r *Report) (bool, error) {
+	if as.KickLine == "" {
+		return false, nil
+	}
+	done := func() { as.KickLine, as.KickStamp, as.KickEnter, as.KickTry = "", "", 0, time.Time{} }
+	if stamp != as.KickStamp || as.Status != "idle" { // reported on since: taken
+		done()
+		return false, nil
+	}
+	if now.Sub(as.KickTry) < kickWait {
+		return false, nil
+	}
+	if as.KickEnter >= kickEnters {
+		done() // the stall checks take it from here
+		return false, nil
+	}
+	sess := tmux.SessionName(name)
+	screen, err := w.Tmux.Capture(sess, 40, false)
+	if err != nil {
+		return false, err
+	}
+	if !strings.Contains(squash(screen), squash(prefix(as.KickLine, kickPrefix))) { // not waiting in its input
+		done()
+		return false, nil
+	}
+	if err := w.Tmux.SendText(sess, ""); err != nil { // Enter alone
+		return true, err
+	}
+	as.KickEnter++
+	as.KickTry = now
+	w.logWake(r, name, "enter", fmt.Sprintf("%d", as.KickEnter), "")
+	return true, nil
+}
+
+// prefix is the first n runes of s.
+func prefix(s string, n int) string {
+	if rs := []rune(s); len(rs) > n {
+		return string(rs[:n])
+	}
+	return s
+}
+
+// squash drops all white space, so a line the pane wrapped still matches.
+func squash(s string) string {
+	return strings.Join(strings.Fields(s), "")
+}
 
 // handoff is the context hand-off of one running, kicked-off agent (D131). It reports whether
 // the agent is held: asked this pass, restarted, or still writing its hand-off, so nothing else

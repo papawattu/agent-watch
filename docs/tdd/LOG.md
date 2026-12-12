@@ -3090,3 +3090,14 @@ The gap: when a remote task's Loop fails, D118 blocks the task. When the human u
 ### Tests
 - TestPageKeys: 50 tasks; pgdown moves the cursor one page, pgup twice stops at the top, end/home go to the last/first row, pgdown at the end stays; a 200-line text view pages down past line 1, back up, and end shows the last line.
 - **Mutants caught:** no table pgdown, no table home, no text pgdown, a text view that doesn't record its height.
+
+## Cycle 43: a session's first line isn't lost at start (D141)
+
+- **The bug.** After `aw harness` restarted two coxswain builders (pi on Copilot, Claude Code), both sat idle with "🔁 You were restarted…" typed in their input box but never sent. A harness reports idle as it starts (Claude Code's SessionStart, pi's session_start), and that can come before its input box takes a submit. The watcher typed the line on that idle report, and the Enter was lost. Any restart could hit it, crash restarts included.
+- **D141:**
+  - **(a) Confirm the first line.** A submitted line always brings a new hook report (busy). After typing a session's first line, the watcher keeps the line and the hook report it was typed on. While no report has come since, and the line still shows in the pane (white space ignored, so a wrapped line still matches), it presses Enter again every 10s, at most 3 times. The pass that presses Enter types nothing else. A new report, a status that isn't idle, or a pane without the line ends it. The state survives a watcher restart.
+  - **(b) A pause before Enter.** `tmux.SendText` waits 150ms between the text and its Enter, so a harness is less likely to read the Enter as part of a pasted burst. `SendText(name, "")` presses Enter alone.
+
+### Tests
+- TestFirstLineEnterAgain: a stuck kickoff gets no Enter before 10s, then exactly 3; a line taken (busy, then idle) gets none; a whole turn between two passes (only a newer hook report shows it) gets none; a pane without the line gets none; after a watcher restart the Enter still comes.
+- **Mutants caught:** no Enter sent; no hook-report check (caught by the whole-turn case, added after this mutant first survived); no pane check; no cap; no wait; the line not recorded.
