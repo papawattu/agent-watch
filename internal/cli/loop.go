@@ -311,7 +311,8 @@ const loopStarter = `# A Loop template for a remote agent: aw fills in metadata,
 # ` + "```checks" + ` block (one command a line) replaces verify.acceptanceChecks.
 spec:
   # policyRefs: [go-toolchain]   # AgentPolicies in the namespace: a go build/test check needs
-  #                              # proxy.golang.org and sum.golang.org (coxswain's go-toolchain sample)
+  #                              # proxy.golang.org, sum.golang.org and storage.googleapis.com,
+  #                              # where the proxy redirects large module zips (coxswain's go-toolchain sample)
   agent:
     # harness: claude-code   # an adapter the operator lists; empty = the reference runner
     model: qwen3.8-27b
