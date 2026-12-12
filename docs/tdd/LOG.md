@@ -3047,3 +3047,23 @@ The gap: when a remote task's Loop fails, D118 blocks the task. When the human u
 ### Real run
 - pixme, builder-2 (remote, T-2 in qa-passed): "No Loop: nothing needs work from builder-2 now (T-2 is qa-passed)". The first version said "has no open tasks" over a list showing T-2, which led to (d).
 - coxswain, cox-builder-1: cox-builder-1-t-66-1 Implementing, 1.24M tokens, T-23/T-64/T-66, and the runner's log line; w wraps it; a says it isn't awaiting approval.
+
+## Cycle 40: save a harness switch into aw.toml (D139)
+
+- **The request.** "did you build the save current config feature?" It hadn't been built (the earlier "save config feature" was answered as "commit and push"). Then: "build the save feature".
+- **D139:**
+  - **(a) An agent's own local harness.** `[[agent]]` `runtime` was coxswain or nothing; local runtimes lived only in persona `harnesses`, shared by every agent of the persona. Now `runtime = "claude-code" | "pi" | "shell"` (with `model`, else the persona's model for that runtime) pins that one agent to that one harness. The persona is copied for the agent, so its other agents keep the persona's list. `template` is refused with a local runtime. A model with a pinned runtime is no longer a D29 error, since the agent has one harness.
+  - **(b) `aw harness <agent> --save`.** Human only, and only for a switched agent with no switch waiting for a hand-off. It writes the switch into the agent's `[[agent]]` block (or appends one for a `[team]` agent): `runtime`, and for a local runtime the model it resolves to. The edit is textual, so comments and other blocks are kept; a changed value drops its trailing comment, which described the old value. The edited aw.toml must load and give the agent the harness it runs on now, or nothing is written. An aw.toml `cmd` for another runtime is refused. The switch is then dropped without a restart, and the running session's recorded harness loses its "(switched)".
+  - **(c) The watcher.** It reads aw.toml only when it starts, and with the override gone it would put the agent back on aw.toml's old runtime (D137's ApplyOverrides). So `--save` restarts a running watcher; agents keep running.
+  - **(d) TUI.** `H` on `:agents` asks "Save <agent>'s harness (<runtime>) to aw.toml as its own?". An agent that isn't switched is refused without a call.
+
+### Tests
+- G1 TestAgentLocalRuntime: picky-2 pinned to claude-code gets one harness with the persona's model for it; picky-1 keeps both; a model with a pinned runtime; unknown runtime and template refused.
+- G2 TestSetAgentHarness: an existing block edited in place (stale comment dropped, model added at the block's end), a single-quoted name, coxswain leaves model alone, a [team] agent gets an appended block; comments and other tables kept; a local runtime with no model drops the model line.
+- H1 TestHarnessSave: not switched, not the human, extra args, and a pending hand-off are refused; the save writes the block, kills and restarts only the watcher, keeps the agent's session, and `aw harness` shows no "(switched)".
+- H2 TestHarnessSaveCoxswain: saved as runtime coxswain; still remote; who shows no "(switched)"; no watcher, so none restarted.
+- TestSaveHarnessKey: H refused for an unswitched agent; n does nothing; y saves.
+- **Mutants caught:** nodrop (the switch is kept) fails H1, H2; nowatcher (no watcher restart) fails H1; shared (the persona is changed in place) fails G1; norecord (the session's record keeps "(switched)") fails H1.
+
+### Real run
+- A dry run of the edit on pixme's and coxswain's real aw.toml (nothing written): builder-2 → coxswain appends a block and stays remote; architect → pi appends a block with its model; cox-builder-1 → pi edits its block in place and drops `# template: .aw/loops/builder.yaml`. Each edited file loads.

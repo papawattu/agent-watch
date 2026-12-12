@@ -116,6 +116,27 @@ func (m *Manager) SetHarness(name string, o *Override) (Switched, error) {
 	return sw, nil
 }
 
+// DropOverride forgets an agent's switch without restarting it: aw harness --save calls it once
+// aw.toml has the same harness as the agent's own (D139).
+func (m *Manager) DropOverride(name string) error {
+	if err := os.Remove(m.overrideFile(name)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	// The running session's record says it was switched; its harness is aw.toml's now.
+	if raw, err := os.ReadFile(m.harnessFile(name)); err == nil {
+		var e Effective
+		if json.Unmarshal(raw, &e) == nil && e.Override {
+			e.Override = false
+			if b, err := json.MarshalIndent(e, "", "  "); err == nil {
+				if err := fsutil.WriteAtomic(m.harnessFile(name), b, 0o644); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	return m.ApplyOverrides()
+}
+
 // checkHarness refuses a harness the agent can't run on: o nil checks the persona's harnesses
 // (unless aw.toml makes it remote), coxswain checks [coxswain] and the Loop template (D137).
 func (m *Manager) checkHarness(a *config.Agent, o *Override) error {

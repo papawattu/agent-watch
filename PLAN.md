@@ -164,6 +164,11 @@ name    = "builder-ui"
 persona = "builder"
 cwd     = "./web"
 model   = "claude-opus-5-5"
+
+[[agent]]                       # one agent on its own harness (D139): runtime claude-code | pi | shell,
+name    = "builder-2"           # with model; or "coxswain" to make it a remote team member (D105)
+runtime = "pi"
+model   = "vllm/qwen3.8-27b"
 ```
 
 - `aw up` starts the whole team. `aw up builder-2` starts one agent. `aw team scale builder 3` adds or removes builders.
@@ -403,7 +408,7 @@ internal/
   cli/         cobra commands (init, watch, up, down, tui, spawn, attach, team, task, review, mail, who, status)
 ```
 
-Top-level commands: `aw init`, `aw watch`, `aw up [agent]` (start the team, launching the watcher if it isn't running), `aw down`, `aw harness <agent> [<runtime> [model]] [--handoff]` (switch an agent's harness on the fly, D135, after a hand-off in its notes with --handoff, D136; to and from coxswain with its open tasks carried over as Loops, D137), `aw tui`, `aw spawn <name> --persona <p>`, `aw attach <name>`, `aw team ...`, `aw task ...`, `aw review ...`, `aw mail ...`, `aw who`, `aw status <state>`.
+Top-level commands: `aw init`, `aw watch`, `aw up [agent]` (start the team, launching the watcher if it isn't running), `aw down`, `aw harness <agent> [<runtime> [model]] [--handoff]` (switch an agent's harness on the fly, D135, after a hand-off in its notes with --handoff, D136; to and from coxswain with its open tasks carried over as Loops, D137; --save writes the switch into aw.toml as the agent's own, D139), `aw tui`, `aw spawn <name> --persona <p>`, `aw attach <name>`, `aw team ...`, `aw task ...`, `aw review ...`, `aw mail ...`, `aw who`, `aw status <state>`.
 
 ## 9. Milestones
 

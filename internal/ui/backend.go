@@ -130,6 +130,8 @@ type Backend interface {
 	// with "" (D135), restarting it if it runs; with handoff, after the agent's hand-off (D136).
 	// It returns what happened.
 	SetHarness(agent, harness string, handoff bool) (string, error)
+	// SaveHarness writes an agent's switched harness into aw.toml as its own (D139).
+	SaveHarness(agent string) (string, error)
 }
 
 // Outgoing is a new message from the human.

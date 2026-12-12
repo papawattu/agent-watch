@@ -35,6 +35,9 @@ aw harness builder-1 coxswain
                       # make it a remote team member: its session stops, uncommitted work on its task
                       # branch is committed, and its open tasks carry over as Loops from their branches;
                       # --clear brings it back once no Loop of its is in progress (needs [coxswain])
+aw harness builder-1 --save
+                      # keep the switch: write it into aw.toml as the agent's own [[agent]] runtime and
+                      # model (comments kept), drop the switch, restart the watcher (H in the TUI)
 aw attach builder-1   # watch or steer an agent (C-q to come back)
 aw peek builder-1     # print the last lines of its screen
 aw prompt builder-1 "run the tests"   # type a line into its session

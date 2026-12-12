@@ -15,6 +15,7 @@ import (
 	"agent-watch/internal/mail"
 	"agent-watch/internal/names"
 	"agent-watch/internal/persona"
+	"agent-watch/internal/runtime"
 	"agent-watch/internal/usage"
 )
 
@@ -285,6 +286,26 @@ func Parse(data []byte, personas map[string]*persona.Persona) (*Config, error) {
 		if s.Cwd != "" {
 			a.Cwd = s.Cwd
 		}
+		if s.Runtime != "" && s.Runtime != "coxswain" { // D139: this agent runs on one local harness
+			if _, err := runtime.For(s.Runtime); err != nil {
+				return nil, fmt.Errorf("agent %s: %w (or \"coxswain\")", s.Name, err)
+			}
+			if s.Template != "" {
+				return nil, fmt.Errorf("agent %s: template is for runtime coxswain, not %s", s.Name, s.Runtime)
+			}
+			model := s.Model
+			if model == "" {
+				for _, h := range a.Persona.Harnesses {
+					if h.Runtime == s.Runtime {
+						model = h.Model
+						break
+					}
+				}
+			}
+			pinned := *a.Persona // the persona is shared: only this agent's copy changes
+			pinned.Harnesses = []persona.Harness{{Runtime: s.Runtime, Model: model}}
+			a.Persona, a.Model = &pinned, model
+		}
 		// D29: a model or program for one harness is wrong for the others.
 		for key, v := range map[string]string{"model": s.Model, "cmd": s.Cmd} {
 			if v != "" && len(a.Persona.Harnesses) > 1 {
@@ -310,8 +331,6 @@ func Parse(data []byte, personas map[string]*persona.Persona) (*Config, error) {
 			if a.Template == "" {
 				a.Template = a.Persona.Name
 			}
-		default:
-			return nil, fmt.Errorf("agent %s: runtime %q: the only agent-level runtime is \"coxswain\" (set harnesses in the persona)", s.Name, s.Runtime)
 		}
 	}
 

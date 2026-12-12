@@ -274,6 +274,10 @@ func (b *tuiBackend) SetHarness(name, harness string, handoff bool) (string, err
 	return switchHarness(b.d, b.p, name, o, handoff)
 }
 
+func (b *tuiBackend) SaveHarness(name string) (string, error) {
+	return saveHarness(b.d, b.p, name)
+}
+
 func (b *tuiBackend) Attach(name string) (*exec.Cmd, error) {
 	argv, err := attachArgv(b.d, b.p, name)
 	if err != nil {

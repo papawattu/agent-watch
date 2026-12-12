@@ -1,7 +1,7 @@
- Project: acme                <enter> Pane    <r>      Restart  <e> Edit aw.toml           ┌─┐┬ ┬   
- Team:    3 (1 busy)          <s>     Attach  <ctrl-d> Kill     <d> Describe               ├─┤│││   
- Tasks:   2 (1 in review)     <p>     Prompt  <space>  Mark     <t> Tasks                  ┴ ┴└┴┘   
- Unread:  1   watcher: ok     <m>     Mail    <h>      Harness  </> Filter                 test     
+ Project: acme                <enter> Pane    <r>      Restart  <H> Save harness           ┌─┐┬ ┬   
+ Team:    3 (1 busy)          <s>     Attach  <ctrl-d> Kill     <e> Edit aw.toml           ├─┤│││   
+ Tasks:   2 (1 in review)     <p>     Prompt  <space>  Mark     <d> Describe               ┴ ┴└┴┘   
+ Unread:  1   watcher: ok     <m>     Mail    <h>      Harness  <t> Tasks                  test     
 ┌───────────────────────────────────────── Agents(all)[3] ─────────────────────────────────────────┐
 │ NAME       PERSONA   STATE      STATUS  TASK  RUNTIME                 MODEL       UNREAD  ACTIVE │
 │ builder-1  builder   running    busy    T-1   claude-code             sonnet-5-5  0       2s     │

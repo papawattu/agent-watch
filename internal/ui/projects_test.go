@@ -156,3 +156,28 @@ func TestHarnessKeyHandoff(t *testing.T) {
 		t.Fatalf("stopped agent: calls = %v", h.f.calls)
 	}
 }
+
+// D139: H saves a switched agent's harness after a question; an agent that isn't switched is
+// refused without a call.
+func TestSaveHarnessKey(t *testing.T) {
+	h := newH(t, 120, 30)
+	h.f.snap.Agents[2].Runtime = "pi (switched)"
+	h.send(tickMsg{})
+	h.cmd("agents")
+	h.selectRow(h.f.snap.Agents[0].Name)
+	h.keys("H")
+	h.has("isn't switched")
+	h.none("save-harness")
+	name := h.f.snap.Agents[2].Name
+	h.selectRow(name)
+	h.keys("H")
+	h.has("Save " + name + "'s harness (pi) to aw.toml as its own?")
+	h.keys("n")
+	h.none("save-harness")
+	h.keys("H")
+	h.keys("y")
+	if h.f.count("save-harness "+name) != 1 {
+		t.Fatalf("calls = %v", h.f.calls)
+	}
+	h.has("saved " + name + "'s harness to aw.toml")
+}

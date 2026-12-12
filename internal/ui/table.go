@@ -582,6 +582,16 @@ func init() {
 			}},
 			{hint{"space", "Mark"}, nil},
 			{hint{"h", "Harness"}, func(a *App, _ *tableView, r row) tea.Cmd { a.harnessPrompt(r.data.(AgentRow)); return nil }},
+			{hint{"H", "Save harness"}, func(a *App, _ *tableView, r row) tea.Cmd { // D139
+				ag := r.data.(AgentRow)
+				if !strings.Contains(ag.Runtime, "(switched)") {
+					a.flashError(ag.Name + " isn't switched: its harness is already aw.toml's")
+					return nil
+				}
+				a.ask("Save "+ag.Name+"'s harness ("+strings.TrimSuffix(ag.Runtime, " (switched)")+") to aw.toml as its own?",
+					func() error { _, err := a.b.SaveHarness(ag.Name); return err }, "saved "+ag.Name+"'s harness to aw.toml")
+				return nil
+			}},
 			{hint{"e", "Edit aw.toml"}, func(a *App, _ *tableView, _ row) tea.Cmd { return a.edit("config", "", "aw.toml") }},
 			{hint{"d", "Describe"}, func(a *App, _ *tableView, r row) tea.Cmd { return a.push(newDescribe("agent", r.key)) }},
 			{hint{"t", "Tasks"}, func(a *App, _ *tableView, r row) tea.Cmd {

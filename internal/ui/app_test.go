@@ -74,6 +74,11 @@ func (f *fake) Switch(home string) error {
 	}
 	return f.actErr
 }
+func (f *fake) SaveHarness(a string) (string, error) {
+	f.calls = append(f.calls, "save-harness "+a)
+	return "saved " + a + "'s harness to aw.toml", f.actErr
+}
+
 func (f *fake) SetHarness(a, h string, handoff bool) (string, error) {
 	if handoff {
 		f.calls = append(f.calls, "harness-handoff "+a+" "+h)
