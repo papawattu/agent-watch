@@ -64,6 +64,7 @@ type tableView struct {
 	cursor int
 	key    string // the selected row's key (D25)
 	offset int
+	page   int // rows the last render showed, for pgup/pgdown
 	sortBy *sortKey
 	desc   bool
 	marked map[string]bool // row keys marked with space (D84)
@@ -183,9 +184,13 @@ func (v *tableView) handle(a *App, k tea.KeyMsg) (tea.Cmd, bool) {
 		v.move(v.cursor + 1)
 	case "k", "up":
 		v.move(v.cursor - 1)
-	case "g":
+	case "pgdown":
+		v.move(v.cursor + max(v.page, 1))
+	case "pgup":
+		v.move(v.cursor - max(v.page, 1))
+	case "g", "home":
 		v.move(0)
-	case "G":
+	case "G", "end":
 		v.move(len(v.rows) - 1)
 	case " ":
 		if !v.res.markable {
@@ -392,6 +397,7 @@ func (v *tableView) body(a *App, w, h int) []string {
 	}
 	out := []string{headerStyle.Render(line(cols))}
 	visible := h - 1
+	v.page = visible
 	if v.cursor < v.offset {
 		v.offset = v.cursor
 	}

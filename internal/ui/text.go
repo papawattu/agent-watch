@@ -10,6 +10,7 @@ import (
 
 // textView shows text: an agent's pane, a describe, a message or the help.
 type textView struct {
+	page    int    // lines the last render showed, for pgup/pgdown
 	name    string // box title
 	crumbS  string
 	keys    []hint
@@ -157,9 +158,13 @@ func (v *textView) handle(a *App, k tea.KeyMsg) (tea.Cmd, bool) {
 		v.offset++
 	case "k", "up":
 		v.offset--
-	case "g":
+	case "pgdown":
+		v.offset += max(v.page, 1)
+	case "pgup":
+		v.offset -= max(v.page, 1)
+	case "g", "home":
 		v.offset = 0
-	case "G":
+	case "G", "end":
 		v.offset = len(v.lines) + len(v.disp)
 	case "n", "N":
 		if v.query != "" {
@@ -237,6 +242,7 @@ func (v *textView) body(a *App, w, h int) []string {
 		return nil
 	}
 	v.disp = v.display(w)
+	v.page = h
 	maxOff := len(v.disp) - h
 	if maxOff < 0 {
 		maxOff = 0

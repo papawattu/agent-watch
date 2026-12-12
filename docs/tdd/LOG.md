@@ -3081,3 +3081,12 @@ The gap: when a remote task's Loop fails, D118 blocks the task. When the human u
 - TestApprovalIsObvious: one awaiting Loop names it in the badge and marks its agent "(approve plan)"; two name the count and the oldest; the remote pane shows the keys; a doctor finding is shown beside the badge, not over it; an Implementing Loop shows neither badge nor note.
 - TestLoopsOffAndFooter: the footer shows the badge instead of the Loop count; unreachable coxswain still says so.
 - **Mutants caught:** nobadge (no footer badge) fails both; nonote (no row note) and nopanekeys (no keys in the pane) fail TestApprovalIsObvious.
+
+## Cycle 42: page keys in lists and text views
+
+- **The request.** "page up and down keys dont work on the lists". Tables and text views knew only j/k, the arrows and g/G.
+- **Change.** `pgdown`/`pgup` move a list's cursor by the rows the last render showed (stopping at the ends), and scroll a text view by its height. `home`/`end` alias `g`/`G`. Help lists `pgup/pgdn Page`. A following pane (`f`) still pins to the bottom, as with `k`.
+
+### Tests
+- TestPageKeys: 50 tasks; pgdown moves the cursor one page, pgup twice stops at the top, end/home go to the last/first row, pgdown at the end stays; a 200-line text view pages down past line 1, back up, and end shows the last line.
+- **Mutants caught:** no table pgdown, no table home, no text pgdown, a text view that doesn't record its height.

@@ -121,7 +121,7 @@ type actionMsg struct {
 
 var globalKeys = []hint{
 	{":", "Command"}, {"/", "Filter"}, {"esc", "Back"}, {"?", "Help"},
-	{"j/k", "Down/Up"}, {"g/G", "Top/Bottom"}, {"tab", "Agents/Loops"}, {"ctrl+r", "Refresh"}, {"ctrl+c", "Quit"},
+	{"j/k", "Down/Up"}, {"g/G", "Top/Bottom"}, {"pgup/pgdn", "Page"}, {"tab", "Agents/Loops"}, {"ctrl+r", "Refresh"}, {"ctrl+c", "Quit"},
 }
 
 func New(b Backend, o Options) *App {
