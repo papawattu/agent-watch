@@ -101,10 +101,18 @@ func TestBuiltinPolicy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, n := range []string{"reviewer", "orchestrator", "product-owner"} {
+	for _, n := range []string{"reviewer", "orchestrator"} {
 		if !ps[n].Readonly {
 			t.Errorf("%s should be readonly", n)
 		}
+	}
+	// The product owner commits its own specs and docs, so it needs write tools,
+	// but only under docs/.
+	if ps["product-owner"].Readonly {
+		t.Errorf("product-owner should not be readonly")
+	}
+	if got := strings.Join(ps["product-owner"].Writes, ","); got != "docs/**" {
+		t.Errorf("product-owner writes = %s", got)
 	}
 	if got := strings.Join(ps["qa"].Writes, ","); got != "tests/e2e/**,tests/integration/**,qa/**" {
 		t.Errorf("qa writes = %s", got)
