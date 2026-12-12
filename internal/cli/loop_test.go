@@ -50,7 +50,7 @@ func TestLoopList(t *testing.T) {
 func TestLoopActions(t *testing.T) {
 	e := coxEnv(t)
 	n := len(e.ran)
-	e.fails("orchestrator", "for the human", "loop", "approve", "awaiting")
+	e.fails("orchestrator", "loop.approve capability", "loop", "approve", "awaiting") // D146: not in its persona
 	e.fails("builder-1", "for the human", "loop", "pause", "paused")
 	if len(e.ran) != n {
 		t.Fatalf("an agent's action ran %q", e.ran[n:])
@@ -463,5 +463,39 @@ func TestPrintRemoteReport(t *testing.T) {
 		if !strings.Contains(b.String(), want) {
 			t.Errorf("no %q in:\n%s", want, b.String())
 		}
+	}
+}
+
+// D146: an agent whose persona has loop.approve may approve or reject a plan, and nothing else
+// the human does with a Loop. One without it may do neither.
+func TestLoopApproveCapability(t *testing.T) {
+	e := coxEnv(t)
+	path := filepath.Join(e.root, ".aw", "personas", "orchestrator.md")
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc := strings.Replace(string(raw), "capabilities: [task.manage, team.scale]", "capabilities: [task.manage, team.scale, loop.approve]", 1)
+	if doc == string(raw) {
+		t.Fatal("setup: the orchestrator persona's capabilities line moved")
+	}
+	if err := os.WriteFile(path, []byte(doc), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	e.run("orchestrator", "loop", "approve", "awaiting")
+	if got := strings.Join(e.ran[len(e.ran)-1], " "); got != "kubectl-cox --context kc -n samples approve awaiting" {
+		t.Fatalf("approve argv: %s", got)
+	}
+	e.run("orchestrator", "loop", "reject", "awaiting", "--reason", "split it")
+	if got := strings.Join(e.ran[len(e.ran)-1], " "); !strings.HasSuffix(got, "reject awaiting --reason split it") {
+		t.Fatalf("reject argv: %s", got)
+	}
+	n := len(e.ran)
+	e.fails("orchestrator", "for the human", "loop", "pause", "paused")
+	e.fails("orchestrator", "for the human", "loop", "purge")
+	e.fails("reviewer", "loop.approve capability", "loop", "approve", "awaiting")
+	e.fails("reviewer", "loop.approve capability", "loop", "reject", "awaiting", "--reason", "x")
+	if len(e.ran) != n {
+		t.Fatalf("a refused action ran %q", e.ran[n:])
 	}
 }

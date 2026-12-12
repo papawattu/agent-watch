@@ -21,6 +21,7 @@ import (
 	"agent-watch/internal/agent"
 	"agent-watch/internal/fsutil"
 	"agent-watch/internal/mail"
+	"agent-watch/internal/persona"
 	"agent-watch/internal/task"
 	"agent-watch/internal/tmux"
 	"agent-watch/internal/usage"
@@ -1296,6 +1297,18 @@ func subjectLine(s string, n int) string {
 	return string(r)
 }
 
+// planDeciders are the local agents whose persona may approve or reject a Loop's plan (D146).
+// A remote agent is left out: it reads no mail (D144).
+func (w *Watcher) planDeciders() []string {
+	var out []string
+	for _, a := range w.Manager.Config.Agents {
+		if a.Persona != nil && a.Persona.Has(persona.LoopApprove) && !a.Remote() {
+			out = append(out, a.Name)
+		}
+	}
+	return out
+}
+
 // watchLoops mails the human once per new Loop event (D101-D104).
 func (w *Watcher) watchLoops(st *state, now time.Time, r *Report) error {
 	if w.Loops == nil || (!st.LoopsAt.IsZero() && now.Sub(st.LoopsAt) < w.LoopPoll) {
@@ -1332,7 +1345,11 @@ func (w *Watcher) watchLoops(st *state, now time.Time, r *Report) error {
 				continue // the first pass and unwanted kinds are recorded, not mailed
 			}
 			body := "Loop " + ref + "\nGoal: " + l.Goal + "\n\n" + e.body
-			if _, err := w.Store.Send(&mail.Message{From: mail.Watcher, To: []string{mail.Human}, Kind: "status",
+			to := []string{mail.Human}
+			if e.kind == "approval" { // D146: an agent that may decide on a plan hears of it too
+				to = append(to, w.planDeciders()...)
+			}
+			if _, err := w.Store.Send(&mail.Message{From: mail.Watcher, To: to, Kind: "status",
 				Subject: subjectLine("loop "+l.Name+": "+e.what, 60), Body: body}); err != nil {
 				return fmt.Errorf("loop mail: %w", err)
 			}

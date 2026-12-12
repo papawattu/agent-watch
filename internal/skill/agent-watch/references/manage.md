@@ -22,3 +22,14 @@ Change a task with `aw task amend`, not by mail. The description is what its bui
 - `aw check`: files changed outside a persona's `writes`.
 - The watcher mails you (`--kind status`) when a task stays still for an hour, or an agent ignored its reminders about one. Reassign, unblock or ask.
 - New tasks, `qa-failed` and `blocked` are your move.
+
+## Loop plans (with the loop.approve capability)
+A remote builder's Loop writes a plan and waits for approval. The watcher mails you when one is waiting.
+
+```sh
+aw loop plan <loop>                        # read it
+aw loop approve <loop>                     # it implements the plan
+aw loop reject <loop> --reason "why"       # it re-plans with the reason
+```
+
+Approve a plan that does what its task asks: within scope, meeting the acceptance criteria, nothing extra. Reject with a concrete reason when it doesn't. Leave a plan for the human when it touches production, secrets, deleting data, or anything the task didn't ask for. Pausing, resuming, retrying and purging Loops stay with the human.

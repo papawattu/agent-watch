@@ -13,6 +13,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"agent-watch/internal/coxswain"
+	"agent-watch/internal/persona"
 )
 
 // execRunner runs kubectl and kubectl-cox for real; the error carries their stderr.
@@ -185,15 +186,38 @@ func loopCmd(d Deps) *cobra.Command {
 	}
 	logs.Flags().StringVar(&component, "component", "agent", "agent, proxy, verify or deliver")
 	c.AddCommand(logs)
-	// Acting: the human only (Principle 2, Q3).
+	// Acting: the human only (Principle 2, Q3), except a plan decision, which an agent whose
+	// persona has loop.approve may make too (D146).
 	human := func(verb string) error {
 		if a := d.Getenv("AW_AGENT"); a != "" {
 			return fmt.Errorf("aw loop %s is for the human (you are %s)", verb, a)
 		}
 		return nil
 	}
+	planDecision := func(verb string) error {
+		if d.Getenv("AW_AGENT") == "" {
+			return nil
+		}
+		p, me, err := d.caller()
+		if err != nil {
+			return err
+		}
+		if err := require(p, me, persona.LoopApprove); err != nil {
+			return fmt.Errorf("aw loop %s: %w", verb, err)
+		}
+		return nil
+	}
+	approve := &cobra.Command{
+		Use: "approve <loop>", Short: "Approve a Loop's plan (the human, or " + persona.LoopApprove + ")", Args: cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := planDecision("approve"); err != nil {
+				return err
+			}
+			return passThrough(cmd, client, args[0], "approve")
+		},
+	}
+	c.AddCommand(approve)
 	for _, v := range []struct{ verb, short string }{
-		{"approve", "Approve a Loop's plan"},
 		{"pause", "Pause a Loop"},
 		{"resume", "Resume a paused Loop"},
 		{"retry", "Retry a Loop that failed in its sandbox"},
@@ -211,9 +235,9 @@ func loopCmd(d Deps) *cobra.Command {
 	}
 	var reason string
 	reject := &cobra.Command{
-		Use: "reject <loop> --reason <why>", Short: "Reject a Loop's plan (human only)", Args: cobra.ExactArgs(1),
+		Use: "reject <loop> --reason <why>", Short: "Reject a Loop's plan (the human, or " + persona.LoopApprove + ")", Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if err := human("reject"); err != nil {
+			if err := planDecision("reject"); err != nil {
 				return err
 			}
 			if strings.TrimSpace(reason) == "" {

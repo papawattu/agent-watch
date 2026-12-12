@@ -9,6 +9,7 @@ import (
 
 	"agent-watch/internal/coxswain"
 	"agent-watch/internal/mail"
+	"agent-watch/internal/persona"
 )
 
 type cluster struct {
@@ -313,5 +314,47 @@ func TestRemoteMailBounced(t *testing.T) {
 	}
 	if len(fx.sent("cox-builder-1")) != 0 {
 		t.Fatalf("nothing is typed for a remote agent, got %q", fx.sent("cox-builder-1"))
+	}
+}
+
+// D146: a plan waiting for approval is mailed to the human and to each local agent whose persona
+// has loop.approve; not to one without it, and not to a remote one (it reads no mail). Other Loop
+// events still go to the human only.
+func TestApprovalMailToPlanDeciders(t *testing.T) {
+	fx := setup(t, "[team]\norchestrator = 1\nreviewer = 1\n[[agent]]\nname = \"cox-builder-1\"\npersona = \"builder\"\nruntime = \"coxswain\"\n"+
+		"[coxswain]\ncontext = \"kc\"\nrepo = \"http://gitea/x.git\"\ngit_remote = \"cox\"\nnamespaces = [\"aw\"]\n")
+	for _, a := range fx.w.Manager.Config.Agents {
+		if a.Name == "orchestrator" || a.Name == "cox-builder-1" {
+			a.Persona.Capabilities = append(a.Persona.Capabilities, persona.LoopApprove)
+		}
+	}
+	c := &cluster{}
+	c.set("plan", func(l *coxswain.Loop) { l.Phase = "Implementing" })
+	fx.w.Loops, fx.w.LoopAlerts = c.list, []string{"approval", "failed"}
+	fx.tick()
+	c.set("plan", func(l *coxswain.Loop) { l.Phase = "AwaitingApproval"; l.PlanAttempt = 1 })
+	c.set("broke", func(l *coxswain.Loop) { l.Phase = "Failed"; l.FailedReason = "Stalled" })
+	fx.clk.t = fx.clk.t.Add(time.Minute)
+	fx.tick()
+	got := func(box, subject string) int {
+		es, err := fx.store.List(box, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		n := 0
+		for _, e := range es {
+			if strings.Contains(e.Message.Subject, subject) {
+				n++
+			}
+		}
+		return n
+	}
+	for box, want := range map[string]int{"human": 1, "orchestrator": 1, "reviewer": 0, "cox-builder-1": 0} {
+		if n := got(box, "loop plan: awaiting approval"); n != want {
+			t.Errorf("%s got %d approval mails, want %d", box, n, want)
+		}
+	}
+	if got("human", "loop broke: failed") != 1 || got("orchestrator", "loop broke: failed") != 0 {
+		t.Errorf("a failure goes to the human only")
 	}
 }

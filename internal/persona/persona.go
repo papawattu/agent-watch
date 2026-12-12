@@ -168,6 +168,10 @@ func (p *Persona) HasSkill() bool {
 // SkillName is the one skill aw installs (D60).
 const SkillName = "agent-watch"
 
+// LoopApprove is the capability to approve or reject a coxswain Loop's plan in place of the
+// human (D146). The watcher also mails such agents when a plan is waiting.
+const LoopApprove = "loop.approve"
+
 // Has reports whether the persona has a capability such as "merge" or "task.manage".
 func (p *Persona) Has(capability string) bool {
 	for _, c := range p.Capabilities {

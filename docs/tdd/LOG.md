@@ -3148,3 +3148,15 @@ The gap: when a remote task's Loop fails, D118 blocks the task. When the human u
 - TestAmend: the amendment is appended and saved; the state is unchanged; the checks block is kept; a second amendment keeps the first; empty and closed are refused.
 - TestTaskAmendCLI: a local owner is told and gets the mail; `task show` shows the amendment and its history note; a builder without task.manage is refused; a remote owner gets no mail, and the output says its next Loop is told.
 - **Mutants caught:** no open check; body replaced instead of appended; no history note; no empty check; no remote check; owner not mailed.
+
+## Cycle 48: an orchestrator may approve Loop plans (D146)
+
+- **The request.** "orchestrator should be able to approve loops". A remote builder's Loop waits for plan approval, which was the human's alone (Principle 2, Q3). On 2026-12-12 plans waited 10 minutes to 3 hours for the human.
+- **D146.** A new capability, `loop.approve`. An agent whose persona has it may run `aw loop approve` and `aw loop reject`. Pause, resume, retry, redeliver and purge stay human-only. The human may always approve. An agent without the capability is refused, naming the capability. The watcher mails "awaiting approval" to the human and to each local agent with the capability. Remote agents are left out (they read no mail, D144), and other Loop events still go to the human only.
+- aw's built-in orchestrator does **not** get the capability, so a new project keeps the human gate. pixme's and coxswain's orchestrators were given it, with a rule: approve what does what its task asks, within scope; reject with a concrete reason; leave anything touching production, secrets, deleting data or out-of-scope work for the human. The skill's manage reference documents `aw loop plan` / `approve` / `reject`.
+
+### Tests
+- TestLoopApproveCapability: with the capability, approve and reject run with the exact argv; pause and purge are still refused; a reviewer without it is refused for both, and nothing runs.
+- TestLoopActions: an orchestrator without the capability is refused, naming it.
+- TestApprovalMailToPlanDeciders: approval mail reaches the human and the capable orchestrator, not the reviewer or a capable remote agent. A failure goes to the human only.
+- **Mutants caught:** no capability check; reject still human-only; deciders not mailed; remote agents included; every event mailed to deciders.
