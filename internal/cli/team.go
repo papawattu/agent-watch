@@ -286,14 +286,28 @@ func whoCmd(d Deps) *cobra.Command {
 	return c
 }
 
+// waitingNotifications are the Claude Code notification types that wait on the human (D142).
+// Others, such as idle_prompt (sent after ~60s idle) and auth_success, don't.
+var waitingNotifications = map[string]bool{"permission_prompt": true, "elicitation_dialog": true}
+
 func statusCmd(d Deps) *cobra.Command {
-	return &cobra.Command{
+	var notification bool
+	c := &cobra.Command{
 		Use:   "status <" + strings.Join(agent.HookStates, "|") + ">",
 		Short: "Report this agent's status (called by runtime hooks)",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if d.Getenv("AW_AGENT") == "" {
 				return errors.New("AW_AGENT is not set: aw status is run from inside an agent session")
+			}
+			if notification && d.Stdin != nil { // D142: the hook's JSON input names the notification
+				var in struct {
+					Type string `json:"notification_type"`
+				}
+				b, _ := io.ReadAll(io.LimitReader(d.Stdin, 1<<16))
+				if json.Unmarshal(b, &in) == nil && in.Type != "" && !waitingNotifications[in.Type] {
+					return nil // not waiting on the human: leave the status as it is
+				}
 			}
 			p, err := d.load()
 			if err != nil {
@@ -306,6 +320,9 @@ func statusCmd(d Deps) *cobra.Command {
 			return p.Manager.SetHookStatus(me, args[0])
 		},
 	}
+	c.Flags().BoolVar(&notification, "notification", false,
+		"read a Claude Code Notification hook's input from stdin, and report only one that waits on the human")
+	return c
 }
 
 func attachCmd(d Deps) *cobra.Command {

@@ -232,7 +232,8 @@ func hookSettings(awBin string) ([]byte, error) {
 		Command string `json:"command"`
 	}
 	type group struct {
-		Hooks []hook `json:"hooks"`
+		Matcher string `json:"matcher,omitempty"`
+		Hooks   []hook `json:"hooks"`
 	}
 	status := func(state string) []group {
 		return []group{{Hooks: []hook{{Type: "command", Command: command(awBin, "status", state)}}}}
@@ -242,7 +243,11 @@ func hookSettings(awBin string) ([]byte, error) {
 		"SessionStart":     status("idle"),
 		"UserPromptSubmit": status("busy"),
 		"Stop":             status("idle"),
-		"Notification":     status("waiting"),
+		// D142: Notification also fires after ~60s of plain idleness ("waiting for your input"),
+		// which isn't waiting on the human: only a permission prompt or a question is. The
+		// matcher keeps the rest out, and the hook's input is checked too (--notification).
+		"Notification": {{Matcher: "permission_prompt|elicitation_dialog",
+			Hooks: []hook{{Type: "command", Command: command(awBin, "status", "waiting", "--notification")}}}},
 	}}, "", "  ")
 }
 

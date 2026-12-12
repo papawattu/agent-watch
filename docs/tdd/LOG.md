@@ -3101,3 +3101,16 @@ The gap: when a remote task's Loop fails, D118 blocks the task. When the human u
 ### Tests
 - TestFirstLineEnterAgain: a stuck kickoff gets no Enter before 10s, then exactly 3; a line taken (busy, then idle) gets none; a whole turn between two passes (only a newer hook report shows it) gets none; a pane without the line gets none; after a watcher restart the Enter still comes.
 - **Mutants caught:** no Enter sent; no hook-report check (caught by the whole-turn case, added after this mutant first survived); no pane check; no cap; no wait; the line not recorded.
+
+## Cycle 44: an idle Claude Code agent isn't "waiting" (D142)
+
+- **The bug.** Claude Code's Notification hook fires for a permission prompt, and also after ~60s of plain idleness ("Claude is waiting for your input", type `idle_prompt`). aw mapped every Notification to `waiting`, so an idle Claude Code agent soon showed waiting, and the watcher, which never types into a waiting agent, stopped nudging it. pixme's product-owner sat "waiting" 2h46m with 8 unread messages; ux-designer 2h24m with 2.
+- **D142:**
+  - **(a) Matcher.** The Notification hook is registered with matcher `permission_prompt|elicitation_dialog`.
+  - **(b) Input check.** The hook runs `aw status waiting --notification`, which reads the hook's JSON input. A `notification_type` other than those two leaves the status as it was. No type, or no input, still reports waiting (older Claude Code). Without the flag, stdin isn't read: pi's extension runs `aw status` with `execFile`, which leaves stdin open.
+  - A running agent keeps its old hooks until it restarts (Claude Code reads hooks at start).
+
+### Tests
+- TestStatusNotification: idle_prompt and auth_success leave idle; permission_prompt and elicitation_dialog report waiting; no type, and no input, report waiting; without the flag stdin is ignored.
+- TestClaudeCodeHooks: Notification carries the matcher and `--notification`; the other hooks have no matcher.
+- **Mutants caught:** no filter; every type ignored; stdin read without the flag; an empty type ignored; no matcher; no flag.

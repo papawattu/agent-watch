@@ -270,6 +270,49 @@ func TestStatusCommand(t *testing.T) {
 	e.fails("", "AW_AGENT", "status", "busy")
 }
 
+// D142: Claude Code's Notification hook also fires after ~60s idle. With --notification, aw
+// status reads the hook's input and reports waiting only for a prompt or a question.
+func TestStatusNotification(t *testing.T) {
+	e := initialised(t)
+	read := func() string {
+		b, _ := os.ReadFile(filepath.Join(e.root, ".aw", "state", "qa.status"))
+		return strings.TrimSpace(string(b))
+	}
+	e.run("qa", "status", "idle")
+	for _, typ := range []string{"idle_prompt", "auth_success"} {
+		if _, err := e.runIn("qa", `{"hook_event_name":"Notification","notification_type":"`+typ+`","message":"Claude is waiting for your input"}`,
+			"status", "waiting", "--notification"); err != nil {
+			t.Fatal(err)
+		}
+		if got := read(); got != "idle" {
+			t.Fatalf("%s must leave the status idle, got %q", typ, got)
+		}
+	}
+	for _, typ := range []string{"permission_prompt", "elicitation_dialog"} {
+		e.run("qa", "status", "idle")
+		if _, err := e.runIn("qa", `{"notification_type":"`+typ+`"}`, "status", "waiting", "--notification"); err != nil {
+			t.Fatal(err)
+		}
+		if got := read(); got != "waiting" {
+			t.Fatalf("%s is waiting on the human, got %q", typ, got)
+		}
+	}
+	// No type (an older Claude Code) or no input: waiting, as before.
+	e.run("qa", "status", "idle")
+	if _, err := e.runIn("qa", `{"message":"needs permission"}`, "status", "waiting", "--notification"); err != nil || read() != "waiting" {
+		t.Fatalf("no type: want waiting, got %q %v", read(), err)
+	}
+	e.run("qa", "status", "idle")
+	if _, err := e.runIn("qa", "", "status", "waiting", "--notification"); err != nil || read() != "waiting" {
+		t.Fatalf("no input: want waiting, got %q %v", read(), err)
+	}
+	// Without the flag stdin isn't read: pi's extension leaves it open.
+	e.run("qa", "status", "idle")
+	if _, err := e.runIn("qa", `{"notification_type":"idle_prompt"}`, "status", "waiting"); err != nil || read() != "waiting" {
+		t.Fatalf("without --notification: want waiting, got %q %v", read(), err)
+	}
+}
+
 // attach replaces the process with tmux attach on the project's socket.
 func TestAttach(t *testing.T) {
 	e := initialised(t)

@@ -51,17 +51,20 @@ func TestClaudeCodeHooks(t *testing.T) {
 	}
 	var settings struct {
 		Hooks map[string][]struct {
-			Hooks []struct{ Type, Command string } `json:"hooks"`
+			Matcher string                           `json:"matcher"`
+			Hooks   []struct{ Type, Command string } `json:"hooks"`
 		} `json:"hooks"`
 	}
 	if err := json.Unmarshal(raw, &settings); err != nil {
 		t.Fatalf("invalid JSON: %v\n%s", err, raw)
 	}
 	// W12: SessionStart reports idle, or a fresh agent would never be nudged.
-	for event, state := range map[string]string{"SessionStart": "idle", "UserPromptSubmit": "busy", "Stop": "idle", "Notification": "waiting"} {
+	// D142: Notification only for a prompt or a question, and aw checks the hook's input too.
+	for event, want := range map[string][2]string{"SessionStart": {"idle", ""}, "UserPromptSubmit": {"busy", ""}, "Stop": {"idle", ""},
+		"Notification": {"waiting --notification", "permission_prompt|elicitation_dialog"}} {
 		h := settings.Hooks[event]
 		if len(h) != 1 || len(h[0].Hooks) != 1 || h[0].Hooks[0].Type != "command" ||
-			h[0].Hooks[0].Command != "/usr/local/bin/aw status "+state {
+			h[0].Hooks[0].Command != "/usr/local/bin/aw status "+want[0] || h[0].Matcher != want[1] {
 			t.Errorf("%s hook: %+v", event, h)
 		}
 	}
