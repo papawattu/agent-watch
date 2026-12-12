@@ -1,0 +1,13 @@
+id: pix-token-refresh
+repo: pixme
+base: f7437b159b8e29174594bfacfcfaff0a69e4920d
+source_pr: 154
+source_task: null
+tier: M
+ref_size: 215
+hidden_test_files:
+- internal/cloud/sync_test.go
+touched_files:
+- internal/cloud/connector/googlePhotos.go
+- internal/cloud/sync.go
+grade: go test -count=1 ./internal/cloud -run '^(TestSyncConnection_DoesNotRefreshFreshToken|TestSyncConnection_RefreshPersistFailureFailsPoll|TestSyncConnection_RefreshesExpiredToken|TestSyncManager_StopTwice)$'

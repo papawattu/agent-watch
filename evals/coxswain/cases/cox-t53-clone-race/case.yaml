@@ -1,0 +1,16 @@
+id: cox-t53-clone-race
+repo: coxswain
+base: 061b94f85ae3e4730a51389b7a4379d5edc6e0cf
+source_pr: 628
+source_task: T-53
+tier: L
+ref_size: 314
+hidden_test_files:
+- internal/controller/loop_t53_clone_job_race_test.go
+touched_files:
+- internal/controller/loop_clone_job.go
+grade: go test -count=1 ./internal/controller -args -ginkgo.focus='T\-53:\ cleanupCloneJob\ must\ not\ delete\ a\ clone\ pod\
+  the\ Job\ has\ not\ yet\ recorded|does\ not\ delete\ a\ Succeeded\ clone\ pod\ while\ the\ Job\ has\ not\ recorded\ success,\
+  and\ cleans\ up\ once\ the\ Job\ does\ \(AC1\)|does\ not\ delete\ or\ decide\ while\ the\ clone\ pod\ is\ Running\ and\
+  the\ Job\ is\ neither\ Failed\ nor\ Succeeded\ \(AC1\ in\-progress\)|keeps\ the\ pinned\ \+\ succeeded\ steady\ state\ stable:\
+  no\ new\ clone\ pod\ re\-arms\ the\ gate,\ the\ Job\ is\ kept\ \(AC2\)'

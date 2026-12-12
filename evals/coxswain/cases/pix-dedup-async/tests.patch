@@ -1,0 +1,55 @@
+diff --git a/internal/dedup/run_test.go b/internal/dedup/run_test.go
+new file mode 100644
+index 0000000..8605d96
+--- /dev/null
++++ b/internal/dedup/run_test.go
+@@ -0,0 +1,49 @@
++package dedup
++
++import (
++	"context"
++	"testing"
++	"time"
++
++	"github.com/papawattu/pixme/internal/store"
++)
++
++// Run does the initial backfill straight away (not after the first periodic
++// interval) and returns when ctx is cancelled. main starts it in a goroutine
++// so the HTTP server listens while a large library is hashed; doing this
++// synchronously before ListenAndServe crash-looped UAT on v0.1.14 (liveness
++// probe killed the pod mid-backfill).
++func TestRun_InitialPassIsImmediateAndCancellable(t *testing.T) {
++	dir := t.TempDir()
++	pb := writePngInDir(t, dir, "b.png")
++	hashes := store.NewMemBackedHashStore()
++	if err := hashes.UpsertHash(store.ImageHash{ImageID: "b", ContentHash: "bbb"}); err != nil {
++		t.Fatal(err)
++	}
++	ix := NewIndexer(&perceptualTestStore{
++		images: map[string]*store.ImageDescriptor{"b": {ID: "b", Name: "b.png", FilePath: pb}},
++		hashes: hashes,
++	})
++
++	ctx, cancel := context.WithCancel(context.Background())
++	done := make(chan struct{})
++	go func() { ix.Run(ctx, time.Hour); close(done) }()
++
++	deadline := time.Now().Add(2 * time.Second)
++	for {
++		h, _ := hashes.GetHash("b")
++		if h != nil && h.Perceptual != nil {
++			break
++		}
++		if time.Now().After(deadline) {
++			t.Fatal("initial pass did not run before the (1h) periodic interval")
++		}
++		time.Sleep(10 * time.Millisecond)
++	}
++	cancel()
++	select {
++	case <-done:
++	case <-time.After(time.Second):
++		t.Fatal("Run did not return after cancel")
++	}
++}

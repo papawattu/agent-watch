@@ -1,0 +1,62 @@
+diff --git a/docs/TDD-PLAN-PHASE1.md b/docs/TDD-PLAN-PHASE1.md
+index 16ca85e..07b23ec 100644
+--- a/docs/TDD-PLAN-PHASE1.md
++++ b/docs/TDD-PLAN-PHASE1.md
+@@ -33,7 +33,9 @@ the work for that phase, and writes `result.json` (which carries the reported
+   Loop-status RBAC (ADR-0004); the test asserts only on `result.json` + workspace
+   files. (The earlier "patch Loop status" mock is gone.)
+ - **A2** — *Planning phase.* Given a goal, the runner writes `PLAN.md` at
+-  `.coxswain/PLAN.md` with a ≤4KB summary, and sets `observedPhase=Planning`
++  `.coxswain/PLAN.md` with a summary capped at `spec.loop.planMaxBytes`
++  (default 16 KiB; an over-cap answer is cut with the visible truncation
++  marker — T-29), and sets `observedPhase=Planning`
+   complete. Seam: the PLAN.md file + result.
+ - **A3** — *Implementing phase.* The runner runs the model with a shell tool
+   (Phase 0 R3 already proved tool exec); here it additionally must write
+@@ -995,7 +997,7 @@ stops at Verifying; a runner report of Succeeded does not exit Verifying).
+ - `desiredPhase` / `observedPhase` (Phase) — the operator records the phase it asked for and the phase the runner reported. `desiredPhase` is also copied to `.coxswain/desired-phase` for the runner to read.
+ - `baseCommit` (string) — the SHA resolved from `spec.workspace.ref` at Loop start, pinned for the Loop's life (ADR-0005 round-4 D10). **Replaces** the old `verify.baselineHashes`.
+ - `currentVerify` `{ verifiedCommit string }` (ADR-0006/D27) — the operator's pin of the **current** iteration's verified commit, written on entering `Verifying` (D11) and used to bind the verify evidence to the commit being verified. Distinct from `verify.verifiedCommit` (what the *evidence* names); a mismatch or empty pin makes the evidence Unknown (fail-closed).
+-- `plan` `{ summary string (≤4KB), hash string (sha256 of PLAN.md) }`
++- `plan` `{ summary string (capped at spec.loop.planMaxBytes, default 16 KiB — T-29), hash string (sha256 of PLAN.md) }`
+ - `history []HistoryEntry` — the audit trail: `{ iteration, phase, reason, message, timestamp, verifiedCommit string (the SHA the verify Job checks out, set at `Verifying` start — ADR-0005 D11) }`
+ - `iteration` (int) — already present from Phase 0
+ - `verify` `{ lastCheckResults []string }` — the last verify outcome (from the verify Job's `initContainerStatuses` exit codes, one check per container — ADR-0005 D14) to feed forward. (The old `baselineHashes` is gone — replaced by `baseCommit` + the Job's glob diff.)
+diff --git a/runner/phase.go b/runner/phase.go
+index d69a220..db6a13c 100644
+--- a/runner/phase.go
++++ b/runner/phase.go
+@@ -28,8 +28,10 @@
+ //
+ // Phase work:
+ //   - Planning: the model is driven with a planning prompt and its final
+-//     answer is written to <workspace>/.coxswain/PLAN.md (<=4KB, A2); the
+-//     runner reports observedPhase=Planning.
++//     answer is written to <workspace>/.coxswain/PLAN.md (A2; capped at
++//     spec.loop.planMaxBytes / COX_PLAN_MAX_BYTES, default 16 KiB, with the
++//     visible truncation marker when cut — T-29); the runner reports
++//     observedPhase=Planning.
+ //   - Implementing: the model + shell loop does the work (A3); the runner
+ //     reports observedPhase=Implementing.
+ //   - Verifying is DROPPED from the runner (ADR-0005): verify evidence comes
+@@ -1198,14 +1200,12 @@ func readDesiredPhase(workspace string) (string, bool) {
+ }
+ 
+ // planningPrompt (A2) returns the PLANNING phase prompt: it seeds the model
+-// with the goal and asks for a concise plan summary (not the implementation
+-// itself) that the runner writes to PLAN.md. The plan cap is stated so the
+-// model's answer fits the cap (a plan over it is cut by writePlan with the
+-// visible truncation marker — T-29).
+-// planningPrompt (A2) returns the PLANNING phase prompt: it asks the model to
+-// produce a concise plan (a summary of the steps, not the implementation),
+-// capped to planCap bytes (the Plan.md cap). The plan is written to
+-// <workspace>/.coxswain/PLAN.md (writePlan).
++// with the goal and asks for a concise plan (a summary of the steps, not the
++// implementation) that the runner writes to <workspace>/.coxswain/PLAN.md
++// (writePlan). The prompt states the cap (planCap — the Loop's configured
++// spec.loop.planMaxBytes / COX_PLAN_MAX_BYTES, default 16 KiB, T-29) so the
++// model's answer fits it; a plan over the cap is cut by writePlan with the
++// visible truncation marker (T-29).
+ //
+ // B3 (PLAN-BETA / PLAN.md Phase 4): when the operator has written a
+ // plan-feedback file (the rejection reason the user set via cox reject),

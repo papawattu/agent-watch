@@ -1,0 +1,14 @@
+id: cox-policyblocked-zero
+repo: coxswain
+base: 4919b03047ec66e22c9e62e45717f7b5b04f47e9
+source_pr: 544
+source_task: null
+tier: S
+ref_size: 76
+hidden_test_files:
+- internal/controller/loop_f62_blocked_envtest_test.go
+touched_files:
+- docs/TROUBLESHOOTING.md
+- internal/controller/loop_audit.go
+grade: go test -count=1 ./internal/controller -args -ginkgo.focus='writes\ False/NoBlocksObserved,\ not\ True,\ when\ a\ healthy\
+  stream\ saw\ no\ block,\ and\ True\ once\ one\ arrives'

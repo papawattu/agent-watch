@@ -1,0 +1,3 @@
+# The repo's own Loop template (.aw/loops/builder.yaml) as aw dispatches it today, unchanged.
+# Other profiles override parts of spec; change one thing per profile so runs compare cleanly.
+spec: {}

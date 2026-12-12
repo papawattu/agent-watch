@@ -1,0 +1,97 @@
+diff --git a/cmd/runner_limits_flag_test.go b/cmd/runner_limits_flag_test.go
+new file mode 100644
+index 0000000..d45f617
+--- /dev/null
++++ b/cmd/runner_limits_flag_test.go
+@@ -0,0 +1,63 @@
++package main
++
++import (
++	"testing"
++
++	corev1 "k8s.io/api/core/v1"
++)
++
++func TestRunnerLimitsFlag(t *testing.T) {
++	f := newRunnerLimitsFlag()
++	if err := f.Set("memory=1Gi,cpu=1"); err != nil {
++		t.Fatalf("Set(%q) = %v", "memory=1Gi,cpu=1", err)
++	}
++	if got, want := f.String(), "memory=1Gi,cpu=1"; got != want {
++		t.Fatalf("String() = %q, want %q", got, want)
++	}
++	if q := f.limits[corev1.ResourceMemory]; q.String() != "1Gi" {
++		t.Fatalf("memory limit = %s, want 1Gi", q.String())
++	}
++	if q := f.limits[corev1.ResourceCPU]; q.String() != "1" {
++		t.Fatalf("cpu limit = %s, want 1", q.String())
++	}
++
++	// A single key: only memory is set.
++	m := newRunnerLimitsFlag()
++	if err := m.Set("memory=2Gi"); err != nil {
++		t.Fatalf("Set(%q) = %v", "memory=2Gi", err)
++	}
++	if _, ok := m.limits[corev1.ResourceCPU]; ok {
++		t.Fatal("cpu limit set though not given")
++	}
++
++	// A lone cpu is valid too.
++	if err := (newRunnerLimitsFlag()).Set("cpu=1"); err != nil {
++		t.Fatalf("Set(%q) = %v; a lone cpu is valid", "cpu=1", err)
++	}
++
++	// Empty value means no limits.
++	e := newRunnerLimitsFlag()
++	if err := e.Set(""); err != nil {
++		t.Fatalf("Set(\"\") = %v", err)
++	}
++	if len(e.limits) != 0 {
++		t.Fatalf("empty value set limits %v", e.limits)
++	}
++
++	for _, bad := range []string{
++		"memory=lots",           // not a quantity
++		"memory=0",              // not positive
++		"cpu=-1",                // not positive
++		"gpu=1",                 // unknown option
++		"memory=1Gi,memory=2Gi", // given twice
++	} {
++		if err := (newRunnerLimitsFlag()).Set(bad); err == nil {
++			t.Errorf("Set(%q) = nil; want an error", bad)
++		}
++	}
++
++	// Non-repeatable: a second Set errors.
++	if err := f.Set("memory=1Gi"); err == nil {
++		t.Fatal("a second Set succeeded; the flag is non-repeatable")
++	}
++}
+diff --git a/internal/controller/loop_agent_harness_envtest_test.go b/internal/controller/loop_agent_harness_envtest_test.go
+index 71dc52a..7bd1c14 100644
+--- a/internal/controller/loop_agent_harness_envtest_test.go
++++ b/internal/controller/loop_agent_harness_envtest_test.go
+@@ -163,6 +163,23 @@ var _ = Describe("D147: spec.agent.harness runs an operator-pinned agent adapter
+ 		Expect(lim.StorageEphemeral().IsZero()).To(BeFalse(), "the ephemeral-storage limit is kept")
+ 	})
+ 
++	It("H6: --runner-limits overrides the reference runner's agent limits (harness unset)", func() {
++		ns := hNs("h6")
++		defer func() { _ = k8sClient.Delete(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: ns}}) }()
++		r := hReconciler(record.NewFakeRecorder(64), nil)
++		r.RunnerLimits = corev1.ResourceList{
++			corev1.ResourceMemory: resource.MustParse("1Gi"), corev1.ResourceCPU: resource.MustParse("1")}
++		Expect(k8sClient.Create(ctx, hLoop(ns, "l6", ""))).To(Succeed()) // harness unset: the reference runner
++		hReconcile(r, ns, "l6")
++
++		sbx, err := hSandbox(ns, "l6")
++		Expect(err).NotTo(HaveOccurred())
++		lim := hAgent(sbx).Resources.Limits
++		Expect(lim.Memory().String()).To(Equal("1Gi"), "the --runner-limits memory")
++		Expect(lim.Cpu().String()).To(Equal("1"), "the --runner-limits cpu")
++		Expect(lim.StorageEphemeral().IsZero()).To(BeFalse(), "the ephemeral-storage limit is kept")
++	})
++
+ 	It("H2: an unlisted harness holds the Loop with no sandbox, once; listing it releases the Loop", func() {
+ 		ns := hNs("h2")
+ 		defer func() { _ = k8sClient.Delete(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: ns}}) }()

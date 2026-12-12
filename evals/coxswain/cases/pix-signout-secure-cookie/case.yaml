@@ -1,0 +1,12 @@
+id: pix-signout-secure-cookie
+repo: pixme
+base: 7d8abdc401806f85f15e6cbd1b27fb17d7b33dc1
+source_pr: 151
+source_task: null
+tier: S
+ref_size: 51
+hidden_test_files:
+- internal/controllers/testauthcontroller_test.go
+touched_files:
+- internal/controllers/testauthcontroller.go
+grade: go test -count=1 ./internal/controllers -run '^(TestTestAuth_PlainCookieOverHTTP|TestTestAuth_SignOutDeletesSecureCookie)$'

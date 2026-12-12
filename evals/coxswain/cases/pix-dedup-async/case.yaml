@@ -1,0 +1,13 @@
+id: pix-dedup-async
+repo: pixme
+base: 7194d39205e9ed599c5461b52f4b6f9d164f15cf
+source_pr: 268
+source_task: null
+tier: M
+ref_size: 128
+hidden_test_files:
+- internal/dedup/run_test.go
+touched_files:
+- cmd/pixme/main.go
+- internal/dedup/indexer.go
+grade: go test -count=1 ./internal/dedup -run '^(TestRun_InitialPassIsImmediateAndCancellable)$'

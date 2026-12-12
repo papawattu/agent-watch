@@ -1,0 +1,17 @@
+id: pix-dedup-periodic
+repo: pixme
+base: 80e18622bafbcc662176f9b461c6b5e2cf7beee0
+source_pr: 263
+source_task: null
+tier: M
+ref_size: 145
+hidden_test_files:
+- internal/config/dedup_hamming_test.go
+- internal/dedup/periodic_test.go
+touched_files:
+- cmd/pixme/main.go
+- internal/config/config.go
+- internal/dedup/indexer.go
+- internal/store/membacked_hash_store.go
+grade: go test -count=1 ./internal/config -run '^(TestDedupReindexSeconds_DefaultAndOverride|TestLoadConfig_DedupHammingMaxInvalid)$'
+  && go test -count=1 ./internal/dedup -run '^(TestRunPeriodic_HashesImagesAddedAfterStart|TestRunPeriodic_ZeroIntervalReturnsImmediately)$'

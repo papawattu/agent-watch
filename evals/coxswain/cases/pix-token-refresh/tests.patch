@@ -1,0 +1,153 @@
+diff --git a/internal/cloud/sync_test.go b/internal/cloud/sync_test.go
+index ead58db..9f97f6a 100644
+--- a/internal/cloud/sync_test.go
++++ b/internal/cloud/sync_test.go
+@@ -306,3 +306,148 @@ func TestSyncManager_StopTwice(t *testing.T) {
+ 	s.Stop()
+ 	s.Stop() // must not panic
+ }
++
++// A connector whose Refresh returns a fresh token, and whose List captures the
++// token the sync actually hands it, so we can assert an expired stored token is
++// refreshed before List runs.
++type tokenRecordingConnector struct {
++	fakeConnector
++	refreshed connector.Token  // returned from Refresh
++	listToken *connector.Token // set by List to what the sync passed in
++}
++
++func (t *tokenRecordingConnector) Refresh(ctx context.Context, _ connector.Token) (connector.Token, error) {
++	return t.refreshed, nil
++}
++func (t *tokenRecordingConnector) List(ctx context.Context, conn connector.Connection, _ string) ([]connector.RemoteItem, string, error) {
++	t.listToken = &conn.Token
++	return nil, "", nil
++}
++
++// The sync must refresh an expired provider token before calling List, use the
++// fresh token for the provider call, and persist the rotated token. Regression
++// test for the Google-import bug: without auto-refresh a connection's import
++// silently dies ~1h after connect (when the access token expires) and never
++// recovers, because nothing in the sync path ever called Refresh.
++func TestSyncConnection_RefreshesExpiredToken(t *testing.T) {
++	secret := []byte("secret-at-least-32-bytes-long!!!!!!!")
++	tokens := NewTokens(secret)
++
++	old := connector.Token{AccessToken: "old-access", RefreshToken: "old-refresh", ExpiresAt: time.Now().Add(-1 * time.Hour)}
++	fresh := connector.Token{AccessToken: "fresh-access", RefreshToken: "rotated-refresh", ExpiresAt: time.Now().Add(1 * time.Hour)}
++
++	c := &tokenRecordingConnector{fakeConnector: fakeConnector{provider: "google-photos"}, refreshed: fresh}
++	reg := connector.NewRegistry()
++	reg.Register(c)
++
++	connStore := store.NewMemBackedConnectionStore()
++	tokEnc, err := tokens.Encrypt(old)
++	if err != nil {
++		t.Fatalf("encrypt: %v", err)
++	}
++	ctx := context.Background()
++	if err := connStore.Create(ctx, &store.Connection{
++		ID: "conn-1", Provider: "google-photos", UserID: "u",
++		TokenEnc: tokEnc, ConfigJSON: "{}", Status: "active",
++	}); err != nil {
++		t.Fatalf("create: %v", err)
++	}
++
++	conn := store.Connection{ID: "conn-1", Provider: "google-photos", UserID: "u", TokenEnc: tokEnc, ConfigJSON: "{}", Status: "active"}
++	s := NewSyncManager(reg, connStore, store.NewMemBackedImportItemStore(), store.NewMemBackedImageStore(), metadata.NewMapper(nil), nil, nil, t.TempDir(), tokens, nil)
++	if err := s.SyncConnection(ctx, conn); err != nil {
++		t.Fatalf("sync: %v", err)
++	}
++
++	// List must have received the refreshed token, not the expired one.
++	if c.listToken == nil {
++		t.Fatal("List was not called")
++	}
++	if c.listToken.AccessToken != "fresh-access" {
++		t.Fatalf("List used token %q, want the refreshed %q", c.listToken.AccessToken, "fresh-access")
++	}
++
++	// The rotated token must be persisted so the next poll starts fresh.
++	got, err := connStore.Get(ctx, "conn-1")
++	if err != nil {
++		t.Fatalf("get: %v", err)
++	}
++	stored, err := tokens.Decrypt(got.TokenEnc)
++	if err != nil {
++		t.Fatalf("decrypt stored token: %v", err)
++	}
++	if stored.AccessToken != "fresh-access" || stored.RefreshToken != "rotated-refresh" {
++		t.Fatalf("persisted token = %+v, want the rotated fresh token", stored)
++	}
++}
++
++// An unexpired token must NOT be refreshed (no needless provider round-trips /
++// refresh-token churn on every poll). Refresh must be a no-op here.
++func TestSyncConnection_DoesNotRefreshFreshToken(t *testing.T) {
++	secret := []byte("secret-at-least-32-bytes-long!!!!!!!")
++	tokens := NewTokens(secret)
++	live := connector.Token{AccessToken: "live-access", RefreshToken: "live-refresh", ExpiresAt: time.Now().Add(1 * time.Hour)}
++	tokEnc, _ := tokens.Encrypt(live)
++
++	c := &tokenRecordingConnector{fakeConnector: fakeConnector{provider: "google-photos"}}
++	reg := connector.NewRegistry()
++	reg.Register(c)
++	connStore := store.NewMemBackedConnectionStore()
++	ctx := context.Background()
++
++	conn := store.Connection{ID: "conn-1", Provider: "google-photos", UserID: "u", TokenEnc: tokEnc, ConfigJSON: "{}", Status: "active"}
++	if err := connStore.Create(ctx, &store.Connection{ID: "conn-1", Provider: "google-photos", UserID: "u", TokenEnc: tokEnc, ConfigJSON: "{}", Status: "active"}); err != nil {
++		t.Fatalf("create: %v", err)
++	}
++	s := NewSyncManager(reg, connStore, store.NewMemBackedImportItemStore(), store.NewMemBackedImageStore(), metadata.NewMapper(nil), nil, nil, t.TempDir(), tokens, nil)
++	if err := s.SyncConnection(ctx, conn); err != nil {
++		t.Fatalf("sync: %v", err)
++	}
++	if c.listToken == nil || c.listToken.AccessToken != "live-access" {
++		t.Fatalf("List token = %+v, want the unexpired stored token untouched", c.listToken)
++	}
++}
++
++// setTokenFailingStore wraps a store and makes SetToken fail, to exercise the
++// refresh-succeeded-but-persist-failed path.
++type setTokenFailingStore struct{ store.ConnectionStore }
++
++func (s setTokenFailingStore) SetToken(context.Context, string, string) error {
++	return errors.New("disk full: cannot persist token")
++}
++
++// If a refresh succeeds (rotating the refresh token) but the resulting token
++// cannot be persisted, the poll must FAIL — not silently report "0 items"
++// success while the connection is now dead. Google has invalidated the old
++// refresh token, so reusing it would fail anyway; the only honest outcome is an
++// error that gets retried.
++func TestSyncConnection_RefreshPersistFailureFailsPoll(t *testing.T) {
++	secret := []byte("secret-at-least-32-bytes-long!!!!!!!")
++	tokens := NewTokens(secret)
++	old := connector.Token{AccessToken: "old-access", RefreshToken: "old-refresh", ExpiresAt: time.Now().Add(-1 * time.Hour)}
++	fresh := connector.Token{AccessToken: "fresh-access", RefreshToken: "rotated-refresh", ExpiresAt: time.Now().Add(1 * time.Hour)}
++	tokEnc, _ := tokens.Encrypt(old)
++
++	c := &tokenRecordingConnector{fakeConnector: fakeConnector{provider: "google-photos"}, refreshed: fresh}
++	reg := connector.NewRegistry()
++	reg.Register(c)
++	inner := store.NewMemBackedConnectionStore()
++	ctx := context.Background()
++	if err := inner.Create(ctx, &store.Connection{ID: "conn-1", Provider: "google-photos", UserID: "u", TokenEnc: tokEnc, ConfigJSON: "{}", Status: "active"}); err != nil {
++		t.Fatalf("create: %v", err)
++	}
++	failing := setTokenFailingStore{inner}
++
++	s := NewSyncManager(reg, failing, store.NewMemBackedImportItemStore(), store.NewMemBackedImageStore(), metadata.NewMapper(nil), nil, nil, t.TempDir(), tokens, nil)
++	err := s.SyncConnection(ctx, store.Connection{ID: "conn-1", Provider: "google-photos", UserID: "u", TokenEnc: tokEnc, ConfigJSON: "{}", Status: "active"})
++	if err == nil {
++		t.Fatal("sync succeeded, want an error: a rotated-but-unpersistable refresh token must not be reported as success")
++	}
++	if !strings.Contains(err.Error(), "persist refreshed token") {
++		t.Fatalf("error %q, want a persist-refreshed-token failure", err)
++	}
++	// List must NOT have been called with the un-persistable fresh token.
++	if c.listToken != nil {
++		t.Fatalf("List ran with token %+v after persist failure; it must not run with an un-persisted rotated token", c.listToken)
++	}
++}

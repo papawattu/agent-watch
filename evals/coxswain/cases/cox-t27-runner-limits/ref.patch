@@ -1,0 +1,196 @@
+diff --git a/cmd/loop_reconciler.go b/cmd/loop_reconciler.go
+index 602944b..4d7e301 100644
+--- a/cmd/loop_reconciler.go
++++ b/cmd/loop_reconciler.go
+@@ -66,6 +66,10 @@ type newLoopReconcilerOptions struct {
+ 	// AgentHarnessLimits overrides the agent container's limits per harness
+ 	// (--agent-harness …,memory=Q,cpu=Q).
+ 	AgentHarnessLimits map[string]corev1.ResourceList
++	// RunnerLimits overrides the agent container's memory and CPU limits for
++	// the reference runner (spec.agent.harness unset) (--runner-limits
++	// memory=Q,cpu=Q). Empty = the reference runner's 512Mi and 500m.
++	RunnerLimits corev1.ResourceList
+ 	// VerifyImage is the verify Job's default check image (--verify-image).
+ 	VerifyImage string
+ 	// ToolProxyImage is the tool proxy pods' image (--tool-proxy-image;
+@@ -124,6 +128,7 @@ func newLoopReconciler(c client.Client, scheme *runtime.Scheme,
+ 		RunnerImage:         o.RunnerImage,
+ 		AgentHarnesses:      o.AgentHarnesses,
+ 		AgentHarnessLimits:  o.AgentHarnessLimits,
++		RunnerLimits:        o.RunnerLimits,
+ 		VerifyImage:         o.VerifyImage,
+ 		ToolProxyImage:      o.ToolProxyImage,
+ 		EgressProxyImage:    o.EgressProxyImage,
+diff --git a/cmd/main.go b/cmd/main.go
+index d9fc17c..7787755 100644
+--- a/cmd/main.go
++++ b/cmd/main.go
+@@ -255,6 +255,13 @@ func main() {
+ 		"An agent adapter a Loop may select with spec.agent.harness, as name=image[,memory=Q][,cpu=Q] (repeatable), "+
+ 			"e.g. --agent-harness pi=registry/agent-pi@sha256:…. Only listed images run the agent contract; "+
+ 			"a Loop naming an unlisted harness is held (RunnerAvailable=False, UnknownHarness).")
++	// The reference runner's agent limits (spec.agent.harness unset), whose
++	// defaults are 512Mi and 500m; raise them to compile heavy packages.
++	runnerLimits := newRunnerLimitsFlag()
++	flag.Var(runnerLimits, "runner-limits",
++		"The agent container's memory and CPU limits for the REFERENCE runner (a Loop whose spec.agent.harness is unset), "+
++			"as memory=Q[,cpu=Q], e.g. --runner-limits memory=2Gi,cpu=1. The default is the reference runner's 512Mi and 500m. "+
++			"Named harnesses set their limits per harness via --agent-harness name=image,memory=Q,cpu=Q.")
+ 	// S5a (B3): the DEFAULT image the verify Job's check-* containers run when
+ 	// a Loop declares acceptance checks without spec.verify.image. A Go image
+ 	// by default so `go build` / `go test` checks work out of the box.
+@@ -548,6 +555,7 @@ func main() {
+ 		RunnerImage:            runnerImage,
+ 		AgentHarnesses:         agentHarnesses.images,
+ 		AgentHarnessLimits:     agentHarnesses.limits,
++		RunnerLimits:           runnerLimits.limits,
+ 		VerifyImage:            verifyImage,
+ 		ToolProxyImage:         toolProxyImage,
+ 		EgressProxyImage:       egressProxyImage,
+diff --git a/cmd/runner_limits_flag.go b/cmd/runner_limits_flag.go
+new file mode 100644
+index 0000000..9c83aff
+--- /dev/null
++++ b/cmd/runner_limits_flag.go
+@@ -0,0 +1,76 @@
++package main
++
++import (
++	"fmt"
++	"strings"
++
++	corev1 "k8s.io/api/core/v1"
++	"k8s.io/apimachinery/pkg/api/resource"
++)
++
++// runnerLimitsFlag is the non-repeatable --runner-limits flag:
++//
++//	--runner-limits memory=<quantity>[,cpu=<quantity>]
++//
++// It raises the agent container's memory and CPU limits for the REFERENCE
++// runner (a Loop whose spec.agent.harness is unset), whose limits are
++// otherwise fixed at 512Mi and 500m (loop_controller.go, agentLimits). Named
++// harnesses override their limits per harness via --agent-harness
++// name=image,memory=Q,cpu=Q instead. Unset keeps today's 512Mi and 500m.
++type runnerLimitsFlag struct {
++	limits corev1.ResourceList
++	set    bool
++}
++
++func newRunnerLimitsFlag() *runnerLimitsFlag {
++	return &runnerLimitsFlag{}
++}
++
++func (f *runnerLimitsFlag) String() string {
++	if f == nil {
++		return ""
++	}
++	parts := make([]string, 0, 2)
++	if q, ok := f.limits[corev1.ResourceMemory]; ok {
++		parts = append(parts, "memory="+q.String())
++	}
++	if q, ok := f.limits[corev1.ResourceCPU]; ok {
++		parts = append(parts, "cpu="+q.String())
++	}
++	return strings.Join(parts, ",")
++}
++
++// Set parses one memory=Q[,cpu=Q] entry. It is non-repeatable: a second call
++// errors, so the flag names the reference runner's limits exactly once.
++func (f *runnerLimitsFlag) Set(v string) error {
++	if f.set {
++		return fmt.Errorf("--runner-limits %q: given twice", v)
++	}
++	if v == "" {
++		return nil
++	}
++	limits := corev1.ResourceList{}
++	for kv := range strings.SplitSeq(v, ",") {
++		k, val, ok := strings.Cut(kv, "=")
++		var res corev1.ResourceName
++		switch k {
++		case "memory":
++			res = corev1.ResourceMemory
++		case "cpu":
++			res = corev1.ResourceCPU
++		default:
++			return fmt.Errorf("--runner-limits %q: unknown option %q (want memory= or cpu=)", v, kv)
++		}
++		q, err := resource.ParseQuantity(val)
++		if !ok || err != nil || q.Sign() <= 0 {
++			return fmt.Errorf("--runner-limits %q: %s needs a positive quantity", v, k)
++		}
++		if _, dup := limits[res]; dup {
++			return fmt.Errorf("--runner-limits %q: %s is given twice", v, k)
++		}
++		limits[res] = q
++	}
++	f.limits = limits
++	f.set = true
++	return nil
++}
+diff --git a/docs/OPERATOR.md b/docs/OPERATOR.md
+index c5ca5d0..697f89b 100644
+--- a/docs/OPERATOR.md
++++ b/docs/OPERATOR.md
+@@ -494,7 +494,7 @@ and why the hold ended.
+ | `Paused=True reason=Budget` | A budget cap was hit with `onExceeded=Pause`; the Loop is held Paused until resumed. |
+ | `NetworkEnforced=False reason=CNIUnenforced` | The CNI does not enforce NetworkPolicy; the Loop is held Suspended (fail-closed). |
+ | `ModelAvailable=False reason=ModelUnavailable` | The model backend is unreachable or returned no response within the timeout. |
+-| `RunnerAvailable=False reason=UnknownHarness` | `spec.agent.harness` names an agent adapter the operator does not list (D147). The Loop is held with no sandbox, and one Warning Event names the harnesses that are listed. Start the operator with `--agent-harness <name>=<image>[,memory=<Q>][,cpu=<Q>]` (the Loop is released on its next reconcile; `memory` and `cpu` override the agent container's 512Mi and 500m limits for that harness), or recreate the Loop with a listed harness. `RunnerAvailable=True reason=HarnessImageSet` is the healthy state: the sandbox runs the adapter in the operator's pinned image. See `docs/AGENT-HARNESSES.md`. |
++| `RunnerAvailable=False reason=UnknownHarness` | `spec.agent.harness` names an agent adapter the operator does not list (D147). The Loop is held with no sandbox, and one Warning Event names the harnesses that are listed. Start the operator with `--agent-harness <name>=<image>[,memory=<Q>][,cpu=<Q>]` (the Loop is released on its next reconcile; `memory` and `cpu` override the agent container's 512Mi and 500m limits for that harness), or recreate the Loop with a listed harness. The reference runner (a Loop whose `spec.agent.harness` is unset) runs with the operator's `--runner-limits memory=<Q>[,cpu=<Q>]` (default 512Mi and 500m); raise them to compile heavy packages, e.g. `--runner-limits memory=2Gi,cpu=1`. `RunnerAvailable=True reason=HarnessImageSet` is the healthy state: the sandbox runs the adapter in the operator's pinned image. See `docs/AGENT-HARNESSES.md`. |
+ | `ModelConfigValid=False reason=NoModelEndpoint` | A runner Loop (the operator's `--runner-image`, with `spec.agent.image` empty or equal to it, or a listed `spec.agent.harness`) has no `spec.agent.endpointSecretRef` and no `spec.agent.modelEndpoint`. The runner needs the operator-set model proxy URL, so the Loop is held with no sandbox (I212); recreate the Loop with the model fields set. |
+ | `SecretsUsable=False reason=NamespaceNotEnabled` | The namespace has no D102 `RoleBinding` for the `coxswain-secret-reader` ClusterRole; the Loop is held (no sandbox) until it is added (Secret opt-in, below). |
+ | `SecretsUsable=False reason=SecretNotOptedIn` | A named Secret is missing the `coxswain.io/usable: "true"` label; the message names the Secret and the field that references it. |
+diff --git a/internal/controller/loop_controller.go b/internal/controller/loop_controller.go
+index 461b98d..a59526b 100644
+--- a/internal/controller/loop_controller.go
++++ b/internal/controller/loop_controller.go
+@@ -578,6 +578,11 @@ type LoopReconciler struct {
+ 	// for a harness (--agent-harness name=image,memory=Q,cpu=Q). A harness
+ 	// not in it keeps the reference runner's limits.
+ 	AgentHarnessLimits map[string]corev1.ResourceList
++	// RunnerLimits overrides the agent container's memory and CPU limits for
++	// the reference runner (--runner-limits memory=Q,cpu=Q), the Loop whose
++	// spec.agent.harness is unset. Empty = the reference runner's 512Mi and
++	// 500m (the agentLimits defaults).
++	RunnerLimits corev1.ResourceList
+ 
+ 	// VerifyImage is the DEFAULT image the verify Job's check-* containers
+ 	// run when a Loop declares acceptance checks WITHOUT spec.verify.image
+@@ -2397,6 +2402,17 @@ func conditionFalse(loop *coxv1alpha1.Loop, condType, reason string) bool {
+ //
+ // hasModel mirrors ensureSandbox's P1 gate: COX_MODEL_BASE_URL is set only when
+ // a model endpoint is configured (no half-configured proxy).
++// applyAgentLimitOverrides applies the memory and CPU overrides to the agent
++// limits (D147: only those two are overridable). A nil overrides list is a
++// no-op.
++func applyAgentLimitOverrides(limits, overrides corev1.ResourceList) {
++	for _, res := range []corev1.ResourceName{corev1.ResourceMemory, corev1.ResourceCPU} {
++		if q, ok := overrides[res]; ok {
++			limits[res] = q
++		}
++	}
++}
++
+ func agentPodSpec(ctx context.Context, r *LoopReconciler, loop *coxv1alpha1.Loop, hasModel bool) ([]corev1.Container, []corev1.Container, []corev1.Volume) {
+ 	nonRootUID := int64(65532)
+ 	nonRootGID := int64(65532)
+@@ -2568,11 +2584,12 @@ func agentPodSpec(ctx context.Context, r *LoopReconciler, loop *coxv1alpha1.Loop
+ 	// Python CLI plus the repo's own build); the operator sets that per
+ 	// harness. Only memory and CPU are overridable.
+ 	if h := loop.Spec.Agent.Harness; h != "" && isRunner {
+-		for _, res := range []corev1.ResourceName{corev1.ResourceMemory, corev1.ResourceCPU} {
+-			if q, ok := r.AgentHarnessLimits[h][res]; ok {
+-				agentLimits[res] = q
+-			}
+-		}
++		applyAgentLimitOverrides(agentLimits, r.AgentHarnessLimits[h])
++	}
++	// The reference runner (spec.agent.harness unset) keeps the 512Mi/500m
++	// defaults unless the operator raises them with --runner-limits.
++	if loop.Spec.Agent.Harness == "" && isRunner {
++		applyAgentLimitOverrides(agentLimits, r.RunnerLimits)
+ 	}
+ 	// R59 I274 / D143(a): in the Planning phase the agent mounts the
+ 	// workspace READ-ONLY (the kubelet enforces it; a `git commit` or an

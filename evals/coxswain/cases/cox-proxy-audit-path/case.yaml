@@ -1,0 +1,12 @@
+id: cox-proxy-audit-path
+repo: coxswain
+base: 11f1378ce2ea747f90c4b7fbbd26abaca3b5273e
+source_pr: 549
+source_task: null
+tier: S
+ref_size: 97
+hidden_test_files:
+- internal/proxy/audit_path_test.go
+touched_files:
+- internal/proxy/proxy.go
+grade: go test -count=1 ./internal/proxy -run '^(TestAuditLineCarriesAgentPath)$'

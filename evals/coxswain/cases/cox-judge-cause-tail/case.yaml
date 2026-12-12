@@ -1,0 +1,12 @@
+id: cox-judge-cause-tail
+repo: coxswain
+base: 9753f8a11b48ed8edf39bf053516c7c7b65ba5d9
+source_pr: 471
+source_task: null
+tier: S
+ref_size: 66
+hidden_test_files:
+- cmd/judge/main_test.go
+touched_files:
+- cmd/judge/main.go
+grade: go test -count=1 ./cmd/judge -run '^(TestHugeDiffIsTruncated|TestUnavailableLineReplacesProxyURL)$'

@@ -1,0 +1,23 @@
+diff --git a/internal/scanner/thumbnail_test.go b/internal/scanner/thumbnail_test.go
+index 1bcd385..3288cc3 100644
+--- a/internal/scanner/thumbnail_test.go
++++ b/internal/scanner/thumbnail_test.go
+@@ -222,9 +222,17 @@ func TestRegenerateMisoriented(t *testing.T) {
+ 	if !bytes.Equal(before, after) {
+ 		t.Error("orientation-1 thumbnail must be left untouched")
+ 	}
+-	if _, err := os.Stat(filepath.Join(thumbDir, orientationMarker)); err != nil {
++	if _, err := os.Stat(orientationMarkerPath(imgDir, thumbDir)); err != nil {
+ 		t.Error("marker not written")
+ 	}
++	// A different image dir sharing the same thumbnails dir (UAT and prod do)
++	// must not be considered done.
++	other := filepath.Join(dir, "other-images")
++	os.MkdirAll(other, 0755)
++	os.WriteFile(filepath.Join(other, "p.jpg"), jpegWithOrientation(t, src, 6), 0644)
++	if n, _ := RegenerateMisoriented(other, thumbDir); n != 1 {
++		t.Errorf("other image dir regenerated %d, want 1 (marker must be per image dir)", n)
++	}
+ 	os.WriteFile(pThumb, buf.Bytes(), 0644) // put the wrong one back
+ 	if n, _ := RegenerateMisoriented(imgDir, thumbDir); n != 0 {
+ 		t.Errorf("second run regenerated %d, want 0 (marker)", n)

@@ -1,0 +1,94 @@
+diff --git a/internal/config/dedup_hamming_test.go b/internal/config/dedup_hamming_test.go
+index d6eed34..7d5d5fc 100644
+--- a/internal/config/dedup_hamming_test.go
++++ b/internal/config/dedup_hamming_test.go
+@@ -40,3 +40,14 @@ func TestLoadConfig_DedupHammingMaxInvalid(t *testing.T) {
+ 	}
+ 	_ = slog.LevelInfo // keep log/slog import if test trims it
+ }
++
++func TestDedupReindexSeconds_DefaultAndOverride(t *testing.T) {
++	t.Setenv("DEDUP_REINDEX_SECONDS", "")
++	if got := LoadConfig(t.Context()).DedupReindexSeconds; got != 300 {
++		t.Fatalf("default DedupReindexSeconds = %d, want 300", got)
++	}
++	t.Setenv("DEDUP_REINDEX_SECONDS", "0")
++	if got := LoadConfig(t.Context()).DedupReindexSeconds; got != 0 {
++		t.Fatalf("DEDUP_REINDEX_SECONDS=0 -> %d, want 0 (disabled)", got)
++	}
++}
+diff --git a/internal/dedup/periodic_test.go b/internal/dedup/periodic_test.go
+new file mode 100644
+index 0000000..97aa008
+--- /dev/null
++++ b/internal/dedup/periodic_test.go
+@@ -0,0 +1,69 @@
++package dedup
++
++import (
++	"context"
++	"testing"
++	"time"
++
++	"github.com/papawattu/pixme/internal/store"
++)
++
++// An image whose hash row only appears after the pod has started (a new
++// upload) must get its perceptual hash from the periodic pass, without a
++// restart. Before RunPeriodic existed, the backfill ran only at startup.
++func TestRunPeriodic_HashesImagesAddedAfterStart(t *testing.T) {
++	dir := t.TempDir()
++	pb := writePngInDir(t, dir, "b.png")
++
++	hashes := store.NewMemBackedHashStore()
++	s := &perceptualTestStore{
++		images: map[string]*store.ImageDescriptor{
++			"b": {ID: "b", Name: "b.png", FilePath: pb},
++		},
++		hashes: hashes,
++	}
++	ix := NewIndexer(s)
++
++	ctx, cancel := context.WithCancel(context.Background())
++	done := make(chan struct{})
++	go func() {
++		ix.RunPeriodic(ctx, 10*time.Millisecond)
++		close(done)
++	}()
++
++	// "Upload" after start: the content-hash row arrives late.
++	time.Sleep(30 * time.Millisecond)
++	if err := hashes.UpsertHash(store.ImageHash{ImageID: "b", ContentHash: "bbb"}); err != nil {
++		t.Fatal(err)
++	}
++
++	deadline := time.Now().Add(2 * time.Second)
++	for {
++		h, err := hashes.GetHash("b")
++		if err == nil && h != nil && h.Perceptual != nil {
++			break
++		}
++		if time.Now().After(deadline) {
++			t.Fatal("perceptual hash for an image added after start was never computed")
++		}
++		time.Sleep(10 * time.Millisecond)
++	}
++
++	cancel()
++	select {
++	case <-done:
++	case <-time.After(time.Second):
++		t.Fatal("RunPeriodic did not return after context cancel")
++	}
++}
++
++func TestRunPeriodic_ZeroIntervalReturnsImmediately(t *testing.T) {
++	ix := NewIndexer(&perceptualTestStore{hashes: store.NewMemBackedHashStore()})
++	done := make(chan struct{})
++	go func() { ix.RunPeriodic(context.Background(), 0); close(done) }()
++	select {
++	case <-done:
++	case <-time.After(time.Second):
++		t.Fatal("RunPeriodic(0) should return immediately (disabled)")
++	}
++}

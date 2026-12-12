@@ -1,0 +1,17 @@
+id: cox-t24-empty-claim
+repo: coxswain
+base: cde19a0d78e5f8eab29a80402bfc963129172512
+source_pr: 616
+source_task: T-24
+tier: L
+ref_size: 390
+hidden_test_files:
+- internal/controller/loop_s4_reader_test.go
+- internal/controller/loop_t24_terminated_claim_test.go
+- internal/controller/loop_verify_job_envtest_test.go
+touched_files:
+- internal/controller/loop_s4_phase.go
+grade: go test -count=1 ./internal/controller -args -ginkgo.focus='T\-24:\ terminated\ agent\ with\ an\ absent/malformed\
+  claim\ fails\ closed|a\ terminated\ agent\ whose\ claim\ is\ empty\ ends\ in\ Failed/SandboxFailed\ \(no\ requeue\)|a\ still\-running\
+  agent\ \(or\ a\ transient\ pod\-read\ failure\)\ keeps\ the\ requeue|a\ valid\ claim\ still\ advances\ \(F6\ claim\-wins\
+  is\ unchanged\)'

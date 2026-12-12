@@ -1,0 +1,99 @@
+diff --git a/internal/cloud/connector/googlePhotos.go b/internal/cloud/connector/googlePhotos.go
+index c51ed4f..36016f2 100644
+--- a/internal/cloud/connector/googlePhotos.go
++++ b/internal/cloud/connector/googlePhotos.go
+@@ -85,7 +85,11 @@ func (g *GooglePhotosConnector) Exchange(ctx context.Context, code string) (Toke
+ 	return g.convertToken(tok), nil
+ }
+ 
+-// Refresh refreshes an expired token.
++// Refresh refreshes an expired token. Note: Google rotates the refresh token on
++// refresh; x/oauth2's refresh grant maps the rotated `refresh_token` from the
++// response onto the returned Token.RefreshToken (see tokenFromInternal), so the
++// caller must persist that rotated value — otherwise the next refresh fails with
++// invalid_grant.
+ func (g *GooglePhotosConnector) Refresh(ctx context.Context, t Token) (Token, error) {
+ 	conf := g.oauthConfig()
+ 	tok := &oauth2.Token{
+diff --git a/internal/cloud/sync.go b/internal/cloud/sync.go
+index 9b6d67a..8b0892e 100644
+--- a/internal/cloud/sync.go
++++ b/internal/cloud/sync.go
+@@ -273,6 +273,47 @@ func (s *SyncManager) doSyncConnection(ctx context.Context, conn store.Connectio
+ 			return fmt.Errorf("decrypt token: %w", err)
+ 		}
+ 		connView.Token = tk
++
++		// Refresh the token if it is (about to be) expired, so List/Download don't
++		// 401 on a stale access token. Without this the first poll after a token
++		// expires (Google access tokens last ~1h) fails and, because nothing else
++		// refreshes it, the connection stays dead until a manual refresh.
++		//
++		// Refreshing *rotates* the refresh token (Google invalidates the old one),
++		// so a successful refresh must be persisted BEFORE it is used. If we swapped
++		// in the fresh token and then failed to persist it, the DB would keep the old
++		// now-invalidated refresh token and the connection would be unrecoverable
++		// (next poll can't refresh) while this poll reported success. So: persist
++		// first, then use the fresh token. On a persist error we keep the old token
++		// for this poll (it may still be valid this once) and leave the DB intact so
++		// the next poll can retry the refresh.
++		if tk.AccessToken != "" {
++			fresh, refreshed, err := s.ensureFreshToken(ctx, c, tk)
++			if err != nil {
++				// Refresh failed (e.g. network). Don't abort: if the stored token is
++				// still valid the provider call below succeeds anyway; the next poll
++				// retries the refresh. A genuine revocation still surfaces as the 401
++				// List/Download already handle.
++				slog.Warn("token refresh failed; using stored token",
++					"connection", conn.ID, "provider", conn.Provider, "error", err)
++			} else if refreshed {
++				// The refresh rotated the refresh token: Google has invalidated the
++				// old one, so this poll can only authenticate with the fresh token.
++				// It MUST be persisted before it is used. If persisting fails, the
++				// fresh token is lost — the old one no longer works — so the poll must
++				// fail (surfaced as an error + retried) rather than reuse the dead old
++				// token and report "0 items" success while the connection is now dead.
++				enc, err := s.tokens.Encrypt(fresh)
++				if err != nil {
++					return fmt.Errorf("persist refreshed token (encrypt): %w", err)
++				}
++				if err := s.connStore.SetToken(ctx, conn.ID, enc); err != nil {
++					return fmt.Errorf("persist refreshed token: %w", err)
++				}
++				// Persisted — safe to use the rotated token for this sync.
++				connView.Token = fresh
++			}
++		}
+ 	}
+ 
+ 	// For key-based generic (S3/WebDAV) backends, the credentials are stored
+@@ -318,6 +359,29 @@ func (s *SyncManager) doSyncConnection(ctx context.Context, conn store.Connectio
+ 	return nil
+ }
+ 
++// tokenRefreshSkew refreshes a token when it is about to expire within this
++// window, so the fresh token is valid for the duration of the List/Download.
++const tokenRefreshSkew = 5 * time.Minute
++
++// ensureFreshToken returns the token to use for the sync, refreshing it at the
++// provider first if it is expired (or within tokenRefreshSkew of expiry). It
++// returns the (possibly refreshed) token and whether it refreshed. It does NOT
++// persist the refreshed token — the caller must persist it (via
++// connStore.SetToken) before using the fresh token, because the refresh rotates
++// the refresh token and the old one is invalidated at the provider: a
++// rotated-but-unpersisted token is unrecoverable. A refresh failure returns the
++// original token plus the error so the caller can fall back to it.
++func (s *SyncManager) ensureFreshToken(ctx context.Context, c connector.Connector, tk connector.Token) (connector.Token, bool, error) {
++	if !tk.ExpiresAt.IsZero() && time.Now().Add(tokenRefreshSkew).After(tk.ExpiresAt) {
++		fresh, err := c.Refresh(ctx, tk)
++		if err != nil {
++			return tk, false, err
++		}
++		return fresh, true, nil
++	}
++	return tk, false, nil
++}
++
+ // processItem processes a single remote item.
+ func (s *SyncManager) processItem(ctx context.Context, conn store.Connection, c connector.Connector, connView connector.Connection, item connector.RemoteItem) error {
+ 	// Dedup: check provider item ID

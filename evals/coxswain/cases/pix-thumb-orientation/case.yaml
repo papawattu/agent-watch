@@ -1,0 +1,12 @@
+id: pix-thumb-orientation
+repo: pixme
+base: 261444899701c2426cb1a9e6ce89999657b8dcde
+source_pr: 190
+source_task: null
+tier: M
+ref_size: 160
+hidden_test_files:
+- internal/scanner/thumbnail_test.go
+touched_files:
+- internal/scanner/thumbnail.go
+grade: go test -count=1 ./internal/scanner -run '^(TestGenerateThumbnail_HonoursExifOrientation|TestGenerateThumbnail_UndecodableIsError)$'

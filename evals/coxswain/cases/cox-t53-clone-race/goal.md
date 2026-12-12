@@ -1,0 +1,11 @@
+Clone Job race: cleanupCloneJob deletes completed clone pod before Job records success; retries flap the sandbox gate
+
+Found by devops in T-52 AC4 (mail 3ad74a4109). Evidence: .samples/t52-lab-061b94f/run1-failed/06-root-cause.md and run2-failed/ (2/2 accumulated Loops failed at iteration 0 with 'claim is empty').
+Mechanism (devops, from the timelines): the clone pod exits 0 and the operator pins status.baseCommit from its termination message. In the SAME pass, cleanupCloneJob (internal/controller/loop_clone_job.go:402) deletes the clone pod and its netpol. The Job controller then counts the attempt as failed and starts retry pods (10/20/40s backoff). Each live retry re-arms cloneGateSuspended (loop_clone_job.go:537), which suspends the sandbox and SIGTERMs the in-flight agent, so the claim ends up empty and the T-24 fail-closed check fails the Loop. The race is timing-dependent and pre-existing (1f2fe04..061b94f identical).
+Fix direction: don't delete the clone pod/Job (beyond what's needed) until the Job has recorded success (status.succeeded>=1 or the Complete condition). Also make sure a completed clone with baseCommit pinned can't spawn retries that re-arm the gate (e.g. delete the Job itself with propagation, or backoffLimit 0 after pin). Your call; explain it in the PR.
+AC1: envtest spec reproduces the ordering (clone pod Succeeded, Job not yet succeeded) and asserts cleanup does NOT delete the pod; plus a spec that after the Job records success, cleanup proceeds. Include the in-progress states (pod Running, Job with neither Failed nor Succeeded): no deletion, no decision.
+AC2: a spec asserts that once baseCommit is pinned, no new clone pod can re-arm cloneGateSuspended (or the gate ignores it), and the sandbox isn't suspended.
+AC3: mutation: revert the guard in a scratch worktree, give the exact diff and focus command, and show the spec FAILING.
+AC4: I284/D146a RWO safety is unchanged: existing loop_clone_gate_test.go specs pass; the gate still holds while a clone pod that has NOT completed is live.
+AC5: kind run (shared PVC, so it's required per R55 I263(c)): an accumulated Loop on kind-coxswain gets past iteration 0, with the clone Job succeeded=1 and zero retry pods. Include # sha: captures and the Job and pod event timeline. Coordinate the cluster with devops (T-52 uses kind-coxswain).
+make test and make lint green.

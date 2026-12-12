@@ -1,0 +1,41 @@
+diff --git a/internal/controllers/testauthcontroller_test.go b/internal/controllers/testauthcontroller_test.go
+index 0428757..d0198d7 100644
+--- a/internal/controllers/testauthcontroller_test.go
++++ b/internal/controllers/testauthcontroller_test.go
+@@ -260,3 +260,36 @@ func TestTestAuth_PlainCookieOverHTTP(t *testing.T) {
+ 		t.Errorf("expected uat-admin session, got %q", s.Email)
+ 	}
+ }
++
++// TestTestAuth_SignOutDeletesSecureCookie guards the UAT sign-out regression:
++// the __Secure- session cookie can only be cleared by a Set-Cookie that is
++// itself marked Secure (browsers reject the deletion otherwise), so the
++// sign-out response must expire both cookie names with matching attributes.
++func TestTestAuth_SignOutDeletesSecureCookie(t *testing.T) {
++	c := newTestAuthControllerForTest(t)
++	req := httptest.NewRequest(http.MethodPost, "https://uat.pixme.wattu.com/auth/signout", nil)
++	req.Header.Set("X-Forwarded-Proto", "https")
++	w := httptest.NewRecorder()
++	c.ServeHTTP(w, req)
++	if w.Code != http.StatusFound {
++		t.Fatalf("expected 302 redirect, got %d", w.Code)
++	}
++	seen := map[string]bool{}
++	for _, ck := range w.Result().Cookies() {
++		seen[ck.Name] = true
++		if ck.MaxAge >= 0 || ck.Value != "" {
++			t.Errorf("%s: expected an expiring empty cookie, got MaxAge=%d value=%q", ck.Name, ck.MaxAge, ck.Value)
++		}
++		if !ck.HttpOnly || ck.SameSite != http.SameSiteLaxMode {
++			t.Errorf("%s: deletion must keep HttpOnly + SameSite=Lax", ck.Name)
++		}
++		if ck.Name == auth.SecureCookieName && !ck.Secure {
++			t.Errorf("%s: deletion must be Secure or the browser ignores it", ck.Name)
++		}
++	}
++	for _, name := range []string{auth.PlainCookieName, auth.SecureCookieName} {
++		if !seen[name] {
++			t.Errorf("sign-out did not expire cookie %s", name)
++		}
++	}
++}

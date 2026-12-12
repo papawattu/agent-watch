@@ -1,0 +1,22 @@
+id: cox-t28-step-limit
+repo: coxswain
+base: 56f6676f5cceb4afe1d28c0ac015f3e0c456d648
+source_pr: 599
+source_task: T-28
+tier: L
+ref_size: 314
+hidden_test_files:
+- internal/controller/loop_t28_maxsteps_envtest_test.go
+- runner/cmd/main_test.go
+touched_files:
+- api/v1alpha1/loop_types.go
+- api/v1alpha1/zz_generated.deepcopy.go
+- config/crd/bases/coxswain.wattu.com_loops.yaml
+- dist/chart/templates/crd/loops.coxswain.wattu.com.yaml
+- docs/OPERATOR.md
+- docs/QUICKSTART.md
+- internal/controller/loop_controller.go
+- runner/cmd/main.go
+grade: go test -count=1 ./internal/controller -args -ginkgo.focus='T\-28:\ spec\.loop\.maxSteps\ becomes\ COX_MAX_STEPS\ on\
+  the\ agent|sets\ COX_MAX_STEPS\ on\ the\ agent\ when\ spec\.loop\.maxSteps\ is\ set;\ absent\ sets\ nothing' && (cd runner
+  && go test -count=1 ./cmd -run '^(TestEntrypointHonoursMaxSteps|TestEntrypointHonoursModelTimeout|TestParseCOXMaxSteps)$')

@@ -1,0 +1,18 @@
+id: cox-t27-runner-limits
+repo: coxswain
+base: 0be48c26054aa06a5fde9669de2158f46a2c1378
+source_pr: 614
+source_task: T-27
+tier: M
+ref_size: 198
+hidden_test_files:
+- cmd/runner_limits_flag_test.go
+- internal/controller/loop_agent_harness_envtest_test.go
+touched_files:
+- cmd/loop_reconciler.go
+- cmd/main.go
+- cmd/runner_limits_flag.go
+- docs/OPERATOR.md
+- internal/controller/loop_controller.go
+grade: go test -count=1 ./cmd -run '^(TestRunnerLimitsFlag)$' && go test -count=1 ./internal/controller -args -ginkgo.focus='H6:\
+  \-\-runner\-limits\ overrides\ the\ reference\ runner'"'"'s\ agent\ limits\ \(harness\ unset\)'

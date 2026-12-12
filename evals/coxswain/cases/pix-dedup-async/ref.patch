@@ -1,0 +1,139 @@
+diff --git a/cmd/pixme/main.go b/cmd/pixme/main.go
+index 839cd12..8179a49 100644
+--- a/cmd/pixme/main.go
++++ b/cmd/pixme/main.go
+@@ -630,27 +630,17 @@ func main() {
+ 
+ 	controllers.MakeHealthController(is, BuildVersion, cfg.Environment)
+ 
+-	// Duplicate-photo detection (G2): fingerprint the existing library's
+-	// originals into image_hashes at startup so duplicate groups are ready
+-	// before the first API call. Gated on DEDUP_ENABLED (default off) — when
+-	// off this block does not run and startup is byte-for-byte unchanged.
+-	// It is a best-effort, resumable backfill: per-file read errors are
+-	// logged and skipped, and an idempotent HashOne means a partial pass
+-	// simply re-issues the still-missing IDs on the next startup. It is
+-	// deliberately synchronous so groups exist before ListenAndServe; the
+-	// bounded batch size keeps even a large library from stalling startup
+-	// beyond a predictable window.
++	// Duplicate-photo detection (G2): fingerprint the library into
++	// image_hashes. Gated on DEDUP_ENABLED (default off); when off this block
++	// does not run and startup is unchanged. It runs in the background: the
++	// initial pass over a large library (UAT logged hundreds of missing
++	// files) took longer than the liveness probe allows when it ran before
++	// ListenAndServe, so v0.1.14 crash-looped. Duplicate groups fill in
++	// shortly after startup; the periodic pass then picks up photos added
++	// later (uploads, cloud imports, scans).
+ 	if cfg.DedupEnabled {
+-		slog.Info("Running dedup backfill at startup", "enabled", cfg.DedupEnabled)
+-		ix := dedup.NewIndexer(is)
+-		ix.Backfill(ctx)
+-		// MVP2 (R14): perceptual backfill runs after the content-hash
+-		// backfill so both columns are populated in the same startup pass.
+-		ix.PerceptualBackfill(ctx)
+-		// Keep hashing photos added after startup (uploads, cloud imports,
+-		// scans); without this they never joined a duplicate group until the
+-		// next restart. Incremental, so an idle pass is one query per tier.
+-		go ix.RunPeriodic(ctx, time.Duration(cfg.DedupReindexSeconds)*time.Second)
++		slog.Info("Starting dedup indexer in the background", "reindex_seconds", cfg.DedupReindexSeconds)
++		go dedup.NewIndexer(is).Run(ctx, time.Duration(cfg.DedupReindexSeconds)*time.Second)
+ 	}
+ 
+ 	slog.Info("Pixme UI listening on :" + cfg.Port)
+diff --git a/internal/dedup/indexer.go b/internal/dedup/indexer.go
+index cf8f82b..a039121 100644
+--- a/internal/dedup/indexer.go
++++ b/internal/dedup/indexer.go
+@@ -123,7 +123,8 @@ func (ix *Indexer) Backfill(ctx context.Context) error {
+ 		return nil
+ 	}
+ 
+-	hashed := 0
++	hashed, failed := 0, 0
++	var firstErr error
+ 	for start := 0; start < len(missing); start += batchSize {
+ 		if ctx.Err() != nil {
+ 			return ctx.Err()
+@@ -134,15 +135,26 @@ func (ix *Indexer) Backfill(ctx context.Context) error {
+ 		}
+ 		for _, id := range missing[start:end] {
+ 			if err := ix.HashOne(ctx, id); err != nil {
+-				// Soft: log and continue — one unreadable file should not
+-				// stall the whole backfill (the next pass retries it).
+-				slog.Warn("dedup backfill: hash failed", "id", id, "error", err)
++				// Soft: one unreadable file should not stall the whole
++				// backfill (the next pass retries it). Logged per image at
++				// debug and summarised once per pass: libraries with many
++				// missing files otherwise logged a WARN per image every pass.
++				slog.Debug("dedup backfill: hash failed", "id", id, "error", err)
++				if failed == 0 {
++					firstErr = err
++				}
++				failed++
+ 				continue
+ 			}
+ 			hashed++
+ 		}
+ 	}
+-	slog.Info("dedup backfill complete", "hashed", hashed, "total", len(missing))
++	if failed > 0 {
++		slog.Warn("dedup backfill: some images could not be hashed", "failed", failed, "first_error", firstErr)
++	}
++	if hashed > 0 {
++		slog.Info("dedup backfill complete", "hashed", hashed, "total", len(missing))
++	}
+ 	return nil
+ }
+ 
+@@ -177,6 +189,7 @@ func (ix *Indexer) PerceptualBackfill(ctx context.Context) error {
+ 	// file). Paging past them is what lets the loop end: re-reading page 0
+ 	// with >= batchSize permanent failures looped forever, at startup.
+ 	skipped := 0
++	var firstErr error
+ 	for {
+ 		if ctx.Err() != nil {
+ 			return ctx.Err()
+@@ -194,7 +207,10 @@ func (ix *Indexer) PerceptualBackfill(ctx context.Context) error {
+ 			}
+ 			ok, err := ix.perceptualHashOne(ctx, id)
+ 			if err != nil {
+-				slog.Warn("dedup perceptual backfill: hash failed", "id", id, "error", err)
++				slog.Debug("dedup perceptual backfill: hash failed", "id", id, "error", err)
++				if firstErr == nil {
++					firstErr = err
++				}
+ 			}
+ 			if !ok {
+ 				skipped++
+@@ -208,6 +224,9 @@ func (ix *Indexer) PerceptualBackfill(ctx context.Context) error {
+ 			break
+ 		}
+ 	}
++	if skipped > 0 {
++		slog.Warn("dedup perceptual backfill: some images could not be hashed", "skipped", skipped, "first_error", firstErr)
++	}
+ 	if hashed > 0 {
+ 		slog.Info("dedup perceptual backfill complete", "hashed", hashed)
+ 	}
+@@ -285,3 +304,21 @@ func (ix *Indexer) RunPeriodic(ctx context.Context, interval time.Duration) {
+ 		}
+ 	}
+ }
++
++// Run does an initial Backfill and PerceptualBackfill, then RunPeriodic, until
++// ctx is cancelled. main starts it in a goroutine: hashing a large library
++// synchronously before ListenAndServe crash-looped UAT (the liveness probe
++// killed the pod before the backfill finished), so duplicate groups now fill
++// in shortly after startup instead of blocking it.
++func (ix *Indexer) Run(ctx context.Context, interval time.Duration) {
++	if ix == nil {
++		return
++	}
++	if err := ix.Backfill(ctx); err != nil && ctx.Err() == nil {
++		slog.Warn("dedup startup backfill failed", "error", err)
++	}
++	if err := ix.PerceptualBackfill(ctx); err != nil && ctx.Err() == nil {
++		slog.Warn("dedup startup perceptual backfill failed", "error", err)
++	}
++	ix.RunPeriodic(ctx, interval)
++}

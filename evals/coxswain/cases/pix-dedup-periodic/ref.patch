@@ -1,0 +1,169 @@
+diff --git a/cmd/pixme/main.go b/cmd/pixme/main.go
+index 2097a9e..839cd12 100644
+--- a/cmd/pixme/main.go
++++ b/cmd/pixme/main.go
+@@ -647,6 +647,10 @@ func main() {
+ 		// MVP2 (R14): perceptual backfill runs after the content-hash
+ 		// backfill so both columns are populated in the same startup pass.
+ 		ix.PerceptualBackfill(ctx)
++		// Keep hashing photos added after startup (uploads, cloud imports,
++		// scans); without this they never joined a duplicate group until the
++		// next restart. Incremental, so an idle pass is one query per tier.
++		go ix.RunPeriodic(ctx, time.Duration(cfg.DedupReindexSeconds)*time.Second)
+ 	}
+ 
+ 	slog.Info("Pixme UI listening on :" + cfg.Port)
+diff --git a/internal/config/config.go b/internal/config/config.go
+index 9626873..45954bd 100644
+--- a/internal/config/config.go
++++ b/internal/config/config.go
+@@ -78,6 +78,10 @@ type PixMeConfig struct {
+ 	// sample (open concern C4). Non-positive or unparsable values fall back to
+ 	// 8.
+ 	DedupHammingMax int // DEDUP_HAMMING_MAX
++	// DedupReindexSeconds is how often the dedup indexer re-runs its
++	// incremental backfills so photos added after startup get hashed (and can
++	// appear in duplicate groups) without a restart. 0 disables it.
++	DedupReindexSeconds int // DEDUP_REINDEX_SECONDS
+ }
+ 
+ func convertToInt(value string, defaultValue int) int {
+@@ -245,6 +249,13 @@ func LoadConfig(ctx context.Context) *PixMeConfig {
+ 	// non-positive input, so a stray env value can never widen the tier to
+ 	// "group everything".
+ 	cfg.DedupHammingMax = convertToInt(getEnvWithDefault("DEDUP_HAMMING_MAX", "8"), 8)
++	// Parsed by hand: convertToInt maps 0 to the default, but 0 must mean
++	// "disabled" here. Negative or unparsable values fall back to 300.
++	if n, err := strconv.Atoi(getEnvWithDefault("DEDUP_REINDEX_SECONDS", "300")); err == nil && n >= 0 {
++		cfg.DedupReindexSeconds = n
++	} else {
++		cfg.DedupReindexSeconds = 300
++	}
+ 
+ 	if cfg.LogLevel == slog.Level(-1) {
+ 		slog.SetDefault(slog.New(&noopHandler{}))
+diff --git a/internal/dedup/indexer.go b/internal/dedup/indexer.go
+index c4f0326..53a2ce4 100644
+--- a/internal/dedup/indexer.go
++++ b/internal/dedup/indexer.go
+@@ -15,6 +15,7 @@ import (
+ 	"io"
+ 	"log/slog"
+ 	"os"
++	"time"
+ 
+ 	"github.com/papawattu/pixme/internal/store"
+ )
+@@ -244,3 +245,30 @@ func (ix *Indexer) perceptualHashOne(ctx context.Context, id string) error {
+ 
+ 	return ix.hashStore.UpsertHash(row)
+ }
++
++// RunPeriodic re-runs Backfill and PerceptualBackfill every interval until ctx
++// is cancelled. The startup pass alone only covers images that existed when
++// the pod started; photos uploaded, imported or scanned afterwards had no
++// image_hashes row (and so never appeared in a duplicate group) until the next
++// restart. Both backfills only touch images still missing a hash, so a pass
++// with nothing new costs one query each. An interval <= 0 disables it.
++func (ix *Indexer) RunPeriodic(ctx context.Context, interval time.Duration) {
++	if ix == nil || interval <= 0 {
++		return
++	}
++	t := time.NewTicker(interval)
++	defer t.Stop()
++	for {
++		select {
++		case <-ctx.Done():
++			return
++		case <-t.C:
++			if err := ix.Backfill(ctx); err != nil && ctx.Err() == nil {
++				slog.Warn("dedup periodic backfill failed", "error", err)
++			}
++			if err := ix.PerceptualBackfill(ctx); err != nil && ctx.Err() == nil {
++				slog.Warn("dedup periodic perceptual backfill failed", "error", err)
++			}
++		}
++	}
++}
+diff --git a/internal/store/membacked_hash_store.go b/internal/store/membacked_hash_store.go
+index aa17990..07c3693 100644
+--- a/internal/store/membacked_hash_store.go
++++ b/internal/store/membacked_hash_store.go
+@@ -2,6 +2,7 @@ package store
+ 
+ import (
+ 	"fmt"
++	"sync"
+ )
+ 
+ // memHashStore is the in-memory implementation of ImageHashStore. It is used
+@@ -10,6 +11,9 @@ import (
+ // idempotent upsert, exact groups over a shared non-empty content hash, and a
+ // missing-hash work queue.
+ type memHashStore struct {
++	// mu guards hashes and orderedIDs: the dedup indexer's periodic backfill
++	// writes from a background goroutine while HTTP handlers read.
++	mu sync.RWMutex
+ 	// hashes is the in-memory image_hashes table keyed by image ID (one entry
+ 	// per image, mirroring image_id PRIMARY KEY).
+ 	hashes map[string]*ImageHash
+@@ -33,6 +37,9 @@ func NewMemBackedHashStore() ImageHashStore {
+ // UpsertHash inserts or overwrites the hash for h.ImageID (one row per image).
+ // Idempotent: a re-hash replaces the stored row in place.
+ func (m *memHashStore) UpsertHash(h ImageHash) error {
++	m.mu.Lock()
++	defer m.mu.Unlock()
++
+ 	if h.ImageID == "" {
+ 		return fmt.Errorf("image ID is required")
+ 	}
+@@ -46,6 +53,9 @@ func (m *memHashStore) UpsertHash(h ImageHash) error {
+ 
+ // GetHash returns the hash for imageID, or (nil, nil) when it has none.
+ func (m *memHashStore) GetHash(imageID string) (*ImageHash, error) {
++	m.mu.RLock()
++	defer m.mu.RUnlock()
++
+ 	row, ok := m.hashes[imageID]
+ 	if !ok {
+ 		return nil, nil
+@@ -57,6 +67,9 @@ func (m *memHashStore) GetHash(imageID string) (*ImageHash, error) {
+ // ExactGroups returns every content hash shared by more than one image, each
+ // with its member IDs and count (>1 by construction).
+ func (m *memHashStore) ExactGroups() ([]DupGroup, error) {
++	m.mu.RLock()
++	defer m.mu.RUnlock()
++
+ 	byHash := make(map[string][]string)
+ 	for _, id := range m.orderedIDs {
+ 		h := m.hashes[id]
+@@ -78,6 +91,9 @@ func (m *memHashStore) ExactGroups() ([]DupGroup, error) {
+ // ImagesMissingContentHash returns image IDs whose content hash is empty — the
+ // work queue the backfill iterates.
+ func (m *memHashStore) ImagesMissingContentHash() ([]string, error) {
++	m.mu.RLock()
++	defer m.mu.RUnlock()
++
+ 	var ids []string
+ 	for _, id := range m.orderedIDs {
+ 		if m.hashes[id].ContentHash == "" {
+@@ -91,6 +107,9 @@ func (m *memHashStore) ImagesMissingContentHash() ([]string, error) {
+ // (the R12 present-set listing, the mirror of ImagesMissingPerceptualHash).
+ // Used by the near-tier grouper to enumerate the clusterable set.
+ func (m *memHashStore) ImagesWithPerceptualHash() ([]string, error) {
++	m.mu.RLock()
++	defer m.mu.RUnlock()
++
+ 	var ids []string
+ 	for _, id := range m.orderedIDs {
+ 		if m.hashes[id].Perceptual != nil {
+@@ -106,6 +125,9 @@ func (m *memHashStore) ImagesWithPerceptualHash() ([]string, error) {
+ // bounds a single walk so a huge library is never enumerated in one result
+ // set; the backfill loops until a short page signals the end.
+ func (m *memHashStore) ImagesMissingPerceptualHash(offset, limit int) ([]string, error) {
++	m.mu.RLock()
++	defer m.mu.RUnlock()
++
+ 	if offset < 0 || limit <= 0 {
+ 		return nil, fmt.Errorf("invalid page arguments: offset=%d limit=%d", offset, limit)
+ 	}

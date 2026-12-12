@@ -1,0 +1,89 @@
+diff --git a/docs/TROUBLESHOOTING.md b/docs/TROUBLESHOOTING.md
+index a9cfe03..b5c6a4f 100644
+--- a/docs/TROUBLESHOOTING.md
++++ b/docs/TROUBLESHOOTING.md
+@@ -1543,11 +1543,12 @@ the engine's audit stream — the operator follows the container logs of the
+ engine's agent pods and of the Loop's own proxy pods (`pods/log`), so the agent
+ can never forge the number.
+ 
+-Three states, three different meanings:
++Four states, four different meanings:
+ 
+ | `status.policy.blockedCount` | `PolicyBlocked` | Means |
+ |---|---|---|
+-| a number | `True`, reason `BlocksObserved` | the stream was healthy; the message names the latest blocked target |
++| a number above 0 | `True`, reason `BlocksObserved` | the stream was healthy; the message names the latest blocked target |
++| `0` | `False`, reason `NoBlocksObserved` | the stream was healthy and nothing has been blocked for this Loop |
+ | absent | `Unknown` | there is **no trustworthy number** — never read this as "nothing was blocked" (I32) |
+ | absent | no condition | the relay has no news for this Loop yet (no sandbox pod, or no stream attached yet) |
+ 
+diff --git a/internal/controller/loop_audit.go b/internal/controller/loop_audit.go
+index 9a0f49f..036d334 100644
+--- a/internal/controller/loop_audit.go
++++ b/internal/controller/loop_audit.go
+@@ -30,11 +30,14 @@ import (
+ // operator's count of the actions the enforcement engine BLOCKED for the Loop
+ // (F62, ADR-0007 Q5/C8).
+ //
+-// The three states mean three different things, and none of them is silent:
++// The four states mean four different things, and none of them is silent:
+ //
+-//   - True (reason BlocksObserved): the audit stream was healthy; the message
+-//     names the count, the latest target and how many alerts the operator could
+-//     not attribute to any Loop. status.policy.blockedCount carries the number.
++//   - True (reason BlocksObserved): the audit stream was healthy and at least
++//     one action was blocked; the message names the count, the latest target
++//     and how many alerts the operator could not attribute to any Loop.
++//     status.policy.blockedCount carries the number.
++//   - False (reason NoBlocksObserved): the audit stream was healthy and nothing
++//     was blocked. status.policy.blockedCount is a trustworthy 0.
+ //   - Unknown (reason AuditStreamUnavailable / AuditStreamGap /
+ //     AuditStreamUndecodable): there is NO trustworthy number — the stream never
+ //     attached, the engine is absent, a rotation window cannot be ruled out, or
+@@ -51,6 +54,11 @@ const PolicyBlockedCondition = "PolicyBlocked"
+ // name the same cause.
+ const policyBlocksObservedReason = "BlocksObserved"
+ 
++// policyNoBlocksObservedReason is the PolicyBlocked=False reason: the audit
++// stream is healthy and the engine has blocked nothing for the Loop. The count
++// is a trustworthy 0, so it is published, but the condition is not True.
++const policyNoBlocksObservedReason = "NoBlocksObserved"
++
+ // AuditReader is the alert relay's read seam (F62): the reconcile reads the
+ // relay's in-memory view of one Loop. The relay never writes status and the
+ // reconcile never writes the relay's state — the holder is the whole seam.
+@@ -104,8 +112,13 @@ func (r *LoopReconciler) recordBlockedActions(loop *coxv1alpha1.Loop, changed *b
+ 		}
+ 		count := snap.Count
+ 		loop.Status.Policy.BlockedCount = &count
+-		setCondition(loop, PolicyBlockedCondition, metav1.ConditionTrue, policyBlocksObservedReason,
+-			blockedActionsMessage(snap))
++		status, reason := metav1.ConditionTrue, policyBlocksObservedReason
++		if count == 0 {
++			// A healthy stream with no block: the 0 is trustworthy, but
++			// PolicyBlocked=True would say a block happened.
++			status, reason = metav1.ConditionFalse, policyNoBlocksObservedReason
++		}
++		setCondition(loop, PolicyBlockedCondition, status, reason, blockedActionsMessage(snap))
+ 	case alerts.HealthGap, alerts.HealthUnavailable:
+ 		if loop.Status.Policy != nil {
+ 			// Unknown: the count is CLEARED, never left at the last number (a
+@@ -140,11 +153,15 @@ func (r *LoopReconciler) recordBlockedActions(loop *coxv1alpha1.Loop, changed *b
+ 	}
+ }
+ 
+-// blockedActionsMessage renders the PolicyBlocked=True message: the number, the
+-// latest target (what was bounced, not only how often) and the process-wide
+-// unattributed count when the relay has one.
++// blockedActionsMessage renders the healthy-stream PolicyBlocked message: the
++// number (or, at 0, that nothing was blocked), the latest target (what was
++// bounced, not only how often) and the process-wide unattributed count when the
++// relay has one.
+ func blockedActionsMessage(snap alerts.Snapshot) string {
+ 	msg := fmt.Sprintf("%d action(s) blocked", snap.Count)
++	if snap.Count == 0 {
++		msg = "no action has been blocked for this Loop; the engine's audit stream is healthy"
++	}
+ 	if snap.LatestTarget != "" && !snap.LatestAt.IsZero() {
+ 		msg += fmt.Sprintf("; latest target %s at %s", snap.LatestTarget, snap.LatestAt.UTC().Format(time.RFC3339))
+ 	}

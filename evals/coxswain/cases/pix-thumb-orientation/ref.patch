@@ -1,0 +1,106 @@
+diff --git a/internal/scanner/thumbnail.go b/internal/scanner/thumbnail.go
+index f543dfb..ce91bf4 100644
+--- a/internal/scanner/thumbnail.go
++++ b/internal/scanner/thumbnail.go
+@@ -6,9 +6,11 @@ import (
+ 	_ "image/gif" // register decoders for image.Decode
+ 	"image/jpeg"
+ 	_ "image/png"
++	"io"
+ 	"os"
+ 	"path/filepath"
+ 
++	"github.com/rwcarlsen/goexif/exif"
+ 	"golang.org/x/image/draw"
+ 
+ 	_ "golang.org/x/image/bmp"  // register BMP decoder
+@@ -41,6 +43,14 @@ func GenerateThumbnail(srcPath, dstPath string, maxDim int) error {
+ 	}
+ 	defer f.Close()
+ 
++	// EXIF orientation: phone cameras store the sensor's native orientation
++	// and tag how to display it; Go's decoders ignore the tag, so without
++	// this every portrait phone photo's thumbnail came out rotated 90°.
++	orientation := readOrientation(f)
++	if _, err := f.Seek(0, io.SeekStart); err != nil {
++		return err
++	}
++
+ 	src, _, err := image.Decode(f)
+ 	if err != nil {
+ 		return fmt.Errorf("decode %s: %w", srcPath, err)
+@@ -68,8 +78,10 @@ func GenerateThumbnail(srcPath, dstPath string, maxDim int) error {
+ 		th = 1
+ 	}
+ 
+-	dst := image.NewRGBA(image.Rect(0, 0, tw, th))
+-	draw.CatmullRom.Scale(dst, dst.Bounds(), src, b, draw.Over, nil)
++	scaled := image.NewRGBA(image.Rect(0, 0, tw, th))
++	draw.CatmullRom.Scale(scaled, scaled.Bounds(), src, b, draw.Over, nil)
++	// Apply the orientation to the small image (cheap) rather than the source.
++	dst := applyOrientation(scaled, orientation)
+ 
+ 	if err := os.MkdirAll(filepath.Dir(dstPath), 0o755); err != nil {
+ 		return err
+@@ -91,3 +103,61 @@ func GenerateThumbnail(srcPath, dstPath string, maxDim int) error {
+ func generateThumbnail(srcPath, dstPath string, maxDim int) error {
+ 	return GenerateThumbnail(srcPath, dstPath, maxDim)
+ }
++
++// readOrientation returns the EXIF Orientation (1..8) of the image, or 1 when
++// there is no usable EXIF. r is read from its current position.
++func readOrientation(r io.Reader) int {
++	x, err := exif.Decode(r)
++	if err != nil {
++		return 1
++	}
++	tag, err := x.Get(exif.Orientation)
++	if err != nil {
++		return 1
++	}
++	o, err := tag.Int(0)
++	if err != nil || o < 1 || o > 8 {
++		return 1
++	}
++	return o
++}
++
++// applyOrientation returns img transformed so it displays upright for the
++// given EXIF orientation (1 = as stored; 3 = 180°; 6 = rotate 90° CW;
++// 8 = rotate 90° CCW; 2/4/5/7 are the mirrored variants).
++func applyOrientation(img *image.RGBA, o int) *image.RGBA {
++	if o == 1 {
++		return img
++	}
++	b := img.Bounds()
++	w, h := b.Dx(), b.Dy()
++	var out *image.RGBA
++	if o >= 5 {
++		out = image.NewRGBA(image.Rect(0, 0, h, w)) // transposed
++	} else {
++		out = image.NewRGBA(image.Rect(0, 0, w, h))
++	}
++	for y := 0; y < h; y++ {
++		for x := 0; x < w; x++ {
++			var dx, dy int
++			switch o {
++			case 2: // mirror horizontal
++				dx, dy = w-1-x, y
++			case 3: // rotate 180
++				dx, dy = w-1-x, h-1-y
++			case 4: // mirror vertical
++				dx, dy = x, h-1-y
++			case 5: // transpose
++				dx, dy = y, x
++			case 6: // rotate 90 CW
++				dx, dy = h-1-y, x
++			case 7: // transverse
++				dx, dy = h-1-y, w-1-x
++			case 8: // rotate 90 CCW
++				dx, dy = y, w-1-x
++			}
++			out.SetRGBA(dx, dy, img.RGBAAt(b.Min.X+x, b.Min.Y+y))
++		}
++	}
++	return out
++}

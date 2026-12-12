@@ -1,0 +1,12 @@
+id: pix-orientation-marker
+repo: pixme
+base: 1ddd31cb2299f0ed7e3cb9cbe4e181a4aff9cd54
+source_pr: 195
+source_task: null
+tier: S
+ref_size: 31
+hidden_test_files:
+- internal/scanner/thumbnail_test.go
+touched_files:
+- internal/scanner/orientation_migrate.go
+grade: go test -count=1 ./internal/scanner -run '^(TestRegenerateMisoriented)$'

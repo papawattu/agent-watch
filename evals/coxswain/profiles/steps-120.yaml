@@ -1,0 +1,4 @@
+# baseline, with 120 model rounds per phase run for every repo (coxswain's template has 60).
+spec:
+  loop:
+    maxSteps: 120

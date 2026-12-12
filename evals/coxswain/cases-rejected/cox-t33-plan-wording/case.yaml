@@ -1,0 +1,13 @@
+id: cox-t33-plan-wording
+repo: coxswain
+base: b13fe7530217111accf779ee0757f0a037bf23bb
+source_pr: 605
+source_task: T-33
+tier: S
+ref_size: 29
+hidden_test_files:
+- runner/phase_test.go
+touched_files:
+- docs/TDD-PLAN-PHASE1.md
+- runner/phase.go
+grade: (cd runner && go test -count=1 . -run '^(TestPhaseRunPlanningWritesPlanAndClaim)$')

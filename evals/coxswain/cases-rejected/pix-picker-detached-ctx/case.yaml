@@ -1,0 +1,12 @@
+id: pix-picker-detached-ctx
+repo: pixme
+base: c53df66d716990a48e8fbc1dc536dc1f79f51e20
+source_pr: 175
+source_task: null
+tier: S
+ref_size: 47
+hidden_test_files:
+- internal/cloud/picker_import_test.go
+touched_files:
+- internal/cloud/picker_import.go
+grade: go test -count=1 ./internal/cloud -run '^(TestStartImportPicked_SurvivesRequestContextCancel|TestSyncOnce_SkipsManualCapability)$'

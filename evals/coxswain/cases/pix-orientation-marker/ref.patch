@@ -1,0 +1,53 @@
+diff --git a/internal/scanner/orientation_migrate.go b/internal/scanner/orientation_migrate.go
+index ca17f61..61d6533 100644
+--- a/internal/scanner/orientation_migrate.go
++++ b/internal/scanner/orientation_migrate.go
+@@ -1,6 +1,8 @@
+ package scanner
+ 
+ import (
++	"crypto/sha256"
++	"encoding/hex"
+ 	"io/fs"
+ 	"log/slog"
+ 	"os"
+@@ -9,9 +11,18 @@ import (
+ 	"time"
+ )
+ 
+-// orientationMarker is written into the thumbnails dir once the one-off
+-// regeneration below has completed, so it never runs twice.
+-const orientationMarker = ".orientation-fixed-v1"
++// orientationMarkerPrefix names the file written into the thumbnails dir once
++// the one-off regeneration below has completed for a given image dir, so it
++// never runs twice. The marker is keyed by the image dir because UAT and
++// prod share one thumbnails dir: on 2026-09-05 UAT's pass (over its
++// near-empty import dir) wrote an unkeyed marker first and prod's pass over
++// the 17k-photo library skipped itself.
++const orientationMarkerPrefix = ".orientation-fixed-v1-"
++
++func orientationMarkerPath(imageDir, thumbnailDir string) string {
++	sum := sha256.Sum256([]byte(filepath.Clean(imageDir)))
++	return filepath.Join(thumbnailDir, orientationMarkerPrefix+hex.EncodeToString(sum[:6]))
++}
+ 
+ // RegenerateMisoriented is a one-off migration: thumbnails generated before
+ // v0.0.695 ignored EXIF orientation, so every portrait phone photo's tile was
+@@ -20,7 +31,7 @@ const orientationMarker = ".orientation-fixed-v1"
+ // not 1. A marker file in thumbnailDir makes later calls a no-op. Returns the
+ // number of thumbnails regenerated.
+ func RegenerateMisoriented(imageDir, thumbnailDir string) (int, error) {
+-	marker := filepath.Join(thumbnailDir, orientationMarker)
++	marker := orientationMarkerPath(imageDir, thumbnailDir)
+ 	if _, err := os.Stat(marker); err == nil {
+ 		return 0, nil
+ 	}
+@@ -69,7 +80,7 @@ func RegenerateMisoriented(imageDir, thumbnailDir string) (int, error) {
+ 	if err != nil {
+ 		return regenerated, err
+ 	}
+-	if werr := os.WriteFile(marker, []byte(time.Now().UTC().Format(time.RFC3339)+"\n"), 0o644); werr != nil {
++	if werr := os.WriteFile(marker, []byte(time.Now().UTC().Format(time.RFC3339)+" "+imageDir+"\n"), 0o644); werr != nil {
+ 		slog.Warn("could not write orientation marker; the pass will run again next start", "error", werr)
+ 	}
+ 	slog.Info("Misoriented thumbnail regeneration complete", "regenerated", regenerated, "checked", checked, "elapsed", time.Since(started).Round(time.Second))

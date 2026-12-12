@@ -1,0 +1,15 @@
+id: cox-agentfailed-wording
+repo: coxswain
+base: 7dbb08aeb20c242241f04f3e371f0b61c4f78f4a
+source_pr: 501
+source_task: null
+tier: S
+ref_size: 53
+hidden_test_files:
+- internal/controller/loop_f6_agent_evicted_envtest_test.go
+touched_files:
+- api/v1alpha1/loop_types.go
+- docs/RELEASE-NOTES-v0.3.0.md
+- internal/controller/loop_s4_phase.go
+grade: go test -count=1 ./internal/controller -args -ginkgo.focus='clears\ the\ AgentFailed\ condition\ to\ False/Recovered\
+  when\ the\ failure\ is\ no\ longer\ detected\ \(the\ recovery\)'

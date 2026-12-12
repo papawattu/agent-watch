@@ -1,0 +1,16 @@
+diff --git a/internal/store/sqlite/sqlite_hash_store.go b/internal/store/sqlite/sqlite_hash_store.go
+index a065f6d..291d9f3 100644
+--- a/internal/store/sqlite/sqlite_hash_store.go
++++ b/internal/store/sqlite/sqlite_hash_store.go
+@@ -71,7 +71,10 @@ func ensureImageHashesTable(ctx context.Context, db *sql.DB) error {
+ func (s *sqliteHashStore) UpsertHash(h store.ImageHash) error {
+ 	var perceptual any
+ 	if h.Perceptual != nil {
+-		perceptual = *h.Perceptual
++		// Store the 64 bits as int64: the SQL driver rejects uint64 values
++		// with the high bit set (about half of all pHashes). GetHash converts
++		// back with uint64(...), so the bits round-trip unchanged.
++		perceptual = int64(*h.Perceptual)
+ 	}
+ 	_, err := s.db.Exec(`
+ 		INSERT INTO image_hashes (image_id, content_hash, perceptual_hash, width, height, bytes)

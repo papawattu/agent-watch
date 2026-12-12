@@ -1,0 +1,15 @@
+id: cox-t26-go-caches
+repo: coxswain
+base: 1ab1cce280cf3150e19efe2da5c330e9bcbdc848
+source_pr: 618
+source_task: T-26
+tier: S
+ref_size: 51
+hidden_test_files:
+- internal/controller/loop_c1_hardening_test.go
+touched_files:
+- api/v1alpha1/loop_types.go
+- config/crd/bases/coxswain.wattu.com_loops.yaml
+- dist/chart/templates/crd/loops.coxswain.wattu.com.yaml
+- internal/controller/loop_controller.go
+grade: go test -count=1 ./internal/controller -args -ginkgo.focus='C1:\ sandbox\ pod\ hardening\ \+\ spec\.agent\ \(ADR\-0006\)'

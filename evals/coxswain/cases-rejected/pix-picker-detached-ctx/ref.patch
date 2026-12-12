@@ -1,0 +1,32 @@
+diff --git a/internal/cloud/picker_import.go b/internal/cloud/picker_import.go
+index 762e560..a3bff64 100644
+--- a/internal/cloud/picker_import.go
++++ b/internal/cloud/picker_import.go
+@@ -59,15 +59,25 @@ func (s *SyncManager) StartImportPicked(ctx context.Context, conn store.Connecti
+ 	if !s.beginSync(conn.ID) {
+ 		return ErrSyncInProgress
+ 	}
++	// The caller's ctx is the HTTP request's: it is cancelled the moment the
++	// 202 is written, which killed every real import on prod (2026-09-05:
++	// "list picked media: ... context canceled" 0ms after "Picked import
++	// starting"). Detach from it but keep its values, and bound the run.
++	bg, cancel := context.WithTimeout(context.WithoutCancel(ctx), pickedImportTimeout)
+ 	go func() {
++		defer cancel()
+ 		defer s.endSync(conn.ID)
+-		if _, err := s.importPicked(ctx, conn, sessionID); err != nil {
+-			s.recordSyncFailure(ctx, conn, err)
++		if _, err := s.importPicked(bg, conn, sessionID); err != nil {
++			s.recordSyncFailure(bg, conn, err)
+ 		}
+ 	}()
+ 	return nil
+ }
+ 
++// pickedImportTimeout bounds one background picked-media import (a pick is
++// at most a few hundred files; downloads are the slow part).
++const pickedImportTimeout = 30 * time.Minute
++
+ // ImportPicked runs a picked-media import synchronously (tests, CLI). It
+ // takes the in-flight slot like a sync would.
+ func (s *SyncManager) ImportPicked(ctx context.Context, conn store.Connection, sessionID string) (ImportSummary, error) {

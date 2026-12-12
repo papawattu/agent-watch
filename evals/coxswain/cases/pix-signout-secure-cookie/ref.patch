@@ -1,0 +1,31 @@
+diff --git a/internal/controllers/testauthcontroller.go b/internal/controllers/testauthcontroller.go
+index 0006e0d..97b186a 100644
+--- a/internal/controllers/testauthcontroller.go
++++ b/internal/controllers/testauthcontroller.go
+@@ -198,11 +198,23 @@ func (c *TestAuthController) handleSession(w http.ResponseWriter, r *http.Reques
+ 	writeJSON(w, http.StatusOK, resp)
+ }
+ 
+-// handleSignOut clears the session cookie (plain + __Secure- variants, since
+-// the UAT cookie is the plain one and prod would use the secure one).
++// handleSignOut clears the session cookie, both the plain and the __Secure-
++// variant. The deletion must carry the same attributes the login set,
++// especially Secure: browsers silently drop a __Secure- prefixed Set-Cookie
++// that lacks the Secure flag, which left UAT users signed in after "Sign
++// Out" (the redirect still happened, so it looked like it worked). Mirrors
++// GoogleOAuthController.handleSignOut.
+ func (c *TestAuthController) handleSignOut(w http.ResponseWriter, r *http.Request) {
+ 	for _, name := range []string{auth.PlainCookieName, auth.SecureCookieName} {
+-		http.SetCookie(w, &http.Cookie{Name: name, Value: "", Path: "/", MaxAge: -1})
++		http.SetCookie(w, &http.Cookie{
++			Name:     name,
++			Value:    "",
++			Path:     "/",
++			MaxAge:   -1,
++			HttpOnly: true,
++			Secure:   name == auth.SecureCookieName || isSecure(r),
++			SameSite: http.SameSiteLaxMode,
++		})
+ 	}
+ 	slog.Info("test-auth signout", "ip", clientIP(r))
+ 	http.Redirect(w, r, "/", http.StatusFound)

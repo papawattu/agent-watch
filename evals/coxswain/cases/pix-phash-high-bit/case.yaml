@@ -1,0 +1,12 @@
+id: pix-phash-high-bit
+repo: pixme
+base: da29f91666809222bdd4ad579072a60fcef50ea4
+source_pr: 275
+source_task: null
+tier: S
+ref_size: 33
+hidden_test_files:
+- internal/store/sqlite/sqlite_hash_highbit_test.go
+touched_files:
+- internal/store/sqlite/sqlite_hash_store.go
+grade: go test -count=1 ./internal/store/sqlite -run '^(TestSQLiteHash_PerceptualHighBitRoundTrips)$'

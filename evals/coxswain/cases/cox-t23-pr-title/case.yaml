@@ -1,0 +1,12 @@
+id: cox-t23-pr-title
+repo: coxswain
+base: 2b74ea3356040c4193ffe4ff6e7890c931b26335
+source_pr: 596
+source_task: T-23
+tier: S
+ref_size: 41
+hidden_test_files:
+- internal/deliverytitle/title_test.go
+touched_files:
+- internal/deliverytitle/title.go
+grade: go test -count=1 ./internal/deliverytitle -run '^(TestTitle)$'

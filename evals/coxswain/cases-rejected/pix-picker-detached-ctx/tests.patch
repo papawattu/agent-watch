@@ -1,0 +1,41 @@
+diff --git a/internal/cloud/picker_import_test.go b/internal/cloud/picker_import_test.go
+index dd44f3f..8cc7d2a 100644
+--- a/internal/cloud/picker_import_test.go
++++ b/internal/cloud/picker_import_test.go
+@@ -195,3 +195,36 @@ func TestSyncOnce_SkipsManualCapability(t *testing.T) {
+ 		t.Fatalf("periodic loop touched a CapManual connection: %+v", got)
+ 	}
+ }
++
++// The background import must outlive the HTTP request context that started
++// it (prod 2026-09-05: every import died with "context canceled" as soon as
++// the 202 was written).
++func TestStartImportPicked_SurvivesRequestContextCancel(t *testing.T) {
++	p := &fakePicker{fakeConnector: fakeConnector{provider: "google-photos"},
++		pages:    [][]connector.PickerItem{{{ProviderItemID: "img-new", Filename: "a.jpg", MimeType: "image/jpeg", IsImage: true, BaseURL: "https://lh3.googleusercontent.com/a"}}},
++		download: map[string]string{"img-new": "jpeg-bytes"}}
++	s, connStore, importStore, sessions, conn := newPickerTestManager(t, p)
++	reqCtx, cancel := context.WithCancel(context.Background())
++	if err := s.StartImportPicked(reqCtx, conn, "s1"); err != nil {
++		t.Fatal(err)
++	}
++	cancel() // the handler has written its 202; the request context is gone
++	deadline := time.Now().Add(3 * time.Second)
++	for time.Now().Before(deadline) {
++		if ps, _ := sessions.GetByConnection(context.Background(), "c1"); ps != nil && (ps.State == "done" || ps.State == "failed") {
++			break
++		}
++		time.Sleep(20 * time.Millisecond)
++	}
++	ps, _ := sessions.GetByConnection(context.Background(), "c1")
++	if ps == nil || ps.State != "done" {
++		t.Fatalf("session state = %+v, want done", ps)
++	}
++	got, _ := connStore.Get(context.Background(), "c1")
++	if got.Status != "active" || got.LastError != "" {
++		t.Errorf("connection = status %q lastError %q", got.Status, got.LastError)
++	}
++	if ok, _ := importStore.ExistsProviderItem(context.Background(), "google-photos", "img-new"); !ok {
++		t.Errorf("item not imported")
++	}
++}
