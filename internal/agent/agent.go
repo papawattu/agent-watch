@@ -322,6 +322,9 @@ func (m *Manager) prepare(a *config.Agent, ws string) (runtime.Launch, Effective
 		Workspace: ws,
 		Branch:    m.branch(a),
 	}
+	if r := m.Config.Run; r != nil {
+		vars.RunImage = r.Image
+	}
 	// D58: the rules always; the how-to as a skill, or inline for a persona without one.
 	var skillFiles map[string][]byte
 	var err error

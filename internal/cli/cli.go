@@ -49,6 +49,7 @@ type Deps struct {
 	// D132: the doctor's view of the machine. Procs nil = no process scan; Signal nil = --fix can't stop anything.
 	Procs  func() ([]procs.Proc, error)
 	Signal func(pid int, sig syscall.Signal) error
+	Sleep  func(time.Duration) // aw run's polling (D154); nil means time.Sleep
 }
 
 // NewRoot builds the aw command tree.
@@ -64,7 +65,7 @@ func NewRoot(d Deps) *cobra.Command {
 		initCmd(d),
 		upCmd(d), downCmd(d), restartCmd(d), harnessCmd(d), whoCmd(d), attachCmd(d), statusCmd(d),
 		promptCmd(d), peekCmd(d), watchCmd(d), doctorCmd(d),
-		mailCmd(d), taskCmd(d), reviewCmd(d), mergeCmd(d), checkCmd(d), tuiCmd(d), planCmd(d), backlogCmd(d), usageCmd(d), loopCmd(d),
+		mailCmd(d), taskCmd(d), reviewCmd(d), mergeCmd(d), checkCmd(d), tuiCmd(d), planCmd(d), backlogCmd(d), usageCmd(d), loopCmd(d), runCmd(d),
 	)
 	return root
 }

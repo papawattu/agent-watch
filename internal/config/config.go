@@ -88,6 +88,22 @@ type UI struct {
 	Crumbsless  bool     `toml:"crumbsless"`
 }
 
+// Run is [run] in aw.toml: where aw run runs a command, as a Kubernetes Job on the cluster's
+// sandbox nodes (D154). Fields left out come from [coxswain]. nil = aw run is off.
+type Run struct {
+	Image     string   `toml:"image"`     // required: the toolchain the command runs in
+	GitImage  string   `toml:"git_image"` // the clone step's image (default alpine/git)
+	Context   string   `toml:"context"`
+	Namespace string   `toml:"namespace"` // default: [coxswain]'s first namespace
+	Repo      string   `toml:"repo"`
+	GitRemote string   `toml:"git_remote"`
+	GitSecret string   `toml:"git_secret"` // a basic-auth Secret for the clone; empty = a public repo
+	CPU       string   `toml:"cpu"`        // the Job's requests; empty = none
+	Memory    string   `toml:"memory"`
+	Timeout   Duration `toml:"timeout"` // default 30m
+	Kubectl   string   `toml:"kubectl"`
+}
+
 // Coxswain is [coxswain] in aw.toml: watching and driving coxswain Loops (D95). nil = off.
 type Coxswain struct {
 	Context    string   `toml:"context"` // required: aw never uses the ambient kubeconfig context
@@ -117,6 +133,7 @@ var LoopAlerts = []string{"approval", "failed", "paused", "delivered", "suspicio
 
 type Config struct {
 	Coxswain *Coxswain
+	Run      *Run
 	UI       UI
 	Settings Settings
 	Agents   []Agent                // sorted by name
@@ -155,6 +172,7 @@ type file struct {
 	Pools          map[string][]string    `toml:"pools"`
 	UI             UI                     `toml:"ui"`
 	Coxswain       *Coxswain              `toml:"coxswain"`
+	Run            *Run                   `toml:"run"`
 }
 
 // Load reads and parses an aw.toml file.
@@ -366,8 +384,12 @@ func Parse(data []byte, personas map[string]*persona.Persona) (*Config, error) {
 		}
 	}
 
+	run, err := runConfig(f.Run, f.Coxswain)
+	if err != nil {
+		return nil, err
+	}
 	c := &Config{Settings: f.Settings, Prices: f.Prices, ContextWindows: f.ContextWindows, UI: f.UI, Coxswain: f.Coxswain,
-		Endpoints: f.Endpoints, Pools: f.Pools}
+		Endpoints: f.Endpoints, Pools: f.Pools, Run: run}
 	for _, a := range agents {
 		c.Agents = append(c.Agents, *a)
 	}
@@ -459,4 +481,42 @@ func (c *Config) Policy(from, to string) error {
 	}
 	return fmt.Errorf("%s does not accept mail from %s (allow_from: %s)",
 		to, from, strings.Join(rcpt.Persona.Mail.AllowFrom, ", "))
+}
+
+// runConfig resolves [run]: what it leaves out comes from [coxswain] (D154).
+func runConfig(r *Run, x *Coxswain) (*Run, error) {
+	if r == nil {
+		return nil, nil
+	}
+	if x != nil {
+		fill := func(v *string, from string) {
+			if *v == "" {
+				*v = from
+			}
+		}
+		fill(&r.Context, x.Context)
+		if len(x.Namespaces) > 0 {
+			fill(&r.Namespace, x.Namespaces[0])
+		}
+		fill(&r.Repo, x.Repo)
+		fill(&r.GitRemote, x.GitRemote)
+		fill(&r.GitSecret, x.GitSecret)
+		fill(&r.Kubectl, x.Kubectl)
+	}
+	for _, f := range []struct{ name, v string }{{"image", r.Image}, {"context", r.Context}, {"namespace", r.Namespace},
+		{"repo", r.Repo}, {"git_remote", r.GitRemote}} {
+		if f.v == "" {
+			return nil, fmt.Errorf("run: %s is required (or set it in [coxswain])", f.name)
+		}
+	}
+	if r.GitImage == "" {
+		r.GitImage = "alpine/git"
+	}
+	if r.Kubectl == "" {
+		r.Kubectl = "kubectl"
+	}
+	if r.Timeout.D == 0 {
+		r.Timeout.D = 30 * time.Minute
+	}
+	return r, nil
 }

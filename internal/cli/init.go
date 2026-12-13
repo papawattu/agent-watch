@@ -47,6 +47,15 @@ devops        = 1
 # starts on the member with the fewest agents.
 # [pools]
 # qwen = ["vllm/qwen3.8-27b", "vllm-pi6/qwen3.8-27b"]
+#
+# aw run sends heavy commands (e2e suites, load tests, browser tests) to a Job on the cluster's
+# sandbox nodes instead of this machine: aw run -- make test-e2e. Context, namespace, repo,
+# git_remote and git_secret come from [coxswain] unless set here.
+# [run]
+# image   = "golang:1.26"
+# cpu     = "4"
+# memory  = "8Gi"
+# timeout = "45m"
 `
 
 const homeGitignore = `# runtime state; aw.toml and personas/ are meant to be committed

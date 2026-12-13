@@ -2,6 +2,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -36,6 +37,10 @@ func main() {
 		Signal: syscall.Kill,
 	})
 	if err := root.Execute(); err != nil {
+		var x *cli.ExitError
+		if errors.As(err, &x) { // aw run: its command's exit code, which has said what failed
+			os.Exit(x.Code)
+		}
 		fmt.Fprintln(os.Stderr, "aw:", err)
 		os.Exit(1)
 	}

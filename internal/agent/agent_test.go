@@ -599,3 +599,15 @@ func TestRemoteAgentHasNoSession(t *testing.T) {
 		t.Fatalf("status: %v", got)
 	}
 }
+
+// R5 (D154): with [run], the installed skill tells the agent to send heavy commands to aw run.
+func TestSpawnSkillRun(t *testing.T) {
+	m, _ := setup(t, mainOnlyTeam+"[run]\nimage = \"golang:1.26\"\ncontext = \"c\"\nnamespace = \"n\"\nrepo = \"r\"\ngit_remote = \"o\"\n")
+	if err := m.Spawn("orchestrator"); err != nil {
+		t.Fatal(err)
+	}
+	s, _ := os.ReadFile(filepath.Join(m.Home, "state", "orchestrator.plugin", "skills", "agent-watch", "SKILL.md"))
+	if !strings.Contains(string(s), "aw run -- make test-e2e") || !strings.Contains(string(s), "`golang:1.26`") {
+		t.Fatalf("skill lacks aw run:\n%s", s)
+	}
+}

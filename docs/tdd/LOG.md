@@ -3302,3 +3302,41 @@ The gap: when a remote task's Loop fails, D118 blocks the task. When the human u
 - TestListCacheIsolated (mail): a change to a message from the cache doesn't reach the next List; a read still shows Seen.
 - **Mutants caught:** taskstore, taskload, taskhistory, taskstale, mailload (after the test changed a message that came from the cache, not the first parse).
 - **mailkeyflags** survives, as expected: keying by the full name only makes the cache miss after a flag change. That costs speed, not correctness, so no behaviour test can see it.
+
+## Cycle 54: aw run: heavy commands go to the cluster (D154)
+
+- **Why.** devbox runs both teams and was at load 61–68 on 16 cores. The worst of it was test load the agents started locally: coxswain's qa ran envtest 20 times beside 8 busy-loop CPU burners for T-77, pixme's agents ran Playwright browsers, and the kind clusters' API servers and KubeArmor used about 1.5 cores. The human decided: devbox keeps the agents, and test runs go to the cluster. coxswain itself only runs Loops (an agent plus verify), so aw gets its own way to run one command there.
+- **D154: `aw run [--image I] [--timeout D] -- command…`.**
+  - **Snapshot.** aw commits the worktree as it is, using a temporary index: it reads HEAD's tree, then `git add -A`. That way uncommitted and untracked files are included, ignored ones aren't, and a tracked file that `.gitignore` matches is kept. The commit's parent is HEAD. HEAD, the index and the files are untouched. aw pushes it (`--force`) to `refs/heads/aw/run/<job>` on `git_remote`.
+  - **Job.** It's named `run-<who>-<MMDD-hhmmss>-<4 hex>`, within 63 characters. It runs in `[run]`'s context and namespace with backoffLimit 0, activeDeadlineSeconds equal to the timeout, and a TTL of 1h (in case aw dies). It's pinned to the sandbox nodes (nodeSelector plus a toleration for the `coxswain.io/sandbox` taint) and labelled with the agent-watch project, the agent, and `agent-watch/run=true`.
+    - An init container (`git_image`, default `alpine/git`) fetches only the snapshot, with depth 1, into an emptyDir at /work. If there's a `git_secret`, its basic-auth pair is the credential helper's.
+    - The `run` container runs `sh -c <line>` in `image`, with the requested cpu and memory.
+  - **The line.** One argument is a shell line as it is. Several are single-quoted word by word.
+  - **Waiting.** aw polls the Job every 3s until it's Complete or Failed. Then it reads the pod: if the run container ran, aw prints its logs and exits with its exit code (`cli.ExitError`, which `main` turns into os.Exit). If the clone failed, aw prints the clone's logs and fails, saying the command never ran.
+    - At the timeout, aw deletes the Job and says so.
+    - Afterwards aw deletes the Job and the branch, whatever happened.
+  - **`[run]`.** `image` is required. `context`, `namespace` (default: [coxswain]'s first namespace), `repo`, `git_remote`, `git_secret` and `kubectl` come from [coxswain] if left out. `git_image` defaults to alpine/git, `timeout` to 30m, and cpu and memory to no request.
+  - **Agents are told.** With [run] set, the agent-watch skill gains a "Heavy commands go to the cluster" section, with the image named. It covers what to send there (e2e suites, envtest, load tests, browser tests), that builds and quick unit tests stay local, that CPU burners and load generators never run on devbox, and that a long run should be backgrounded into a scratch file, since output only arrives at the end and agent tool calls time out. `persona.Vars.RunImage` carries the image.
+  - `aw init`'s sample has a commented [run].
+- **Real runs** (coxswain, homelab cluster):
+  - `go version && nproc && …` took 23s end to end on a sandbox node: go1.26.12, 8 cores, the snapshot commit checked out.
+  - `exit 7` came back as exit code 7. The branch on GitHub, the Job and its pod were all gone afterwards.
+  - envtest: `make setup-envtest` and `hack/run-envtest.sh` ran the whole controller suite (997 specs) in 8 minutes, 9.5 minutes end to end, with nothing on devbox. 3 specs failed; the exit code 1 came back through aw run. The first attempt failed in BeforeSuite because KUBEBUILDER_ASSETS was a relative path (go test runs in the package directory). That was my command line, not aw.
+- **Not done.** Output isn't streamed: it arrives when the command ends. Streaming would need a streaming runner in Deps. If aw is killed mid-run, the Job's deadline and TTL clean it up, but the branch is left.
+
+### Tests
+- TestRunSettings (config): off without [run]; defaults from [coxswain]; every field settable; works without [coxswain]; image, context, namespace, repo and git_remote are each required.
+- TestRunJob (cli):
+  - Without [run], aw run fails and runs no kubectl; with no command it fails.
+  - The snapshot is on the remote while the Job runs, with the change, the untracked file and the tracked-but-ignored file, and HEAD as parent. The worktree is untouched and the ref is gone afterwards.
+  - The Job manifest: kind, namespace, labels, backoff, deadline, restart policy, node selector, toleration, image, workdir, requests, clone image, the clone step's repo, ref, secret and FETCH_HEAD, and the quoted command (`it's`).
+  - The output is printed, polling stops when the Job is done, and the Job is deleted.
+  - A single argument is passed through as a shell line, and the human's Job is `run-human-…`.
+- TestRunFails: exit code 3 comes back as ExitError 3, with the output and cleanup. A failed clone shows the clone's logs and isn't an ExitError.
+- TestRunTimeout: at the timeout the Job is deleted, the error says "timed out after 1m", and the ref is removed. `--timeout` and `--image` override [run].
+- TestRenderRun (skill) and TestSpawnSkillRun (agent): the section appears only with [run], and the installed skill names the image.
+- **Mutants, all caught:** untracked, readtree (after adding the tracked-but-ignored file), parent, refcleanup, jobcleanup, exitcode, exitcmp, timeout, timeoutdelete, failedcond, oneline, quoteescape, clonelogs, timeoutflag, secret, fillsecret, deftimeout, agentrunimage, skillcond.
+
+### Also this session (not code)
+- **cox1–3, the sandbox nodes.** 105 dns, proxy and egress-proxy pods of 26 finished Loops were still running. The human approved deleting the pods of finished Loops: 63 dead and completed Job pods went, but the coxswain controller recreated the helper pods within 10s. The bug went to coxswain's orchestrator (message 2ac62615a8).
+- **The kind clusters.** The human chose a new test VM for them, rather than Docker on cox3, a k3s sandbox node where Docker's iptables changes could break pod networking. They stay on devbox until the VM exists.

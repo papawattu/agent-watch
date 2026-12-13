@@ -372,3 +372,38 @@ func TestEndpointsAndPools(t *testing.T) {
 		}
 	}
 }
+
+// R1 (D154): [run] takes what it leaves out from [coxswain], and needs an image and a cluster.
+func TestRunSettings(t *testing.T) {
+	if c := parse(t, "[team]\norchestrator = 1\n"); c.Run != nil {
+		t.Fatal("no section: off")
+	}
+	cox := "[coxswain]\ncontext = \"homelab\"\nnamespaces = [\"aw-x\", \"other\"]\nrepo = \"https://g/r.git\"\ngit_remote = \"origin\"\ngit_secret = \"git-cred\"\n"
+	c := parse(t, "[team]\norchestrator = 1\n"+cox+"[run]\nimage = \"golang:1.26\"\n")
+	r := c.Run
+	if r == nil || r.Image != "golang:1.26" || r.Context != "homelab" || r.Namespace != "aw-x" || r.Repo != "https://g/r.git" ||
+		r.GitRemote != "origin" || r.GitSecret != "git-cred" || r.Timeout.D != 30*time.Minute || r.Kubectl != "kubectl" ||
+		r.GitImage != "alpine/git" || r.CPU != "" || r.Memory != "" {
+		t.Fatalf("defaults: %+v", r)
+	}
+	c = parse(t, "[team]\norchestrator = 1\n"+cox+"[run]\nimage = \"i\"\ncontext = \"c2\"\nnamespace = \"n2\"\nrepo = \"r2\"\n"+
+		"git_remote = \"up\"\ngit_secret = \"s2\"\ngit_image = \"g2\"\ncpu = \"4\"\nmemory = \"8Gi\"\ntimeout = \"1h\"\nkubectl = \"k2\"\n")
+	if r = c.Run; r.Context != "c2" || r.Namespace != "n2" || r.Repo != "r2" || r.GitRemote != "up" || r.GitSecret != "s2" ||
+		r.GitImage != "g2" || r.CPU != "4" || r.Memory != "8Gi" || r.Timeout.D != time.Hour || r.Kubectl != "k2" {
+		t.Fatalf("set: %+v", r)
+	}
+	if r := parse(t, "[team]\norchestrator = 1\n[run]\nimage = \"i\"\ncontext = \"c\"\nnamespace = \"n\"\nrepo = \"r\"\ngit_remote = \"o\"\n").Run; r.GitSecret != "" {
+		t.Fatalf("without [coxswain]: %+v", r)
+	}
+	for bad, mention := range map[string]string{
+		cox + "[run]\n": "image",
+		"[run]\nimage = \"i\"\nnamespace = \"n\"\nrepo = \"r\"\ngit_remote = \"o\"\n":    "context",
+		"[run]\nimage = \"i\"\ncontext = \"c\"\nrepo = \"r\"\ngit_remote = \"o\"\n":      "namespace",
+		"[run]\nimage = \"i\"\ncontext = \"c\"\nnamespace = \"n\"\ngit_remote = \"o\"\n": "repo",
+		"[run]\nimage = \"i\"\ncontext = \"c\"\nnamespace = \"n\"\nrepo = \"r\"\n":       "git_remote",
+	} {
+		if _, err := Parse([]byte("[team]\norchestrator = 1\n"+bad), personas(t)); err == nil || !strings.Contains(err.Error(), mention) {
+			t.Fatalf("%q: want error mentioning %q, got %v", bad, mention, err)
+		}
+	}
+}

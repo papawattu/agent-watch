@@ -118,3 +118,23 @@ func TestInline(t *testing.T) {
 		t.Errorf("inline text has frontmatter or another role's reference:\n%.400s", text)
 	}
 }
+
+// R5 (D154): the skill sends heavy commands to aw run only when [run] is configured.
+func TestRenderRun(t *testing.T) {
+	if s := string(render(t, "qa", "qa")["SKILL.md"]); strings.Contains(s, "aw run") {
+		t.Fatalf("no [run], no aw run:\n%s", s)
+	}
+	fs, err := Render(persona.Vars{Agent: "qa", Persona: "qa", RunImage: "golang:1.26"}, caps())
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(fs["SKILL.md"])
+	for _, want := range []string{"aw run -- make test-e2e", "`golang:1.26`", "exits with the command's exit code", "## Kinds that move a task"} {
+		if !strings.Contains(s, want) {
+			t.Fatalf("lacks %q:\n%s", want, s)
+		}
+	}
+	if strings.Contains(s, "{{") || strings.Contains(s, "\n\n\n") {
+		t.Fatalf("template residue or a gap:\n%s", s)
+	}
+}

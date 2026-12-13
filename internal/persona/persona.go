@@ -63,7 +63,9 @@ type Persona struct {
 }
 
 // Vars are the values available to a persona body template.
-type Vars struct{ Agent, Persona, Project, Roster, MailProtocol, Workspace, Branch string }
+// Vars fill a persona prompt and the agent-watch skill. RunImage is [run]'s image when aw run is
+// configured (D154), so the skill tells agents to send heavy commands to the cluster.
+type Vars struct{ Agent, Persona, Project, Roster, MailProtocol, Workspace, Branch, RunImage string }
 
 const delim = "---"
 
