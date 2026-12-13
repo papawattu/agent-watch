@@ -1,6 +1,6 @@
 # Spec: lessons — the team learns from its own mail, tools and token use
 
-**Status:** draft. The open decisions (Q1–Q6) need the human's answers. Author: Claude, 2026-12-05. **Builds on [token-observability](token-observability.md)** (phase 4c): §1 (attribution) and the token half of §2 now live there.
+**Status:** decided (the human, 2026-12-13: "use your defaults"), see Decisions. Author: Claude, 2026-12-05. **Builds on [token-observability](token-observability.md)** (phase 4c): §1 (attribution) and the token half of §2 now live there.
 
 ## Problem
 
@@ -72,7 +72,15 @@ Each one is on by default where it's plainly safe, and each is measured by §2 s
 7. A `status` mail, or a cc-only copy, sends no 📬. The agent sees it at its next wake.
 8. Three messages within `nudge_delay` give one wake-up.
 
-## Open decisions (for the human)
+## Decisions (human, 2026-12-13: Claude's defaults)
+- **Q1:** a separate `coach` persona on a cheaper model reviews the digest, so the orchestrator's context stays on the work (the orchestrators already handle Loop approvals and amendments). Where this spec says the orchestrator turns the digest into lessons, read the coach.
+- **Q2:** daily.
+- **Q3:** the human accepts each lesson; nothing is applied automatically.
+- **Q4:** `status`, `done` and cc-only mail wake nobody.
+- **Q5:** settled by events: the plan and backlog views and the coxswain work are built, so this can come next.
+- **Q6:** settled by token observability (4c): aw reads the harness transcripts read-only, only for sessions it started.
+
+## The questions as asked
 - **Q1. Who reviews:** the orchestrator (as you said), or a separate `coach` persona on a cheaper model, so the orchestrator's context stays on the work?
 - **Q2. How often:** daily (proposed), after every accepted task, or only on demand?
 - **Q3. Applying lessons:** the human accepts each one (proposed), or auto-apply low-risk targets (`settings`)?

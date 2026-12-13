@@ -1,6 +1,6 @@
 # Spec: sub-agents and parallel work, within what the models can take
 
-**Status:** draft. The open decisions (Q1–Q6) need the human's answers. Author: Claude, 2026-12-05.
+**Status:** decided (the human, 2026-12-13: "use your defaults"), see Decisions. Author: Claude, 2026-12-05.
 
 ## Problem
 
@@ -66,7 +66,15 @@ aw can also add teammates: PLAN §5 plans `aw team scale` and `aw team request s
 6. The watcher's scale suggestion is mailed once per episode, not every tick.
 7. Sub-agent tokens show under their parent in `aw usage`.
 
-## Open decisions (for the human)
+## Decisions (human, 2026-12-13: Claude's defaults)
+- **Q1:** 1 slot per local endpoint by default, set per endpoint in config. Raise it once you know a vLLM server batches without slowing down.
+- **Q2:** aw spreads agents across `vllm`, `vllm-pi6` and `vllm-pi8` automatically.
+- **Q3:** only the orchestrator and architect get sub-agents by default; other personas opt in.
+- **Q4:** aw holds nudges while an agent's endpoint is full.
+- **Q5:** every scale-up needs the human's approval.
+- **Q6:** capacity and pools (§1) are built first, on their own, since they help the local models today; then sub-agents and scaling. Token observability part 2 (the old prerequisite) is done.
+
+## The questions as asked
 - **Q1. Slots:** is a default of 1 per local endpoint right, or does your vLLM setup (batching) take 2–4 without slowing down? You know the GPUs; aw can't.
 - **Q2. Pools:** spread agents across `vllm`, `vllm-pi6` and `vllm-pi8` automatically (proposed), or keep each persona pinned to the provider it names?
 - **Q3. Who gets sub-agents** by default: the orchestrator and architect only (proposed), every persona on a hosted model, or opt-in only?
