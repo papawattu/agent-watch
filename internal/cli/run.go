@@ -120,23 +120,61 @@ func (d Deps) runJob(cmd *cobra.Command, p *project, r *config.Run, who, line st
 		sleep = time.Sleep
 	}
 	deadline := d.Now().Add(r.Timeout.D)
-	for {
-		raw, err := kc("get", "job", name, "-o", "json")
+	timedOut := func() error {
+		deleteJob()
+		return fmt.Errorf("aw run: %s timed out after %s; the Job is deleted", name, shortDur(r.Timeout.D))
+	}
+	// wait polls until the Job has finished, running each on every poll.
+	wait := func(each func()) error {
+		for {
+			if each != nil {
+				each()
+			}
+			raw, err := kc("get", "job", name, "-o", "json")
+			if err != nil {
+				deleteJob()
+				return fmt.Errorf("watching the Job: %w", err)
+			}
+			if done, err := jobDone(raw); err != nil {
+				deleteJob()
+				return err
+			} else if done {
+				return nil
+			}
+			if !d.Now().Before(deadline) {
+				return timedOut()
+			}
+			sleep(runPoll)
+		}
+	}
+
+	// D155: the command's output appears as it runs. aw reads the whole log on each poll and
+	// prints what's new. (kubectl logs -f, when it can't get an inotify watcher, prints a warning
+	// into the stream and exits 0 mid-run, so aw doesn't follow.)
+	out := cmd.OutOrStdout()
+	printed := 0
+	catchUp := func() error {
+		logs, err := kc("logs", "job/"+name, "-c", "run")
 		if err != nil {
-			deleteJob()
-			return fmt.Errorf("watching the Job: %w", err)
-		}
-		if done, err := jobDone(raw); err != nil {
-			deleteJob()
 			return err
-		} else if done {
-			break
 		}
-		if !d.Now().Before(deadline) {
-			deleteJob()
-			return fmt.Errorf("aw run: %s timed out after %s; the Job is deleted", name, shortDur(r.Timeout.D))
+		if len(logs) > printed {
+			out.Write(logs[printed:])
+			printed = len(logs)
 		}
-		sleep(runPoll)
+		return nil
+	}
+	started := false
+	if err := wait(func() {
+		if !started {
+			raw, err := kc("get", "pods", "-l", "job-name="+name, "-o", "json")
+			started = err == nil && runStarted(raw)
+		}
+		if started {
+			catchUp()
+		}
+	}); err != nil {
+		return err
 	}
 	defer deleteJob()
 
@@ -148,17 +186,14 @@ func (d Deps) runJob(cmd *cobra.Command, p *project, r *config.Run, who, line st
 	if err != nil {
 		return err
 	}
-	out := cmd.OutOrStdout()
 	if !ran {
 		logs, _ := kc("logs", "job/"+name, "-c", "clone")
 		out.Write(logs)
 		return fmt.Errorf("aw run: %s: the clone step failed on %s, so the command never ran", name, node)
 	}
-	logs, err := kc("logs", "job/"+name, "-c", "run")
-	if err != nil {
+	if err := catchUp(); err != nil {
 		return fmt.Errorf("reading the command's output: %w", err)
 	}
-	out.Write(logs)
 	if code != 0 {
 		return &ExitError{Code: code}
 	}
@@ -171,6 +206,31 @@ func (d Deps) kubectl(argv []string) ([]byte, error) {
 		return d.Run(argv)
 	}
 	return execRunner{}.Run(argv)
+}
+
+// runStarted says whether the Job's pod (kubectl get pods -o json) has started its run container.
+func runStarted(raw []byte) bool {
+	var w struct {
+		Items []struct {
+			Status struct {
+				ContainerStatuses []struct {
+					Name  string
+					State struct{ Running, Terminated *struct{} }
+				}
+			}
+		}
+	}
+	if json.Unmarshal(raw, &w) != nil {
+		return false
+	}
+	for _, it := range w.Items {
+		for _, cs := range it.Status.ContainerStatuses {
+			if cs.Name == "run" && (cs.State.Running != nil || cs.State.Terminated != nil) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // shellLine is the command for sh -c: one argument as it is, several quoted word by word.

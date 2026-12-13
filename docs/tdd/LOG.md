@@ -3340,3 +3340,21 @@ The gap: when a remote task's Loop fails, D118 blocks the task. When the human u
 ### Also this session (not code)
 - **cox1–3, the sandbox nodes.** 105 dns, proxy and egress-proxy pods of 26 finished Loops were still running. The human approved deleting the pods of finished Loops: 63 dead and completed Job pods went, but the coxswain controller recreated the helper pods within 10s. The bug went to coxswain's orchestrator (message 2ac62615a8).
 - **The kind clusters.** The human chose a new test VM for them, rather than Docker on cox3, a k3s sandbox node where Docker's iptables changes could break pod networking. They stay on devbox until the VM exists.
+
+## Cycle 55: aw run's output appears as the command runs (D155)
+
+- **Why.** In cycle 54 an agent saw nothing until the command ended, so a 10-minute e2e run either outlasted the agent's tool timeout or had to be backgrounded and checked blind.
+- **First try: `kubectl logs -f`.** It was tested and failed on devbox. Twice it printed `tick 1` and stopped. When kubectl can't create an inotify watcher, it writes `failed to create fsnotify watcher: too many open files` into the stream and exits 0 while the command is still running. A plain `kubectl logs` (no follow) worked every time. Catching up after the follow by counting bytes didn't work either, because the warning is in the stream and the count included it.
+- **D155: poll the log.** On each 3-second poll of the Job, aw reads the pod until the run container has started (running or terminated), then reads the whole log on every poll and prints the bytes after what it has printed. When the Job ends, it reads once more. Each byte is printed once. A failed read is retried on the next poll. A command that ends before aw sees it start is printed whole at the end. The pod is read only until the container starts, plus once for the exit code. The cost is a full log read every 3s, which is fine for test output.
+- **Real runs** (coxswain, homelab): a loop printing `tick 1..5` 4s apart, then `exit 2`. All five lines arrived as they were printed, about 4s apart, then exit code 2. Twice.
+- The skill now says the output appears as the command runs, and still tells agents to background long runs because their tool calls time out.
+
+### Tests
+- TestRunJob: the log is read while the command runs, and a read sees part of it. The output is the whole log exactly once.
+- TestRunLive:
+  - A growing log is printed live (two or more live reads, one partial) and exactly once. The log is read at most once per poll, and the pod only until it starts, plus once.
+  - Failed reads are retried.
+  - A command that finishes before it's seen to start is printed whole, with no live reads.
+  - Nothing is read before the container starts.
+- TestRunFails and TestRunTimeout are unchanged.
+- **Mutants, all caught:** printall, nocount, nolive, noprint, startedterminated, startnocheck (after restating it, since it didn't compile), and repoll (after the test bounded pod reads). The cycle's first design (follow plus catch-up) was mutation-checked too, before the real run showed it couldn't work.

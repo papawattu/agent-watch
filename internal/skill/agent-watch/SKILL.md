@@ -25,7 +25,7 @@ aw run -- make test-e2e
 aw run -- 'make setup && go test ./internal/controller/...'
 ```
 
-`aw run` runs your worktree as it is, uncommitted and untracked files included, in `{{.RunImage}}` on a sandbox node. It prints the output and exits with the command's exit code. One argument is a shell line; several are quoted word by word. Use `--timeout 1h` for a long run and `--image` for another toolchain. The output arrives when the command ends, so start a run that takes more than a few minutes in the background (e.g. `aw run -- make test-e2e > $AW_HOME/scratch/e2e.txt 2>&1; echo exit $? >> $AW_HOME/scratch/e2e.txt`) and read the file when it's done. Builds and quick unit tests stay local. Never start CPU burners or load generators on this machine.
+`aw run` runs your worktree as it is, uncommitted and untracked files included, in `{{.RunImage}}` on a sandbox node. It prints the output and exits with the command's exit code. One argument is a shell line; several are quoted word by word. Use `--timeout 1h` for a long run and `--image` for another toolchain. The output appears as the command runs, but your tool calls time out, so start a run that takes more than a few minutes in the background (e.g. `aw run -- make test-e2e > $AW_HOME/scratch/e2e.txt 2>&1; echo exit $? >> $AW_HOME/scratch/e2e.txt`) and read the file when it's done. Builds and quick unit tests stay local. Never start CPU burners or load generators on this machine.
 
 {{end -}}
 ## Kinds that move a task

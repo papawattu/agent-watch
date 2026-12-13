@@ -19,7 +19,22 @@ type fakeJob struct {
 	failed   bool   // finished as Failed
 	exit     string // the run container's exit code, as JSON; "" = it never ran
 	deleted  bool
+	// Live output (D155): the pod poll at which the run container starts, how often the pod
+	// and the log were read, and whether a read while it ran saw only part of the log.
+	startAt   int
+	podPolls  int
+	logsRead  int
+	liveReads int
+	partial   bool
+	logErrs   int // the first logErrs log reads fail
 }
+
+// logLines is the run container's log: one more line each Job poll while it runs.
+var logLines = []string{"tick 1\n", "tick 2\n", "ok  \tpkg\t1.2s\n"}
+
+const fullLog = "tick 1\ntick 2\nok  \tpkg\t1.2s\n"
+
+func (f *fakeJob) running() bool { return f.doneAt == 0 || f.polls < f.doneAt }
 
 func (f *fakeJob) respond(e *env) func(argv []string) ([]byte, error) {
 	return func(argv []string) ([]byte, error) {
@@ -46,12 +61,29 @@ func (f *fakeJob) respond(e *env) func(argv []string) ([]byte, error) {
 			}
 			return []byte(`{"status":{"conditions":[{"type":"` + c + `","status":"True"}]}}`), nil
 		case strings.Contains(cmd, " get pods -l job-name="+f.name+" "):
+			f.podPolls++
+			if f.exit != "" && f.podPolls < f.startAt && f.running() {
+				return []byte(`{"items":[{"spec":{"nodeName":"cox2"},"status":{"containerStatuses":[{"name":"run","state":{"waiting":{"reason":"PodInitializing"}}}]}}]}`), nil
+			}
+			if f.exit != "" && f.running() {
+				return []byte(`{"items":[{"spec":{"nodeName":"cox2"},"status":{"containerStatuses":[{"name":"run","state":{"running":{}}}]}}]}`), nil
+			}
 			if f.exit == "" {
 				return []byte(`{"items":[{"spec":{"nodeName":"cox2"},"status":{"initContainerStatuses":[{"name":"clone","state":{"terminated":{"exitCode":128}}}]}}]}`), nil
 			}
 			return []byte(`{"items":[{"spec":{"nodeName":"cox2"},"status":{"containerStatuses":[{"name":"run","state":{"terminated":{"exitCode":` + f.exit + `}}}]}}]}`), nil
 		case strings.Contains(cmd, " logs job/"+f.name+" -c run"):
-			return []byte("ok  \tpkg\t1.2s\n"), nil
+			f.logsRead++
+			if f.logsRead <= f.logErrs {
+				return nil, errors.New("the server is busy")
+			}
+			if !f.running() {
+				return []byte(fullLog), nil
+			}
+			f.liveReads++
+			n := min(f.polls, len(logLines))
+			f.partial = f.partial || n < len(logLines)
+			return []byte(strings.Join(logLines[:n], "")), nil
 		case strings.Contains(cmd, " logs job/"+f.name+" -c clone"):
 			return []byte("fatal: couldn't find remote ref\n"), nil
 		case strings.Contains(cmd, " delete job "+f.name+" "):
@@ -105,7 +137,7 @@ func TestRunJob(t *testing.T) {
 	os.WriteFile(filepath.Join(e.root, "README.md"), []byte("changed\n"), 0o644)
 	os.WriteFile(filepath.Join(e.root, "new.go"), []byte("package x\n"), 0o644)
 	head := e.git(e.root, "rev-parse", "HEAD")
-	f := &fakeJob{doneAt: 3, exit: "0"}
+	f := &fakeJob{startAt: 2, doneAt: 3, exit: "0"}
 	var refAtRun string
 	e.respond = func(argv []string) ([]byte, error) {
 		if strings.Contains(strings.Join(argv, " "), " create -f ") {
@@ -115,11 +147,15 @@ func TestRunJob(t *testing.T) {
 	}
 	e.fails("builder-1", "command", "run")
 	out := e.run("builder-1", "run", "--", "go", "test", "./...", "-run", "it's")
-	if !strings.Contains(out, "ok  \tpkg\t1.2s") {
+	if out != fullLog {
 		t.Fatalf("output: %q", out)
 	}
 	if f.polls != 3 {
 		t.Fatalf("polled %d times, want 3 (until done)", f.polls)
+	}
+	// R6 (D155): the log is read while the command runs, from when its container starts.
+	if f.liveReads == 0 || !f.partial {
+		t.Fatalf("no live output: %d reads while it ran, partial %v", f.liveReads, f.partial)
 	}
 
 	// The snapshot: on the remote while the Job ran, with the changes, and the worktree untouched.
@@ -220,7 +256,7 @@ func TestRunFails(t *testing.T) {
 	if !errors.As(err, &x) || x.Code != 3 {
 		t.Fatalf("want exit code 3, got %v", err)
 	}
-	if !strings.Contains(out, "ok  \tpkg") {
+	if out != fullLog {
 		t.Fatalf("a failing command's output is still shown: %q", out)
 	}
 	if left := e.git(bare, "for-each-ref", "refs/heads/aw/run/"); left != "" || !f.deleted {
@@ -258,5 +294,49 @@ func TestRunTimeout(t *testing.T) {
 	e.run("", "run", "--timeout", "2h", "--image", "node:24", "--", "true")
 	if at(f.manifest, "spec", "activeDeadlineSeconds") != 7200.0 || at(f.manifest, "spec", "template", "spec", "containers", 0, "image") != "node:24" {
 		t.Fatal("--timeout and --image override [run]")
+	}
+}
+
+// R6 (D155): the output appears as the command runs, each byte once: nothing is read before its
+// container starts, a log that grows is printed as it grows, a failed read is retried on the next
+// poll, and a command that ends before aw sees it start is printed whole.
+func TestRunLive(t *testing.T) {
+	e, _ := runProject(t, "")
+	f := &fakeJob{startAt: 2, doneAt: 5, exit: "0"}
+	e.respond = f.respond(e)
+	if o := e.run("builder-1", "run", "--", "go", "test"); o != fullLog || !f.partial || f.liveReads < 2 {
+		t.Fatalf("live: output %q, partial %v, %d live reads", o, f.partial, f.liveReads)
+	}
+	if f.logsRead > f.polls+1 || f.podPolls > f.startAt+1 {
+		t.Fatalf("read the log %d times and the pod %d times in %d polls (the pod: until it starts, then once for the exit code)",
+			f.logsRead, f.podPolls, f.polls)
+	}
+
+	f = &fakeJob{doneAt: 4, exit: "0", logErrs: 2}
+	e.respond = f.respond(e)
+	if o := e.run("builder-1", "run", "--", "go", "test"); o != fullLog {
+		t.Fatalf("after failed reads: %q", o)
+	}
+
+	f = &fakeJob{doneAt: 1, exit: "0", startAt: 99}
+	e.respond = f.respond(e)
+	if o := e.run("builder-1", "run", "--", "true"); o != fullLog || f.liveReads != 0 {
+		t.Fatalf("finished before it was seen to start: %q, %d live reads", o, f.liveReads)
+	}
+
+	// Before the container starts, no log is read.
+	f = &fakeJob{startAt: 3, doneAt: 6, exit: "0"}
+	e.respond = f.respond(e)
+	var first int
+	inner := f.respond(e)
+	e.respond = func(argv []string) ([]byte, error) {
+		if first == 0 && strings.Contains(strings.Join(argv, " "), " logs job/") {
+			first = f.podPolls
+		}
+		return inner(argv)
+	}
+	e.run("builder-1", "run", "--", "true")
+	if first < 3 {
+		t.Fatalf("read the log at pod poll %d, before the container started (poll 3)", first)
 	}
 }
