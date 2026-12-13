@@ -2,14 +2,16 @@ package ui
 
 import (
 	"fmt"
+	"maps"
 	"regexp"
+	"slices"
 	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
 )
 
 // Team views (cycle 18, D79-D83).
-var personasRes, teamRes, groupsRes, nudgesRes *resource
+var personasRes, teamRes, groupsRes, nudgesRes, endpointsRes *resource
 
 func restarts(ag AgentRow) string {
 	if ag.Started.IsZero() {
@@ -170,6 +172,38 @@ func init() {
 		},
 		bindings: []binding{
 			{hint{"enter", "Pane"}, func(a *App, _ *tableView, r row) tea.Cmd { return a.openPane(r.key) }},
+		},
+	}
+	// D152: the serving endpoints the running agents use (D151).
+	endpointsRes = &resource{
+		name: "Endpoints", crumb: "endpoints",
+		cols: []string{"ENDPOINT", "KIND", "SLOTS", "BUSY", "AGENTS", "HELD"},
+		wide: 4,
+		rows: func(a *App, _ string) []row {
+			var out []row
+			for _, e := range a.snap.Endpoints {
+				kind, slots, busy := "hosted", "∞", fmt.Sprint(len(e.Busy))
+				if e.Local {
+					kind = "local"
+				}
+				if e.Slots > 0 {
+					slots, busy = fmt.Sprint(e.Slots), fmt.Sprintf("%d/%d", len(e.Busy), e.Slots)
+				}
+				style := "idle"
+				switch {
+				case len(e.Held) > 0 || e.Slots > 0 && len(e.Busy) >= e.Slots:
+					style = "waiting"
+				case len(e.Busy) > 0:
+					style = "busy"
+				}
+				held := slices.Sorted(maps.Keys(e.Held))
+				out = append(out, row{key: e.Name, style: style, data: e.Agents, cells: []string{e.Name, kind, slots, busy,
+					strings.Join(e.Agents, ", "), dash(strings.Join(held, ", "))}})
+			}
+			return out
+		},
+		bindings: []binding{
+			{hint{"enter", "Agents"}, func(a *App, _ *tableView, r row) tea.Cmd { return agentsOf(a, r.data.([]string)) }},
 		},
 	}
 }

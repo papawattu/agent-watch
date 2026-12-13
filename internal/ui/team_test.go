@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -153,5 +154,49 @@ func TestTeamCommandsComplete(t *testing.T) {
 			t.Fatalf("%q + tab = %q, want %q", typed, got, want)
 		}
 		h.key(tea.KeyEsc)
+	}
+}
+
+// U7 (D152): :endpoints lists each endpoint with its slots, busy count, agents and held nudges;
+// a full one stands out, and enter lists its agents.
+func TestEndpointsView(t *testing.T) {
+	f := teamFixture()
+	f.snap.Endpoints = []EndpointRow{
+		{Name: "anthropic", Agents: []string{"builder-1"}, Busy: []string{"builder-1"}},
+		// held, not full
+		{Name: "vllm-pi6", Slots: 2, Local: true, Agents: []string{"builder-2", "reviewer"}, Busy: []string{"reviewer"},
+			Held: map[string]string{"builder-2": "vllm-pi6 is full (2 of 2 slots busy)"}},
+		// full, nothing held
+		{Name: "vllm-pi8", Slots: 1, Local: true, Agents: []string{"qa"}, Busy: []string{"qa"}},
+		{Name: "spare", Slots: 2, Local: true, Agents: []string{"devops"}},
+	}
+	h := newWith(t, f, 160, 30)
+	h.cmd("endpoints")
+	h.has("ENDPOINT", "KIND", "SLOTS", "BUSY", "AGENTS", "HELD", "vllm-pi6")
+	want := map[string]struct{ cells, style string }{
+		"anthropic": {"anthropic hosted ∞ 1 builder-1 -", "busy"},
+		"vllm-pi6":  {"vllm-pi6 local 2 1/2 builder-2, reviewer builder-2", "waiting"},
+		"vllm-pi8":  {"vllm-pi8 local 1 1/1 qa -", "waiting"},
+		"spare":     {"spare local 2 0/2 devops -", "idle"},
+	}
+	rows := h.a.top().(*tableView).rows
+	if len(rows) != 4 {
+		t.Fatalf("rows: %d", len(rows))
+	}
+	for _, r := range rows {
+		w := want[r.key]
+		if got := strings.Join(r.cells, " "); got != w.cells || r.style != w.style {
+			t.Errorf("%s: %q (%s), want %q (%s)", r.key, got, r.style, w.cells, w.style)
+		}
+	}
+	h.keys("j")
+	h.key(tea.KeyEnter)
+	if got := h.rowKeys(); got != "builder-2,reviewer" {
+		t.Fatalf("vllm-pi6's agents: %s", got)
+	}
+	h.cmd("agents")
+	h.a.run("ep") // the alias itself: typed, the : box would take the suggestion
+	if v, ok := h.a.top().(*tableView); !ok || v.res != endpointsRes {
+		t.Fatal(":ep doesn't open Endpoints")
 	}
 }

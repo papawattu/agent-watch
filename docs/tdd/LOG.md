@@ -3263,3 +3263,24 @@ The gap: when a remote task's Loop fails, D118 blocks the task. When the human u
 - **Mutants caught** (run on the four packages touched): tieprev, tielast, countself, noprev, localdefault, explicit0, private, dotlocal, poolfield, human, mailhold, workhold, tooknudge, unlimited, countidle, reportonce, twice, whopool, printheld.
   - **countself** survived until TestPoolResolveRunning: during a start the agent's own session is already gone, so only a preview of a running agent shows the difference.
   - **tieprev**, **tielast** and **reportonce** didn't compile at first (a variable left unread), and are caught once rewritten.
+
+## Cycle 53: the :endpoints view (4e §4, D152)
+
+- **The request.** "build the :endpoints view". With D151 the watcher holds nudges while an endpoint is full, and nothing in the TUI showed which endpoints were full, or whose nudges were waiting.
+- **D152.** `:endpoints` (alias `ep`) lists each endpoint the running agents use, sorted by name:
+  - ENDPOINT; KIND (local or hosted); SLOTS (∞ for no limit); BUSY (agents reporting busy, as n/slots when limited); AGENTS on it; HELD (agents whose mail or work nudge the watcher is holding back).
+  - A row is highlighted (the waiting style) when the endpoint is full or holding a nudge, and shows as busy when anyone on it is busy. Enter lists its agents.
+  - The snapshot's `Endpoints` comes from `Manager.Endpoints`, the hook statuses and `watch.Held` (new), which reads `held` from the watcher's state. If any of that can't be read, a problem line says so and the other views are unaffected.
+- **While building it**, the human added the RTX 5060 on pi14 (qwen4-35b-a3b, llama.cpp behind the model router at 192.168.1.17) to coxswain's qwen pool. It's a new pi provider, `qwen4-5060`, in `~/.pi/agent/models.json` (backed up first). That's config, not aw code.
+
+### Tests
+- TestHeldFromStateFile (watch, C5): a held agent and why, read from the state file; empty again once the nudge goes out.
+- TestEndpointRows (CLI): two pi agents on a local endpoint (one busy, one held) and a claude-code agent, grouped and sorted; a stopped agent isn't listed.
+- TestEndpointsView (UI): hosted, held-not-full, full-nothing-held and idle rows, with their cells and styles; enter lists an endpoint's agents; the `ep` alias.
+
+### Results
+- **Red:** after the scaffold (`Snapshot.Endpoints`, `EndpointRow`, a `Held` returning nothing), all three went red on their assertions.
+- **Mutants caught:** heldread, busycount, heldrow, wired, kind, unlimited, fullstyle, heldstyle, busystyle, enter, alias.
+  - **alias** survived twice. Typed at `:`, "ep" fuzzy-matches "endpoints" and enter takes the suggestion, so the alias only matters when the command runs directly; the test calls `run("ep")`.
+  - **enter** didn't compile at first, and is caught once rewritten.
+  - The view test first had one highlighted row that was both full and holding a nudge, so it couldn't tell the two causes apart. It now has a row for each.

@@ -361,3 +361,37 @@ func TestTUISkinAndUI(t *testing.T) {
 		t.Fatalf("default view: %d models", len(e.tuis))
 	}
 }
+
+// D152: the snapshot's endpoints: each running agent under its endpoint, who is busy, and the
+// nudges the watcher is holding back.
+func TestEndpointRows(t *testing.T) {
+	pi := "harnesses:\n  - runtime: pi\n    model: vllm-pi6/m\n"
+	e := harnessProject(t, map[string]string{"lp": pi, "lq": pi, "cc": "harnesses:\n  - runtime: claude-code\n    model: claude-opus-5-5\n", "off": pi})
+	dir := filepath.Join(e.root, "pi")
+	os.MkdirAll(dir, 0o755)
+	if err := os.WriteFile(filepath.Join(dir, "models.json"), []byte(`{"providers":{"vllm-pi6":{"baseUrl":"http://192.168.1.36:8000/v1"}}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	e.vars["PI_CODING_AGENT_DIR"] = dir
+	e.path = []string{"pi", "claude"}
+	e.run("", "up", "--no-watch")
+	if err := e.tmux.Kill(tmux.SessionName("off")); err != nil { // a stopped agent has no endpoint
+		t.Fatal(err)
+	}
+	e.run("lq", "status", "busy")
+	state := `{"agents":{"lp":{"held":"vllm-pi6 is full (1 of 1 slots busy)"}}}`
+	if err := os.WriteFile(filepath.Join(e.root, ".aw", "state", "watcher.json"), []byte(state), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	s := load(t, e.backend(""))
+	if len(s.Endpoints) != 2 {
+		t.Fatalf("endpoints: %+v", s.Endpoints)
+	}
+	if a := s.Endpoints[0]; a.Name != "anthropic" || a.Slots != 0 || a.Local || strings.Join(a.Agents, ",") != "cc" || len(a.Busy)+len(a.Held) != 0 {
+		t.Errorf("anthropic: %+v", a)
+	}
+	if v := s.Endpoints[1]; v.Name != "vllm-pi6" || v.Slots != 1 || !v.Local || strings.Join(v.Agents, ",") != "lp,lq" ||
+		strings.Join(v.Busy, ",") != "lq" || len(v.Held) != 1 || !strings.Contains(v.Held["lp"], "full") {
+		t.Errorf("vllm-pi6: %+v", v)
+	}
+}

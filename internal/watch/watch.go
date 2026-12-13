@@ -110,6 +110,21 @@ func Nudged(stateFile string) (map[string][]string, error) {
 	return out, nil
 }
 
+// Held reads, per agent, why the watcher is holding its mail or work nudge back (D151, D152).
+func Held(stateFile string) (map[string]string, error) {
+	st, err := (&Watcher{StateFile: stateFile}).load()
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]string{}
+	for name, as := range st.Agents {
+		if as.Held != "" {
+			out[name] = as.Held
+		}
+	}
+	return out, nil
+}
+
 // Alerts reads the current alert of each agent from the watcher's state file.
 func Alerts(stateFile string) (map[string]Alert, error) {
 	st, err := (&Watcher{StateFile: stateFile}).load()

@@ -63,6 +63,19 @@ type Snapshot struct {
 	Problems []string
 	// Projects are the agent-watch projects on this machine, this one included (D134).
 	Projects []ProjectRow
+	// Endpoints are the serving endpoints the running agents use, by name (D152).
+	Endpoints []EndpointRow
+}
+
+// EndpointRow is one serving endpoint: its slots and the running agents on it (D151, D152).
+type EndpointRow struct {
+	Name  string
+	Slots int  // concurrent requests it takes well; 0 = no limit
+	Local bool // served from a loopback, private or .local address
+	// Agents are the running agents on it, Busy those reporting busy, and Held those whose mail
+	// or work nudge the watcher is holding back, with why. All sorted.
+	Agents, Busy []string
+	Held         map[string]string
 }
 
 // ProjectRow is one agent-watch project: one the user has used, or one with a team running.

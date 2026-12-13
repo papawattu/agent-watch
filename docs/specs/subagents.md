@@ -1,6 +1,6 @@
 # Spec: sub-agents and parallel work, within what the models can take
 
-**Status:** decided (the human, 2026-12-13: "use your defaults"), see Decisions. Author: Claude, 2026-12-05. §1 (endpoints, slots, pools, held nudges) is built in cycle 52 (D151); the `:endpoints` view, §2 and §3 are not yet.
+**Status:** decided (the human, 2026-12-13: "use your defaults"), see Decisions. Author: Claude, 2026-12-05. §1 (endpoints, slots, pools, held nudges) is built in cycle 52 (D151), and the `:endpoints` view in cycle 53 (D152); §2, §3 and §4's SUBAGENTS column are not yet.
 
 ## Problem
 

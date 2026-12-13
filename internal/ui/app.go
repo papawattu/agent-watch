@@ -609,6 +609,7 @@ var cmdList = []struct{ name, alias, help string }{
 	{"team", "", "wanted vs running agents per persona"},
 	{"groups", "", "@team and @<persona> mail groups"},
 	{"nudges", "", "what the watcher has told each agent"},
+	{"endpoints", "ep", "model servers: slots, busy agents, held nudges"},
 	{"mail", "m", "every mailbox (mail <name>: one)"},
 	{"inbox", "i", "your mailbox"},
 	{"threads", "th", "mail grouped by conversation"},
@@ -849,6 +850,8 @@ func (a *App) run(line string) tea.Cmd {
 		v = newTable(groupsRes, "", "")
 	case "nudges":
 		v = newTable(nudgesRes, "", "")
+	case "endpoints", "ep":
+		v = newTable(endpointsRes, "", "")
 	case "loops", "lo":
 		if a.snap.Coxswain == "" {
 			a.flashError("coxswain is not configured (add [coxswain] to .aw/aw.toml)")

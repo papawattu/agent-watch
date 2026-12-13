@@ -6,9 +6,11 @@ import (
 	"bytes"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -161,6 +163,9 @@ func (b *tuiBackend) Load() (ui.Snapshot, error) {
 	// D132: a damaged watcher state costs the nudge and alert columns, not the agent list.
 	if s.Nudges, err = b.nudgeRows(); err != nil {
 		s.Problems = append(s.Problems, "nudges not shown: "+err.Error())
+	}
+	if s.Endpoints, err = endpointRows(p); err != nil {
+		s.Problems = append(s.Problems, "endpoints not shown: "+err.Error())
 	}
 	sts, err := p.Manager.Status()
 	if err != nil {
@@ -691,4 +696,38 @@ func (b *tuiBackend) loadLoops(s *ui.Snapshot) {
 		}
 	}
 	s.Loops, s.LoopsErr = b.loops, b.loopsErr
+}
+
+// endpointRows groups the running agents by endpoint (D152), with who is busy and whose nudge
+// the watcher is holding back.
+func endpointRows(p *project) ([]ui.EndpointRow, error) {
+	eps, err := p.Manager.Endpoints()
+	if err != nil {
+		return nil, err
+	}
+	held, err := watch.Held(p.watcherState())
+	if err != nil {
+		return nil, err
+	}
+	by := map[string]*ui.EndpointRow{}
+	for _, name := range slices.Sorted(maps.Keys(eps)) {
+		ep := eps[name]
+		r := by[ep.Name]
+		if r == nil {
+			r = &ui.EndpointRow{Name: ep.Name, Slots: ep.Slots, Local: ep.Local, Held: map[string]string{}}
+			by[ep.Name] = r
+		}
+		r.Agents = append(r.Agents, name)
+		if p.Manager.HookStatus(name) == "busy" {
+			r.Busy = append(r.Busy, name)
+		}
+		if why := held[name]; why != "" {
+			r.Held[name] = why
+		}
+	}
+	var out []ui.EndpointRow
+	for _, n := range slices.Sorted(maps.Keys(by)) {
+		out = append(out, *by[n])
+	}
+	return out, nil
 }

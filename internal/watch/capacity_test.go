@@ -86,3 +86,23 @@ func TestHostedEndpointUnlimited(t *testing.T) {
 		t.Fatalf("hosted held: %+v", r.Held)
 	}
 }
+
+// C5 (D152): Held reads who is being held back, and why, from the state file; a nudge that went
+// out clears it.
+func TestHeldFromStateFile(t *testing.T) {
+	fx := setup(t, oneSlot)
+	fx.spawn("architect", "orchestrator")
+	fx.ready("architect", "orchestrator")
+	fx.status("orchestrator", "busy")
+	fx.mail("product-owner", "architect", "Design T-1")
+	fx.tick()
+	held, err := Held(fx.w.StateFile)
+	if err != nil || len(held) != 1 || !strings.Contains(held["architect"], "anthropic is full") {
+		t.Fatalf("held: %+v %v", held, err)
+	}
+	fx.status("orchestrator", "idle")
+	fx.tick()
+	if held, err = Held(fx.w.StateFile); err != nil || len(held) != 0 {
+		t.Fatalf("after the nudge: %+v %v", held, err)
+	}
+}
