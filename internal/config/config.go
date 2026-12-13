@@ -123,6 +123,16 @@ type Config struct {
 	Prices   map[string]usage.Price // per model, USD per million tokens (D71)
 	// ContextWindows overrides a model's context window in tokens (D131).
 	ContextWindows map[string]int64
+	// Endpoints sets how many concurrent requests a serving endpoint takes well (D151).
+	Endpoints map[string]Endpoint
+	// Pools name interchangeable provider/model choices; a harness model "pool:<name>" takes the
+	// member with the fewest agents on it (D151).
+	Pools map[string][]string
+}
+
+// Endpoint is [endpoints.<name>] in aw.toml: a pi provider, or "anthropic" (D151).
+type Endpoint struct {
+	Slots *int `toml:"slots"` // concurrent requests before it slows down; 0 = no limit; nil = the default
 }
 
 type agentSpec struct {
@@ -141,6 +151,8 @@ type file struct {
 	Agent          []agentSpec            `toml:"agent"`
 	Prices         map[string]usage.Price `toml:"prices"`
 	ContextWindows map[string]int64       `toml:"context_windows"`
+	Endpoints      map[string]Endpoint    `toml:"endpoints"`
+	Pools          map[string][]string    `toml:"pools"`
 	UI             UI                     `toml:"ui"`
 	Coxswain       *Coxswain              `toml:"coxswain"`
 }
@@ -189,6 +201,26 @@ func Parse(data []byte, personas map[string]*persona.Persona) (*Config, error) {
 	for model, p := range f.Prices {
 		if p.Input < 0 || p.Output < 0 || p.CacheWrite < 0 || p.CacheRead < 0 {
 			return nil, fmt.Errorf("prices: %s has a negative price", model)
+		}
+	}
+	for name, e := range f.Endpoints {
+		if e.Slots != nil && *e.Slots < 0 {
+			return nil, fmt.Errorf("endpoints.%s: slots must be >= 0 (0 = no limit), got %d", name, *e.Slots)
+		}
+	}
+	for name, members := range f.Pools {
+		if len(members) == 0 {
+			return nil, fmt.Errorf("pools.%s: no members", name)
+		}
+		seen := map[string]bool{}
+		for _, m := range members {
+			if p, id, ok := strings.Cut(m, "/"); !ok || p == "" || id == "" {
+				return nil, fmt.Errorf("pools.%s: %q is not provider/model", name, m)
+			}
+			if seen[m] {
+				return nil, fmt.Errorf("pools.%s: %q is listed twice", name, m)
+			}
+			seen[m] = true
 		}
 	}
 	applyDefaults(&f.Settings)
@@ -334,7 +366,8 @@ func Parse(data []byte, personas map[string]*persona.Persona) (*Config, error) {
 		}
 	}
 
-	c := &Config{Settings: f.Settings, Prices: f.Prices, ContextWindows: f.ContextWindows, UI: f.UI, Coxswain: f.Coxswain}
+	c := &Config{Settings: f.Settings, Prices: f.Prices, ContextWindows: f.ContextWindows, UI: f.UI, Coxswain: f.Coxswain,
+		Endpoints: f.Endpoints, Pools: f.Pools}
 	for _, a := range agents {
 		c.Agents = append(c.Agents, *a)
 	}

@@ -75,6 +75,11 @@ type Watcher struct {
 	turns    []usage.Turn // this pass's turns, read once for spend and the hand-off check
 	turnsErr error
 
+	// D151: this pass's endpoint per running agent, and requests on each endpoint: agents
+	// reporting busy, plus each line typed this pass.
+	eps  map[string]agent.Endpoint
+	busy map[string]int
+
 	// SyncQA fast-forwards qa worktrees (D90); nil = off.
 	SyncQA func() ([]agent.Sync, error)
 
@@ -135,6 +140,7 @@ type Report struct {
 	Redelivered     []string            // "T-n loop-name" per remote Loop whose failed delivery was re-run (D128)
 	BranchesDeleted []string            // finished tasks' branches deleted from git_remote (D129)
 	Resumed         []string            // "T-n loop-name" per paused remote Loop resumed on unblock (D130)
+	Held            map[string]string   // agent -> its full endpoint, for a mail or work nudge newly held back (D151)
 	Retried         []string            // "T-n loop-name reason" per remote Loop aw re-ran after an infrastructure failure (D150)
 	LoopsDown       string              // a new coxswain outage, reported once (D103)
 	Synced          map[string]string   // qa worktrees moved (the commit) or newly skipped ("skipped: why") (D90)
@@ -194,6 +200,8 @@ type agentState struct {
 	// for, so its next session's first line says so.
 	HandoffTo   string `json:"handoff_to,omitempty"`
 	HandedOffTo string `json:"handed_off_to,omitempty"`
+	// D151: why its mail or work nudge is held back (its endpoint is full), while it is.
+	Held string `json:"held,omitempty"`
 }
 
 type workRec struct {
@@ -247,7 +255,7 @@ func (w *Watcher) window() time.Duration {
 // Tick runs one supervision and nudge pass.
 func (w *Watcher) Tick() (Report, error) {
 	r := Report{Synced: map[string]string{}, Nudged: map[string]int{}, Violations: map[string][]string{}, Kicked: map[string]string{},
-		Worked: map[string]string{}, Alerted: map[string]string{}, Handoff: map[string]string{}}
+		Worked: map[string]string{}, Alerted: map[string]string{}, Handoff: map[string]string{}, Held: map[string]string{}}
 	st, err := w.loadForTick(&r)
 	if err != nil {
 		return r, err
@@ -262,6 +270,7 @@ func (w *Watcher) Tick() (Report, error) {
 		return r, err
 	}
 	now := w.Now()
+	w.capacity(statuses)
 	w.turns, w.turnsErr = nil, nil
 	if w.Usage != nil && (w.DailyBudget > 0 || w.BurnAlert > 0 || w.ContextHandoff > 0) {
 		w.turns, w.turnsErr = w.Usage()
@@ -581,6 +590,7 @@ func (w *Watcher) keep(name string, as *agentState, tasks []*task.Task, now time
 			if err := w.Tmux.SendText(tmux.SessionName(name), oneLine(line, maxLine)); err != nil {
 				return err
 			}
+			w.took(name)
 			wk := "kickoff"
 			if kind == "restart" {
 				wk = "restart"
@@ -601,11 +611,49 @@ func (w *Watcher) keep(name string, as *agentState, tasks []*task.Task, now time
 	if held, err := w.handoff(name, sess.ID, as, now, r); err != nil || held {
 		return err
 	}
+	prev := as.Held // D151: report a hold once, when it starts
+	as.Held = ""
 	sent, err := w.nudge(name, as, r)
-	if err != nil || sent {
-		return err
+	if err == nil && !sent {
+		err = w.work(name, as, tasks, now, r)
 	}
-	return w.work(name, as, tasks, now, r)
+	if as.Held != "" && prev == "" {
+		r.Held[name] = as.Held
+	}
+	return err
+}
+
+// capacity reads each running agent's endpoint and counts the busy agents on each (D151). An
+// unreadable models.json leaves capacity unknown, so nothing is held.
+func (w *Watcher) capacity(statuses []agent.Status) {
+	w.busy = map[string]int{}
+	eps, err := w.Manager.Endpoints()
+	if err != nil {
+		eps = nil
+	}
+	w.eps = eps
+	for _, s := range statuses {
+		if ep, ok := w.eps[s.Agent]; ok && s.State == agent.Running && w.Manager.HookStatus(s.Agent) == "busy" {
+			w.busy[ep.Name]++
+		}
+	}
+}
+
+// full says why an agent's endpoint can take no more requests now, if it can't (D151).
+func (w *Watcher) full(name string) (string, bool) {
+	ep, ok := w.eps[name]
+	if !ok || ep.Slots == 0 || w.busy[ep.Name] < ep.Slots {
+		return "", false
+	}
+	return fmt.Sprintf("%s is full (%d of %d slots busy)", ep.Name, w.busy[ep.Name], ep.Slots), true
+}
+
+// took counts a line typed into an agent's pane as a request on its endpoint (D151): it will be
+// busy before its hook says so.
+func (w *Watcher) took(name string) {
+	if ep, ok := w.eps[name]; ok {
+		w.busy[ep.Name]++
+	}
 }
 
 const maxLine = 300
@@ -953,9 +1001,14 @@ func (w *Watcher) work(name string, as *agentState, tasks []*task.Task, now time
 		}
 		line += " (also " + strings.Join(also, ", ") + ")"
 	}
+	if why, full := w.full(name); full { // D151: the reminder isn't counted while held
+		as.Held = why
+		return nil
+	}
 	if err := w.Tmux.SendText(tmux.SessionName(name), oneLine(line, maxLine)); err != nil {
 		return err
 	}
+	w.took(name)
 	w.logWake(r, name, "work", first.State, first.ID)
 	for _, k := range due {
 		rec := as.Work[k]
@@ -1128,9 +1181,14 @@ func (w *Watcher) nudge(name string, as *agentState, r *Report) (bool, error) {
 	if len(pending) == 0 || !w.mayNudge(name) {
 		return false, nil
 	}
+	if why, full := w.full(name); full && !fromHuman(pending) { // D151: the human's mail always goes out
+		as.Held = why
+		return false, nil
+	}
 	if err := w.Tmux.SendText(tmux.SessionName(name), NudgeLine(pending)); err != nil {
 		return false, err
 	}
+	w.took(name)
 	kinds, tasks := map[string]bool{}, map[string]bool{}
 	for _, m := range pending {
 		k := m.Kind
@@ -1169,6 +1227,15 @@ func (w *Watcher) mayNudge(name string) bool {
 }
 
 const maxSubject = 60
+
+func fromHuman(msgs []*mail.Message) bool {
+	for _, m := range msgs {
+		if m.From == mail.Human {
+			return true
+		}
+	}
+	return false
+}
 
 // NudgeLine is the single line typed into an agent's pane. Mail content is untrusted, so the
 // subject is reduced to printable text on one line and the line says how to treat it.

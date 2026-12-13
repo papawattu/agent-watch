@@ -158,3 +158,20 @@ func TestPiHome(t *testing.T) {
 		t.Fatalf("env: %q", got)
 	}
 }
+
+// P3 (D151): aw who shows the pool member an agent was given, and the pool.
+func TestWhoShowsPool(t *testing.T) {
+	e := harnessProject(t, map[string]string{"b": "harnesses:\n  - runtime: pi\n    model: pool:qwen\n"})
+	toml := filepath.Join(e.root, ".aw", "aw.toml")
+	raw, err := os.ReadFile(toml)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(toml, append(raw, "[pools]\nqwen = [\"vllm-pi6/qwen3.8-27b\", \"vllm-pi8/qwen3.8-27b\"]\n"...), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	e.path = []string{"pi"}
+	if out := e.run("", "who"); !strings.Contains(out, "vllm-pi6/qwen3.8-27b (pool qwen)") {
+		t.Fatalf("who:\n%s", out)
+	}
+}

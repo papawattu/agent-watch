@@ -35,6 +35,18 @@ devops        = 1
 # persona = "builder"
 # cwd     = "./web"
 # model   = "claude-opus-5-5"
+
+# Capacity (docs/specs/subagents.md): how many requests at once a serving endpoint (a pi provider,
+# or "anthropic") takes before it slows down. The watcher holds mail and work nudges while an
+# agent's endpoint is full; mail from the human always goes out. Without an entry, a local
+# endpoint (a private or loopback baseUrl in pi's models.json) gets 1 slot; a hosted one has no limit.
+# [endpoints.vllm]
+# slots = 2
+#
+# A pool spreads agents over interchangeable models: a persona harness with model "pool:qwen"
+# starts on the member with the fewest agents.
+# [pools]
+# qwen = ["vllm/qwen3.8-27b", "vllm-pi6/qwen3.8-27b"]
 `
 
 const homeGitignore = `# runtime state; aw.toml and personas/ are meant to be committed

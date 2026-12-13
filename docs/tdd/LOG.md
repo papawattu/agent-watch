@@ -3224,3 +3224,42 @@ The gap: when a remote task's Loop fails, D118 blocks the task. When the human u
   - **activecount** (a new-round retry not taking a max_loops slot) survived until TestInfraRetryTakesASlot was added.
 - **Simplified:** `autoRetried` first also stopped at a `retry` note. A person's retry always follows their unblock, which is a move, so the check could never decide anything.
 - **Moved:** `Classify` began in `remote` and moved to `coxswain`, so the watcher's alert can use it without depending on the dispatcher.
+
+## Cycle 52: endpoints, slots and pools (4e §1, D151)
+
+- **The request.** "yes" to building 4e's capacity part first (decided 2026-12-13 with Claude's defaults: 1 slot per local endpoint, automatic spreading, held nudges). A local vLLM server serves a few requests well, and more only slow every agent on it. Before this, aw would wake every idle agent at once, and every pi persona named one provider, so a team of eight sat on one server.
+- **D151: endpoints.** An agent's endpoint is its pi provider (the part of `provider/model` before the slash), or `anthropic` for Claude Code; other runtimes have none.
+  - `[endpoints.<name>] slots = N` sets how many requests at once it takes well. 0 means no limit.
+  - Without an entry, an endpoint is **local** when its `baseUrl` in pi's `models.json` has a loopback, private or `.local` host; a local one gets 1 slot, a hosted one (including pi's own providers, which aren't in `models.json`) no limit.
+  - `Manager.Endpoints` reads each running agent's endpoint from the harness it was started with (`<agent>.harness.json`).
+- **D151: pools.** `[pools] qwen = ["vllm/qwen3.8-27b", …]`, and a harness model `pool:qwen` (in a persona, an aw.toml override or `aw harness`).
+  - At each start aw picks the member with the fewest running agents on it, counted from their harness records. `aw up` starts agents one at a time, so six agents on three members spread 2/2/2.
+  - A tie goes to the member the agent ran on last, so a restart keeps its place (and its server's prompt cache), then to pool order.
+  - The record keeps the member as `model` and the pool as `pool`; `aw who` shows "vllm-pi6/qwen3.8-27b (pool qwen)". A pool never reaches the harness's command line.
+  - Pools are checked in aw.toml: members are `provider/model`, at least one, none twice. An unknown pool fails the start, naming it.
+- **D151: the watcher holds nudges.** Each pass it reads the endpoints and counts the agents reporting busy on each. A mail (📬) or work (⏰) nudge to an agent whose endpoint has as many busy agents as slots is held: nothing is typed, the mail stays un-nudged and the work reminder isn't counted, so both go out on the first pass after a slot frees.
+  - Mail from the human always goes out.
+  - Each line typed in a pass (a first line, a mail or work nudge) counts as a request at once, so one pass can't fill an endpoint past its slots before the hooks report busy.
+  - A hold is reported once, when it starts: `aw watch` prints "holding <agent>'s nudge: vllm is full (1 of 1 slots busy)". The agent's state keeps `held` while it lasts.
+  - An unreadable `models.json` leaves capacity unknown, and nothing is held.
+- **Not in this cycle:** the `:endpoints` view (§4), sub-agents (§2) and team scaling (§3).
+- `aw init`'s sample aw.toml documents `[endpoints]` and `[pools]`, commented out.
+
+### Tests
+- TestEndpointsAndPools (config): slots, an explicit 0, an entry without slots, pools; errors for negative slots, an unknown key, an empty pool, a member that isn't provider/model, and a member listed twice.
+- TestPoolSpreads (P1, AC 1): six agents spread 2/2/2 in pool order, each recording the pool; no `pool:` on a command line; with b-2 (pi6) and b-4 (vllm) stopped, b-2 restarts on pi6, not on vllm, which comes first; b-4 then goes to vllm.
+- TestPoolErrors (P2): an unknown pool names itself; Resolve of a stopped agent previews a pick.
+- TestPoolResolveRunning (P4): resolving a running agent doesn't count it against its own member.
+- TestEndpoints (E1): a configured local endpoint, an explicit 0, local defaults (loopback name, `.local`, 10/8), hosted, a pi provider not in models.json, Claude Code, and no entry for a stopped agent.
+- TestLocalURL (E2): loopback, private ranges, `.local`; public addresses, 172.32/16, empty and malformed URLs aren't local.
+- TestNudgeHeldWhileEndpointFull (C1, AC 2): held while another agent on the one-slot endpoint is busy, reported once, sent on the tick after it goes idle; the human's mail goes out while full.
+- TestNudgeTakesASlotInTheSameTick (C2): two idle agents with mail on one slot: one nudged, one held.
+- TestWorkNudgeHeldWhileEndpointFull (C3): a ⏰ waits, then goes out once a slot frees.
+- TestHostedEndpointUnlimited (C4): no [endpoints] entry, a busy neighbour, no hold.
+- TestWhoShowsPool and TestPrintRemoteReport (CLI): the pool in `aw who`, and the held line in `aw watch`.
+
+### Results
+- **Red:** after the scaffold (the config types not yet copied into Config, `Endpoints` returning nothing, `LocalURL` false, no pool pick, `Report.Held` unset), every new test went red on its assertions except C4, which guards against holding nudges for a hosted endpoint and held trivially. TestWhoShowsPool first failed for a reason that didn't count (pi wasn't on the test's PATH, so the agent had no harness); fixed, and the whopool mutant shows it can fail.
+- **Mutants caught** (run on the four packages touched): tieprev, tielast, countself, noprev, localdefault, explicit0, private, dotlocal, poolfield, human, mailhold, workhold, tooknudge, unlimited, countidle, reportonce, twice, whopool, printheld.
+  - **countself** survived until TestPoolResolveRunning: during a start the agent's own session is already gone, so only a preview of a running agent shows the difference.
+  - **tieprev**, **tielast** and **reportonce** didn't compile at first (a variable left unread), and are caught once rewritten.

@@ -135,6 +135,9 @@ func printReport(w io.Writer, r watch.Report) {
 		id, loop, _ := strings.Cut(x, " ")
 		fmt.Fprintf(w, "%s: resumed its paused Loop %s\n", id, loop)
 	}
+	for _, a := range sortedKeys(r.Held) {
+		fmt.Fprintf(w, "holding %s's nudge: %s\n", a, r.Held[a])
+	}
 	for _, x := range r.Retried {
 		f := strings.Fields(x)
 		if len(f) == 3 {

@@ -343,3 +343,32 @@ func TestHandoffSettings(t *testing.T) {
 		}
 	}
 }
+
+// P0 (D151): endpoints and pools.
+func TestEndpointsAndPools(t *testing.T) {
+	c := parse(t, "[endpoints.vllm]\nslots = 2\n[endpoints.anthropic]\nslots = 0\n[endpoints.vllm-pi6]\n"+
+		"[pools]\nqwen = [\"vllm/qwen3.8-27b\", \"vllm-pi6/qwen3.8-27b\"]\n")
+	if e := c.Endpoints["vllm"]; e.Slots == nil || *e.Slots != 2 {
+		t.Fatalf("vllm: %+v", c.Endpoints)
+	}
+	if e := c.Endpoints["anthropic"]; e.Slots == nil || *e.Slots != 0 {
+		t.Fatalf("explicit 0 is kept: %+v", c.Endpoints)
+	}
+	if e, ok := c.Endpoints["vllm-pi6"]; !ok || e.Slots != nil {
+		t.Fatalf("an entry without slots: %+v", c.Endpoints)
+	}
+	if p := c.Pools["qwen"]; len(p) != 2 || p[1] != "vllm-pi6/qwen3.8-27b" {
+		t.Fatalf("pools: %+v", c.Pools)
+	}
+	for bad, want := range map[string]string{
+		"[endpoints.vllm]\nslots = -1\n":             "slots",
+		"[endpoints.vllm]\nslot = 1\n":               "unknown keys",
+		"[pools]\nqwen = []\n":                       "no members",
+		"[pools]\nqwen = [\"qwen3.8-27b\"]\n":        "provider/model",
+		"[pools]\nqwen = [\"vllm/a\", \"vllm/a\"]\n": "twice",
+	} {
+		if _, err := Parse([]byte(bad), personas(t)); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%q: want an error with %q, got %v", bad, want, err)
+		}
+	}
+}

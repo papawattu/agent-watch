@@ -150,6 +150,7 @@ type whoRow struct {
 	Unread     int          `json:"unread"`
 	Runtime    string       `json:"runtime"`
 	Model      string       `json:"model"`
+	Pool       string       `json:"pool,omitempty"` // the pool Model was picked from (D151)
 	Fallback   bool         `json:"fallback"`
 	Switched   bool         `json:"switched,omitempty"` // the human switched its harness (D135)
 	Skipped    []agent.Skip `json:"skipped,omitempty"`
@@ -247,6 +248,7 @@ func whoCmd(d Deps) *cobra.Command {
 					r.Runtime = "none"
 					if e, err := p.Manager.Effective(s.Agent); err == nil {
 						r.Runtime, r.Model, r.Fallback, r.Switched, r.Skipped, r.MCP = e.Runtime, e.Model, e.Fallback, e.Override, e.Skipped, e.MCP
+						r.Pool = e.Pool
 						r.Tools = whoTools{Allow: e.Allow, Deny: e.Deny}
 					}
 				}
@@ -271,8 +273,12 @@ func whoCmd(d Deps) *cobra.Command {
 				if a := p.alertText(alerts, r.Name, now); a != "" {
 					status += " (" + a + ")"
 				}
+				model := dash(r.Model)
+				if r.Pool != "" {
+					model += " (pool " + r.Pool + ")"
+				}
 				fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%d\n", r.Name, r.Persona, state, status,
-					dash(runtimeText(e)), dash(r.Model), mcpText(e), toolsText(e), r.Unread)
+					dash(runtimeText(e)), model, mcpText(e), toolsText(e), r.Unread)
 			}
 			if err := tw.Flush(); err != nil {
 				return err

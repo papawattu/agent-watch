@@ -461,10 +461,12 @@ func TestDispatcherSettings(t *testing.T) {
 func TestPrintRemoteReport(t *testing.T) {
 	var b bytes.Buffer
 	printReport(&b, watch.Report{Resumed: []string{"T-4 cox-builder-1-t-4-1"}, Retried: []string{"T-5 cox-builder-1-t-5-2 VerifyInfraFailed"},
+		Held:          map[string]string{"builder-2": "vllm is full (1 of 1 slots busy)"},
 		NotDispatched: map[string]string{"restarts": "pods is forbidden", "branches": "git push: denied", "loop x-1": "forbidden", "T-2": "no template"}})
 	for _, want := range []string{
 		"T-4: resumed its paused Loop cox-builder-1-t-4-1",
 		"T-5: retried after an infrastructure failure (VerifyInfraFailed), as Loop cox-builder-1-t-5-2",
+		"holding builder-2's nudge: vllm is full (1 of 1 slots busy)",
 		"couldn't read remote agents' restarts: pods is forbidden",
 		"couldn't clean up finished tasks' branches: git push: denied",
 		"couldn't delete old Loop x-1: forbidden",

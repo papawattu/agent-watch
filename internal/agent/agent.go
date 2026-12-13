@@ -68,6 +68,7 @@ type Effective struct {
 	Model    string    `json:"model"`
 	Fallback bool      `json:"fallback"`
 	Override bool      `json:"override,omitempty"` // the human switched it (D135)
+	Pool     string    `json:"pool,omitempty"`     // the pool Model was picked from (D151)
 	Skipped  []Skip    `json:"skipped,omitempty"`
 	MCP      *[]string `json:"mcp"`
 	Allow    []string  `json:"allow,omitempty"`
@@ -112,7 +113,24 @@ func (m *Manager) resolve(a *config.Agent) (Effective, runtime.Adapter, error) {
 }
 
 // resolveWith is resolve with o in place of the agent's override (nil: the persona's harnesses).
+// A model "pool:<name>" becomes the pool member with the fewest agents on it (D151).
 func (m *Manager) resolveWith(a *config.Agent, o *Override) (Effective, runtime.Adapter, error) {
+	e, adapter, err := m.resolveHarness(a, o)
+	if err != nil {
+		return e, adapter, err
+	}
+	if pool, ok := strings.CutPrefix(e.Model, "pool:"); ok {
+		model, err := m.pick(a.Name, pool)
+		if err != nil {
+			return Effective{}, nil, fmt.Errorf("%s: %w", a.Name, err)
+		}
+		e.Model, e.Pool = model, pool
+	}
+	return e, adapter, nil
+}
+
+// resolveHarness picks the harness entry: o's, or the persona's first usable one.
+func (m *Manager) resolveHarness(a *config.Agent, o *Override) (Effective, runtime.Adapter, error) {
 	if o != nil && o.Runtime == Coxswain {
 		return Effective{}, nil, fmt.Errorf("%s %w", a.Name, ErrRemote)
 	}
