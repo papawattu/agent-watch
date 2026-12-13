@@ -422,3 +422,25 @@ func TestGuard(t *testing.T) {
 		t.Fatal("a refused reply must not mark the original replied")
 	}
 }
+
+// The parse cache: a change to a listed message doesn't reach the next List, and flags still
+// follow the file name after a read moves it.
+func TestListCacheIsolated(t *testing.T) {
+	s := newTestStore(t)
+	m := send(t, s, "qa", "builder-1", "first")
+	if _, err := s.List("builder-1", false); err != nil { // parsed and cached
+		t.Fatal(err)
+	}
+	es, err := s.List("builder-1", false) // from the cache
+	if err != nil || len(es) != 1 {
+		t.Fatalf("list: %+v %v", es, err)
+	}
+	es[0].Message.Subject = "changed"
+	if _, err := s.Read("builder-1", m.ID); err != nil {
+		t.Fatal(err)
+	}
+	es, err = s.List("builder-1", false)
+	if err != nil || len(es) != 1 || es[0].Message.Subject != "first" || !es[0].Seen {
+		t.Fatalf("again: %+v %v", es, err)
+	}
+}

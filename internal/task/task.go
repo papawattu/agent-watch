@@ -6,6 +6,8 @@ package task
 
 import (
 	"agent-watch/internal/fsutil"
+	"slices"
+	"sync"
 
 	"bytes"
 	"errors"
@@ -270,6 +272,36 @@ func (b *Board) ids() ([]string, error) {
 	return out, nil
 }
 
+// parsedTasks holds the last parse of each task file, by path, with the bytes it came from: the
+// TUI lists every task each second, and parsing is the cost, not reading.
+var parsedTasks sync.Map
+
+type parsedTask struct {
+	raw string
+	t   *Task
+}
+
+// parseCached parses raw, the content of the task file at p, unless it is what was parsed last
+// time. The caller gets its own copy, slices included, since callers change tasks.
+func parseCached(p string, raw []byte) (*Task, error) {
+	if v, ok := parsedTasks.Load(p); ok && v.(parsedTask).raw == string(raw) {
+		return v.(parsedTask).t.clone(), nil
+	}
+	t, err := parse(raw)
+	if err != nil {
+		return nil, err
+	}
+	parsedTasks.Store(p, parsedTask{raw: string(raw), t: t.clone()})
+	return t, nil
+}
+
+func (t *Task) clone() *Task {
+	c := *t
+	c.Bugs = slices.Clone(t.Bugs)
+	c.History = slices.Clone(t.History)
+	return &c
+}
+
 func (b *Board) read(id string) (*Task, error) {
 	if err := ValidID(id); err != nil {
 		return nil, err
@@ -282,7 +314,7 @@ func (b *Board) read(id string) (*Task, error) {
 	if err != nil {
 		return nil, err
 	}
-	t, err := parse(raw)
+	t, err := parseCached(p, raw)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", p, err)
 	}

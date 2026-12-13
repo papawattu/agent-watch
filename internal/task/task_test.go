@@ -664,3 +664,32 @@ func TestRetryAs(t *testing.T) {
 		t.Fatalf("retry: %+v", got.History)
 	}
 }
+
+// The parse cache: a change to a returned task doesn't reach the next read, and a changed file
+// is parsed again.
+func TestReadCacheIsolated(t *testing.T) {
+	b := newBoard(t)
+	k, err := b.New("orchestrator", Task{Title: "x"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := b.Get(k.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got.Title, got.Bugs = "changed", append(got.Bugs, "B-1")
+	got.History[0].Note = "changed"
+	again, err := b.Get(k.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again.Title != "x" || len(again.Bugs) != 0 || again.History[0].Note == "changed" {
+		t.Fatalf("a caller's change leaked: %+v", again)
+	}
+	if _, err := b.Assign("orchestrator", k.ID, "builder-1", "reviewer"); err != nil {
+		t.Fatal(err)
+	}
+	if again, _ = b.Get(k.ID); again.State != Assigned {
+		t.Fatalf("a changed file wasn't parsed again: %s", again.State)
+	}
+}

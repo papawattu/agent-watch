@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"agent-watch/internal/names"
@@ -256,6 +257,33 @@ func (s *Store) List(box string, unreadOnly bool) ([]Entry, error) {
 	return out, nil
 }
 
+// parsedCache holds every message parsed so far, by mailbox and file name without its flags.
+// A delivered message's content never changes: reading, flagging and moving it from new/ to
+// cur/ only rename it. A scan reads each message from disk once, not on every List.
+var parsedCache sync.Map
+
+// parsed is the message in file p (name in box), from parsedCache when it has been read before.
+// The caller gets its own copy.
+func (s *Store) parsed(box, name, p string) (*Message, error) {
+	base, _, _ := strings.Cut(name, ":2,")
+	key := filepath.Join(s.Root, box, base)
+	if v, ok := parsedCache.Load(key); ok {
+		c := *v.(*Message)
+		return &c, nil
+	}
+	raw, err := os.ReadFile(p)
+	if err != nil {
+		return nil, err
+	}
+	m, err := Parse(raw)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", p, err)
+	}
+	c := *m
+	parsedCache.Store(key, &c)
+	return m, nil
+}
+
 func (s *Store) scan(box string, dirs ...string) ([]Entry, error) {
 	if err := validBox(box); err != nil {
 		return nil, err
@@ -272,13 +300,9 @@ func (s *Store) scan(box string, dirs ...string) ([]Entry, error) {
 		}
 		for _, de := range ents {
 			p := filepath.Join(dir, de.Name())
-			raw, err := os.ReadFile(p)
+			m, err := s.parsed(box, de.Name(), p)
 			if err != nil {
 				return nil, err
-			}
-			m, err := Parse(raw)
-			if err != nil {
-				return nil, fmt.Errorf("%s: %w", p, err)
 			}
 			flags := ""
 			if _, f, ok := strings.Cut(de.Name(), ":2,"); ok {

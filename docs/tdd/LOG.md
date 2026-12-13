@@ -3284,3 +3284,21 @@ The gap: when a remote task's Loop fails, D118 blocks the task. When the human u
   - **alias** survived twice. Typed at `:`, "ep" fuzzy-matches "endpoints" and enter takes the suggestion, so the alias only matters when the command runs directly; the test calls `run("ep")`.
   - **enter** didn't compile at first, and is caught once rewritten.
   - The view test first had one highlighted row that was both full and holding a nudge, so it couldn't tell the two causes apart. It now has a row for each.
+
+## TUI fix (user report): the TUI was unusable (D153)
+
+- **The report.** "performance of the tui is degraded a lot, its unusable now". The machine was at load 61–67 on 16 cores: coxswain's qa was running a load test with 8 busy-loop burners plus envtest, pixme's agents were running Playwright browsers, and the kind cluster's API server used most of a core. That load is outside aw, but a CPU profile of `aw tui` on pixme showed aw redoing work every second that it didn't need to:
+  - **Profile, settled (40s after start, 20s window):** 33% of a core. 26% went to `usage.Sources` globbing `~/.claude/projects/*/<id>.jsonl` for each of 193 past sessions, 30% to `mail.Store.List` reading and parsing all 4,840 messages, 26% to parsing all 121 task files (twice per refresh), and 20% to process scans for the doctor and the project list every 5s.
+  - The first 20s after a start are dominated by the one-off read of every transcript (130M+ for pixme). The reader is incremental after that (D72).
+- **D153: caches for things that don't change.**
+  - A Claude Code session's transcript never moves: its path is remembered once found. A session with no transcript yet is looked for again.
+  - A delivered message is never rewritten (it's written once with O_EXCL, then only renamed for flags and for new/ → cur/): its parse is cached by mailbox and file name without flags. Flags still come from the current name. Each caller gets its own copy.
+  - A task's parse is cached against the file's bytes: the file is still read every time, and any change parses it again. Each caller gets a deep copy (Bugs and History too), since callers change tasks.
+  - The doctor's problem check and the project list in the TUI run every 30s, not every 5s.
+- **After:** the settled profile has no mail or transcript globbing in it; what's left is mostly tasks and process scans, which the last two changes cut.
+
+### Tests
+- TestReadCacheIsolated (task): a change to a returned task, its Bugs or its History doesn't reach the next read; a changed file is parsed again.
+- TestListCacheIsolated (mail): a change to a message from the cache doesn't reach the next List; a read still shows Seen.
+- **Mutants caught:** taskstore, taskload, taskhistory, taskstale, mailload (after the test changed a message that came from the cache, not the first parse).
+- **mailkeyflags** survives, as expected: keying by the full name only makes the cache miss after a flag change. That costs speed, not correctness, so no behaviour test can see it.

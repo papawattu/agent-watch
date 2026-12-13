@@ -55,7 +55,7 @@ type tuiBackend struct {
 }
 
 // doctorEvery: the doctor reads /proc, so the TUI doesn't run it on every refresh (D132).
-const doctorEvery = 5 * time.Second
+const doctorEvery = 30 * time.Second
 
 // newTUIBackend loads the project once; the TUI then reads it through the backend.
 func newTUIBackend(d Deps) (*tuiBackend, error) {

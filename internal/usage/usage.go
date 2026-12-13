@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -60,8 +61,7 @@ func Sources(claudeHome, agent string, sessions []Session, piDir string) []Sourc
 			if s.ID == "" || strings.ContainsAny(s.ID, `/\*?[`) {
 				continue
 			}
-			ms, _ := filepath.Glob(filepath.Join(claudeHome, "projects", "*", s.ID+".jsonl"))
-			for _, m := range ms {
+			for _, m := range transcripts(claudeHome, s.ID) {
 				out = append(out, Source{Agent: agent, Runtime: s.Runtime, Path: m})
 			}
 		case "pi":
@@ -74,6 +74,23 @@ func Sources(claudeHome, agent string, sessions []Session, piDir string) []Sourc
 		}
 	}
 	return out
+}
+
+// transcriptPaths remembers where each Claude Code session's transcript was found: it never
+// moves, and finding it is a glob over every project directory. Sessions with no transcript
+// yet aren't remembered, so they are looked for again.
+var transcriptPaths sync.Map
+
+func transcripts(claudeHome, id string) []string {
+	key := claudeHome + "\x00" + id
+	if v, ok := transcriptPaths.Load(key); ok {
+		return v.([]string)
+	}
+	ms, _ := filepath.Glob(filepath.Join(claudeHome, "projects", "*", id+".jsonl"))
+	if len(ms) > 0 {
+		transcriptPaths.Store(key, ms)
+	}
+	return ms
 }
 
 // Reader reads transcripts incrementally (D72). It isn't safe for concurrent use.
