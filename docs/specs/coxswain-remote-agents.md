@@ -40,6 +40,7 @@ template = "builder"        # .aw/loops/builder.yaml (optional; defaults below)
     - it sends `review-request` to the task's reviewer, with the PR URL and the judge summary;
     - the reviewer's `aw review checkout` works on that branch as on any builder's.
   - **Failed (terminal):** the task goes to `blocked` with the reason, mailed to the orchestrator. A retryable failure (`SandboxFailed`) names `aw loop retry` for the human.
+  - *Amended by D150 (cycle 51):* the failure is classified first (infra, budget, integrity, setup, unknown). An infra failure is retried once by aw (in place for `SandboxFailed`, otherwise as the next round); only a second failure blocks the task. The blocked mail names the class and what to do.
   - **Paused:** the human gets the phase A mail. The task stays `in-progress`.
   - **Stuck (D127):** a Loop in Pending, Planning or Implementing whose phase and token count haven't changed for `loop_stall` blocks its task. Unblocking deletes that Loop and runs a new round. If the Loop moves again first, unblocking leaves it running.
   - **Gone (D127):** an in-progress task whose Loop is missing from two polls in a row is blocked. Unblocking runs a new round.

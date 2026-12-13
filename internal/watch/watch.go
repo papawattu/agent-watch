@@ -135,6 +135,7 @@ type Report struct {
 	Redelivered     []string            // "T-n loop-name" per remote Loop whose failed delivery was re-run (D128)
 	BranchesDeleted []string            // finished tasks' branches deleted from git_remote (D129)
 	Resumed         []string            // "T-n loop-name" per paused remote Loop resumed on unblock (D130)
+	Retried         []string            // "T-n loop-name reason" per remote Loop aw re-ran after an infrastructure failure (D150)
 	LoopsDown       string              // a new coxswain outage, reported once (D103)
 	Synced          map[string]string   // qa worktrees moved (the commit) or newly skipped ("skipped: why") (D90)
 	Scheduled       []string            // crashed, restart scheduled
@@ -1256,12 +1257,20 @@ func loopEvents(l coxswain.Loop) []loopEvent {
 		out = append(out, loopEvent{"approval", fmt.Sprintf("approval:%d:%d", l.Iteration, l.PlanAttempt), "awaiting approval",
 			body + fmt.Sprintf("Read it with `aw loop plan %s`, then `aw loop approve %s` or `aw loop reject %s --reason ...` (or a/x in :loops).\n", ref, ref, ref)})
 	case "Failed":
+		// D150: name the class; an aw agent's infra failure is retried by aw itself.
+		c := coxswain.Classify(l.FailedReason)
 		next := "Look at `aw loop history " + ref + "` and `aw loop logs " + ref + "`."
-		if l.FailedReason == "SandboxFailed" {
+		switch {
+		case c.Retry && l.Labels[coxswain.AgentLabel] != "":
+			next = "It's " + l.Labels[coxswain.AgentLabel] + "'s: aw retries it once by itself. If that fails too, its task is blocked."
+		case l.FailedReason == "SandboxFailed":
 			next = "The sandbox failed: `aw loop retry " + ref + "` (T in :loops) starts it again."
 		}
-		out = append(out, loopEvent{"failed", "failed:" + l.FailedReason, "failed (" + l.FailedReason + ")",
-			"Reason: " + l.FailedReason + "\n" + next + "\n"})
+		body := "Reason: " + l.FailedReason + "\n"
+		if c.Hint != "" {
+			body += "That's a " + c.Name + " failure: " + c.Hint + ".\n"
+		}
+		out = append(out, loopEvent{"failed", "failed:" + l.FailedReason, "failed (" + l.FailedReason + ")", body + next + "\n"})
 	case "Paused":
 		out = append(out, loopEvent{"paused", fmt.Sprintf("paused:%s:%d", l.PausedReason, l.Iteration), "paused (" + l.PausedReason + ")",
 			fmt.Sprintf("Paused in %s: %s\nResume with `aw loop resume %s` (z in :loops).\n", dashIf(l.PausedFrom), dashIf(l.PausedReason), ref)})
@@ -1371,6 +1380,7 @@ type RemoteResult struct {
 	Redelivered                []string          // "T-n loop-name" per failed delivery re-run (D128)
 	Branches                   []string          // finished tasks' branches deleted (D129)
 	Resumed                    []string          // "T-n loop-name" per paused Loop resumed on unblock (D130)
+	Retried                    []string          // "T-n loop-name reason" per Loop re-run after an infrastructure failure (D150)
 	Problems                   map[string]string // by task ID, "loop <name>" for a Loop that couldn't be deleted, or "branches"
 }
 
@@ -1429,6 +1439,7 @@ func (w *Watcher) remote(st *state, ls []coxswain.Loop, r *Report) error {
 	r.Redelivered = append(r.Redelivered, rr.Redelivered...)
 	r.BranchesDeleted = append(r.BranchesDeleted, rr.Branches...)
 	r.Resumed = append(r.Resumed, rr.Resumed...)
+	r.Retried = append(r.Retried, rr.Retried...)
 	r.NotDispatched = problems
 	var now []string
 	for _, id := range slices.Sorted(maps.Keys(problems)) {

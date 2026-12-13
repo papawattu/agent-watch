@@ -70,7 +70,26 @@ type Result struct {
 	Redelivered []string // "T-n loop-name" per Loop whose failed delivery aw re-ran (D128)
 	Branches    []string // finished tasks' branches deleted from git_remote (D129)
 	Resumed     []string // "T-n loop-name" per paused Loop resumed when its task was unblocked (D130)
+	Retried     []string // "T-n loop-name reason" per Loop aw re-ran by itself after an infrastructure failure (D150)
 	Problems    map[string]string
+}
+
+// autoRetry starts the history note of aw's own retry of a round (D150).
+const autoRetry = "auto-retry"
+
+// autoRetried reports whether the task's current round is aw's own retry, and when aw made it
+// (D150). A move (a person's unblock, which comes before any retry they ask for) starts a round
+// of its own; notes that don't move the task, such as an amendment, don't.
+func autoRetried(t *task.Task) (time.Time, bool) {
+	for i := len(t.History) - 1; i >= 0; i-- {
+		switch e := t.History[i]; {
+		case strings.HasPrefix(e.Note, autoRetry):
+			return e.At, true
+		case e.From != e.To:
+			return time.Time{}, false
+		}
+	}
+	return time.Time{}, false
 }
 
 func finished(phase string) bool { return phase == "Succeeded" || phase == "Failed" }
@@ -153,7 +172,41 @@ func (d *Dispatcher) Pass(loops []coxswain.Loop) Result {
 			res.Dispatched = append(res.Dispatched, t.ID+" "+name)
 			continue
 		case t.State == task.InProgress && has && l.Phase == "Failed":
-			kind, err = "blocked", d.failed(*a, t, l)
+			c := coxswain.Classify(l.FailedReason)
+			at, retried := autoRetried(t)
+			switch {
+			case c.Retry && !retried:
+				// D150: an infrastructure failure is re-run once, by aw: in place when coxswain
+				// can retry it (SandboxFailed), otherwise as the next round.
+				run := l.Name
+				hook := func(*task.Task) error { _, err := d.Client.Cox(l.Namespace, "retry", l.Name); return err }
+				if l.FailedReason != "SandboxFailed" {
+					if active[a.Name] >= x.MaxLoops {
+						continue
+					}
+					run = strings.ToLower(fmt.Sprintf("%s-%s-%d", a.Name, t.ID, n+1))
+					hook = func(t *task.Task) error { return d.dispatch(*a, t, run, false) }
+				}
+				note := fmt.Sprintf("%s: %s (%s)", autoRetry, c.Name, l.FailedReason)
+				if _, err := d.Tasks.RetryAs(a.Name, t.ID, note, hook); err != nil {
+					res.Problems[t.ID] = fmt.Sprintf("retrying Loop %s: %v", l.Name, err)
+					continue
+				}
+				if run != l.Name {
+					active[a.Name]++
+				}
+				res.Retried = append(res.Retried, t.ID+" "+run+" "+l.FailedReason)
+				continue
+			case retried && !l.FailedAt.After(at):
+				// The failure aw retried: wait for the retry, but not for ever.
+				if d.Stall <= 0 || now.Sub(at) <= d.Stall {
+					continue
+				}
+				kind, err = "blocked", d.block(*a, t, fmt.Sprintf("aw retried %s %s ago, after its coxswain Loop %s failed (%s), but the retry hasn't started. "+
+					"Look at the cluster and `aw loop logs %s`. Unblocking %s runs a new round.", t.ID, minutes(now.Sub(at)), l.Name, l.FailedReason, l.Name, t.ID))
+			default:
+				kind, err = "blocked", d.failed(*a, t, l, retried)
+			}
 		case t.State == task.InProgress && has && l.Phase == "Paused" && unblocked(t):
 			// D130: unblocking a task whose Loop is paused resumes it (a new sandbox pod).
 			if _, err := d.Tasks.Retry(a.Name, t.ID, func(*task.Task) error {
@@ -547,18 +600,29 @@ func (d *Dispatcher) delivered(a config.Agent, t *task.Task, l coxswain.Loop) er
 	return err
 }
 
-// failed blocks the task with the Loop's reason (D118).
-func (d *Dispatcher) failed(a config.Agent, t *task.Task, l coxswain.Loop) error {
+// failed blocks the task with the Loop's reason (D118), its class and what to do about it
+// (D150). again: the Loop failed after aw retried it once.
+func (d *Dispatcher) failed(a config.Agent, t *task.Task, l coxswain.Loop, again bool) error {
 	why := l.FailedReason
 	if why == "" {
 		why = "Failed"
 	}
 	msg := fmt.Sprintf("coxswain Loop %s failed: %s", l.Name, why)
-	if l.Blocked != "" {
-		msg += " (" + l.Blocked + ")"
+	for _, s := range []string{l.FailedMessage, l.Blocked} {
+		if s != "" {
+			msg += " (" + s + ")"
+		}
 	}
+	msg += "."
+	if c := coxswain.Classify(l.FailedReason); c.Hint != "" {
+		msg += fmt.Sprintf("\n\nThat's a %s failure: %s.", c.Name, c.Hint)
+	}
+	if again {
+		msg += " It failed again after aw retried it once."
+	}
+	msg += fmt.Sprintf("\n\nUnblocking %s runs a new round.", t.ID)
 	if l.FailedReason == "SandboxFailed" {
-		msg += fmt.Sprintf(". It can be retried: the human runs `aw loop retry %s` (or r in :loops), then unblocks %s", l.Name, t.ID)
+		msg += fmt.Sprintf(" Or, to restart this Loop from its checkpoint, the human runs `aw loop retry %s` (or r in :loops), then unblocks %s.", l.Name, t.ID)
 	}
 	return d.block(a, t, msg)
 }

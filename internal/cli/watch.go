@@ -63,7 +63,7 @@ func (p *project) watcher(d Deps) *watch.Watcher {
 			w.Remote = func(ls []coxswain.Loop) watch.RemoteResult {
 				r := disp.Pass(ls)
 				return watch.RemoteResult{Dispatched: r.Dispatched, Moved: r.Moved, Deleted: r.Deleted, Redelivered: r.Redelivered,
-					Branches: r.Branches, Resumed: r.Resumed, Problems: r.Problems}
+					Branches: r.Branches, Resumed: r.Resumed, Retried: r.Retried, Problems: r.Problems}
 			}
 		}
 	}
@@ -134,6 +134,12 @@ func printReport(w io.Writer, r watch.Report) {
 	for _, x := range r.Resumed {
 		id, loop, _ := strings.Cut(x, " ")
 		fmt.Fprintf(w, "%s: resumed its paused Loop %s\n", id, loop)
+	}
+	for _, x := range r.Retried {
+		f := strings.Fields(x)
+		if len(f) == 3 {
+			fmt.Fprintf(w, "%s: retried after an infrastructure failure (%s), as Loop %s\n", f[0], f[2], f[1])
+		}
 	}
 	for _, b := range r.BranchesDeleted {
 		fmt.Fprintf(w, "deleted finished task's branch %s\n", b)

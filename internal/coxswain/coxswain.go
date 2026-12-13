@@ -21,7 +21,8 @@ type Loop struct {
 	PausedFrom, PausedReason           string
 	Blocked, Rejection, Judge          string    // progress.blockedReason, approval.lastRejectionReason, judgeSummary
 	Branch, PR, Cost                   string    // delivery.branch, delivery.prURL, budget.costUsd
-	FailedReason                       string    // the Failed condition's reason, when it's True
+	FailedReason, FailedMessage        string    // the Failed condition's reason and message, when it's True
+	FailedAt                           time.Time // when the Failed condition last changed (D150)
 	Delivered, Suspicious              bool      // the Delivered and VerifySuspicious conditions
 	DeliveryFailed                     bool      // the Delivered condition is False with reason DeliveryFailed (D128)
 	DeliveryAt                         time.Time // when the Delivered condition last changed
@@ -76,8 +77,8 @@ type wire struct {
 				CostUsd                        string
 			}
 			Conditions []struct {
-				Type, Status, Reason string
-				LastTransitionTime   time.Time
+				Type, Status, Reason, Message string
+				LastTransitionTime            time.Time
 			}
 		}
 	}
@@ -115,7 +116,7 @@ func Decode(raw []byte) ([]Loop, error) {
 				}
 				switch c.Type {
 				case "Failed":
-					l.FailedReason = c.Reason
+					l.FailedReason, l.FailedMessage, l.FailedAt = c.Reason, c.Message, c.LastTransitionTime
 				case "Delivered":
 					l.Delivered = true
 				case "VerifySuspicious":
@@ -126,6 +127,40 @@ func Decode(raw []byte) ([]Loop, error) {
 		out = append(out, l)
 	}
 	return out, nil
+}
+
+// Class is what kind of failure a Loop's Failed reason is, and what to do about it (D150).
+type Class struct {
+	Name  string // infra, budget, integrity, setup or unknown
+	Retry bool   // aw re-runs the round once by itself
+	Hint  string // what a person can do, for the blocked mail
+}
+
+// failClasses sorts the reasons coxswain puts on a Loop's Failed condition (D150).
+var failClasses = map[string]string{
+	"SandboxFailed": "infra", "VerifyInfraFailed": "infra", "WorkspaceLost": "infra",
+	"BudgetExceeded": "budget", "MaxIterationsExceeded": "budget", "Stalled": "budget", "PhaseBlocked": "budget",
+	"TamperedVerify": "integrity", "SubvertedVerify": "integrity", "TestsRemoved": "integrity", "PinNotDescendant": "integrity",
+	"PodUnschedulable": "setup", "CheckpointUnavailable": "setup", "VerifyToolchainMismatch": "setup",
+}
+
+var classHints = map[string]string{
+	"infra": "the cluster failed, not the agent's work. If it keeps failing, look at the cluster and the Loop's logs",
+	"budget": "the Loop ran out of budget, iterations or progress, so the task may be too big or unclear for one Loop. " +
+		"Split it into smaller tasks, or amend it (`aw task amend`) with what's missing",
+	"integrity": "the agent's change broke verify's rules (protected files changed, tests removed, or a check subverted). " +
+		"Look at its work before running it again, and amend the task to say what's off limits",
+	"setup": "the cluster or the Loop's setup needs fixing first (scheduling, checkpoints or the verify toolchain): " +
+		"a new round fails the same way until it's fixed",
+}
+
+// Classify sorts a Failed reason from coxswain into a Class (D150).
+func Classify(reason string) Class {
+	name, ok := failClasses[reason]
+	if !ok {
+		return Class{Name: "unknown"}
+	}
+	return Class{Name: name, Retry: name == "infra", Hint: classHints[name]}
 }
 
 // Runner runs an argv without a shell, returning stdout, or an error carrying stderr.

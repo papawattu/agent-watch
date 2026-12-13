@@ -78,6 +78,17 @@ func TestDecode(t *testing.T) {
 		!ls[0].DeliveryFailed || ls[0].Delivered || !ls[0].DeliveryAt.Equal(time.Date(2026, 12, 6, 15, 44, 21, 0, time.UTC)) {
 		t.Fatalf("delivery failed: %+v", ls)
 	}
+	// D150: a failure's reason, message and time.
+	if ls, _ := Decode([]byte(`{"items":[{"metadata":{"name":"f"},"status":{"phase":"Failed","conditions":[
+		{"type":"Ready","status":"True","reason":"X","message":"not this","lastTransitionTime":"2026-12-06T15:40:00Z"},
+		{"type":"Failed","status":"True","reason":"SandboxFailed","message":"no phase claim","lastTransitionTime":"2026-12-06T15:44:21Z"}]}}]}`)); len(ls) != 1 ||
+		ls[0].FailedReason != "SandboxFailed" || ls[0].FailedMessage != "no phase claim" || !ls[0].FailedAt.Equal(time.Date(2026, 12, 6, 15, 44, 21, 0, time.UTC)) {
+		t.Fatalf("failed: %+v", ls)
+	}
+	if ls, _ := Decode([]byte(`{"items":[{"metadata":{"name":"r"},"status":{"phase":"Implementing","conditions":[
+		{"type":"Failed","status":"False","reason":"Retried","message":"m","lastTransitionTime":"2026-12-06T15:44:21Z"}]}}]}`)); ls[0].FailedReason+ls[0].FailedMessage != "" || !ls[0].FailedAt.IsZero() {
+		t.Fatalf("a Failed condition that isn't True isn't a failure: %+v", ls)
+	}
 	if ls, _ := Decode([]byte(`{"items":[{"metadata":{"name":"rd"},"status":{"phase":"Succeeded","conditions":[
 		{"type":"Delivered","status":"Unknown","reason":"DeliveryFailed"}]}}]}`)); ls[0].DeliveryFailed {
 		t.Fatalf("a Delivered condition that isn't False isn't a failure: %+v", ls)
@@ -218,5 +229,21 @@ func TestAgentRestarts(t *testing.T) {
 	f.err = errors.New("forbidden")
 	if _, err := c.AgentRestarts("ns"); err == nil {
 		t.Fatal("a failed list is an error")
+	}
+}
+
+// F0 (D150): each Failed reason coxswain sets falls in one class, and only infra is retried.
+func TestClassify(t *testing.T) {
+	for reason, want := range map[string]string{
+		"SandboxFailed": "infra", "VerifyInfraFailed": "infra", "WorkspaceLost": "infra",
+		"BudgetExceeded": "budget", "MaxIterationsExceeded": "budget", "Stalled": "budget", "PhaseBlocked": "budget",
+		"TamperedVerify": "integrity", "SubvertedVerify": "integrity", "TestsRemoved": "integrity", "PinNotDescendant": "integrity",
+		"PodUnschedulable": "setup", "CheckpointUnavailable": "setup", "VerifyToolchainMismatch": "setup",
+		"": "unknown", "SomethingNew": "unknown",
+	} {
+		c := Classify(reason)
+		if c.Name != want || c.Retry != (want == "infra") || (want != "unknown") != (c.Hint != "") {
+			t.Errorf("%q: %+v, want %s", reason, c, want)
+		}
 	}
 }

@@ -636,3 +636,31 @@ func TestAmend(t *testing.T) {
 	_, err = b.Amend("orchestrator", k.ID, "late")
 	wantErr(t, err, "closed")
 }
+
+// D150: RetryAs is Retry with its own note; Retry still notes "retry".
+func TestRetryAs(t *testing.T) {
+	b := newBoard(t)
+	k, err := b.New("orchestrator", Task{Title: "x"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.Assign("orchestrator", k.ID, "builder-1", "reviewer"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.RetryAs("builder-1", k.ID, "auto-retry: infra (SandboxFailed)", func(*Task) error { return nil }); err == nil {
+		t.Fatal("retried an assigned task")
+	}
+	if _, err := b.Start("builder-1", k.ID, nil); err != nil {
+		t.Fatal(err)
+	}
+	got, err := b.RetryAs("builder-1", k.ID, "auto-retry: infra (SandboxFailed)", func(*Task) error { return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if e := got.History[len(got.History)-1]; got.State != InProgress || e.Note != "auto-retry: infra (SandboxFailed)" || e.From != InProgress {
+		t.Fatalf("%s %+v", got.State, e)
+	}
+	if got, _ = b.Retry("builder-1", k.ID, func(*Task) error { return nil }); got.History[len(got.History)-1].Note != "retry" {
+		t.Fatalf("retry: %+v", got.History)
+	}
+}

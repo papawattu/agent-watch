@@ -378,13 +378,13 @@ func TestFailed(t *testing.T) {
 	f.task("Add a flag", "", "cox-builder-1")
 	f.d.Pass(nil)
 	l := active("cox-builder-1-t-1-1", "cox-builder-1", "T-1", "Failed")
-	l.FailedReason = "SandboxFailed"
+	l.FailedReason = "MaxIterationsExceeded" // D150: not an infra failure, so not retried
 	res := f.d.Pass([]coxswain.Loop{l})
 	if strings.Join(res.Moved, ",") != "T-1 blocked" || f.state("T-1").State != task.Blocked {
 		t.Fatalf("pass: %+v, %s", res, f.state("T-1").State)
 	}
 	ms := f.inbox("orchestrator", "blocked")
-	if len(ms) != 1 || ms[0].From != "cox-builder-1" || !strings.Contains(ms[0].Body, "SandboxFailed") || !strings.Contains(ms[0].Body, "aw loop retry cox-builder-1-t-1-1") {
+	if len(ms) != 1 || ms[0].From != "cox-builder-1" || !strings.Contains(ms[0].Body, "MaxIterationsExceeded") || !strings.Contains(ms[0].Body, "cox-builder-1-t-1-1") {
 		t.Fatalf("blocked mail: %+v", ms)
 	}
 }
@@ -450,7 +450,7 @@ func TestUnblockRetries(t *testing.T) {
 	f.task("Add a flag", "", "cox-builder-1")
 	f.d.Pass(nil)
 	l1 := active("cox-builder-1-t-1-1", "cox-builder-1", "T-1", "Failed")
-	l1.FailedReason = "VerifyInfraFailed"
+	l1.FailedReason = "MaxIterationsExceeded" // D150: an infra failure would be retried first
 	f.d.Pass([]coxswain.Loop{l1})
 	if s := f.state("T-1").State; s != task.Blocked {
 		t.Fatalf("after failing: %s", s)
@@ -1003,5 +1003,182 @@ func TestDispatchCarriesOver(t *testing.T) {
 	// The next pass sees its Loop and doesn't carry it over again.
 	if res := f.d.Pass([]coxswain.Loop{active("builder-t-1-1", "builder", "T-1", "Planning")}); len(res.Dispatched) != 0 {
 		t.Fatalf("dispatched again: %+v", res)
+	}
+}
+
+func (f *fx) count(argv string) (n int) {
+	for _, a := range f.ran {
+		if strings.Join(a, " ") == argv {
+			n++
+		}
+	}
+	return n
+}
+
+func lastNote(t *task.Task) string { return t.History[len(t.History)-1].Note }
+
+// F1 (D150): a SandboxFailed Loop is retried in place once, by aw; a second failure blocks the
+// task with its class; a round a person started gets its own one retry.
+func TestInfraRetryInPlace(t *testing.T) {
+	f := setup(t, true)
+	f.d.Now = func() time.Time { return f.clk }
+	f.task("Add a flag", "", "cox-builder-1")
+	f.d.Pass(nil)
+	const retry1 = "kubectl-cox --context kc -n aw-cox retry cox-builder-1-t-1-1"
+	l := active("cox-builder-1-t-1-1", "cox-builder-1", "T-1", "Failed")
+	l.FailedReason, l.FailedMessage, l.FailedAt = "SandboxFailed", "sandbox failed without a phase claim after 3 attempts", f.clk.Add(-time.Minute)
+	res := f.d.Pass([]coxswain.Loop{l})
+	if strings.Join(res.Retried, ",") != "T-1 cox-builder-1-t-1-1 SandboxFailed" || f.count(retry1) != 1 || len(res.Moved)+len(res.Dispatched) != 0 {
+		t.Fatalf("retry: %+v, ran %q", res, f.ran)
+	}
+	if tk := f.state("T-1"); tk.State != task.InProgress || !strings.HasPrefix(lastNote(tk), "auto-retry") {
+		t.Fatalf("task: %s %q", tk.State, lastNote(tk))
+	}
+	if n := len(f.inbox("orchestrator", "blocked")); n != 0 {
+		t.Fatalf("blocked mails: %d", n)
+	}
+	// coxswain hasn't picked the retry up yet: the same old failure. Wait.
+	f.clk = f.clk.Add(time.Minute)
+	if res = f.d.Pass([]coxswain.Loop{l}); len(res.Retried)+len(res.Moved) != 0 || f.count(retry1) != 1 {
+		t.Fatalf("waiting: %+v", res)
+	}
+	// An amendment meanwhile doesn't make it a new round.
+	if _, err := f.d.Tasks.Amend(task.Human, "T-1", "Also do --y."); err != nil {
+		t.Fatal(err)
+	}
+	// It failed again: blocked, saying so.
+	f.clk = f.clk.Add(time.Minute)
+	l.FailedAt = f.clk
+	f.clk = f.clk.Add(time.Minute)
+	if res = f.d.Pass([]coxswain.Loop{l}); strings.Join(res.Moved, ",") != "T-1 blocked" || len(res.Retried) != 0 || f.count(retry1) != 1 {
+		t.Fatalf("failed again: %+v", res)
+	}
+	ms := f.inbox("orchestrator", "blocked")
+	if len(ms) != 1 {
+		t.Fatalf("blocked mails: %+v", ms)
+	}
+	for _, want := range []string{"SandboxFailed", "infra", "failed again after aw retried it once", "after 3 attempts", "Unblocking T-1 runs a new round"} {
+		if !strings.Contains(ms[0].Body, want) {
+			t.Errorf("mail lacks %q:\n%s", want, ms[0].Body)
+		}
+	}
+	// The human unblocks: a new round (D122), which gets its own one retry.
+	if _, err := f.d.Tasks.Unblock(task.Human, "T-1"); err != nil {
+		t.Fatal(err)
+	}
+	f.clk = f.clk.Add(time.Minute)
+	if res = f.d.Pass([]coxswain.Loop{l}); strings.Join(res.Dispatched, ",") != "T-1 cox-builder-1-t-1-2" {
+		t.Fatalf("unblock: %+v", res)
+	}
+	l2 := active("cox-builder-1-t-1-2", "cox-builder-1", "T-1", "Failed")
+	f.clk = f.clk.Add(time.Minute)
+	l2.FailedReason, l2.FailedAt = "SandboxFailed", f.clk
+	f.clk = f.clk.Add(time.Minute)
+	if res = f.d.Pass([]coxswain.Loop{l, l2}); strings.Join(res.Retried, ",") != "T-1 cox-builder-1-t-1-2 SandboxFailed" ||
+		f.count("kubectl-cox --context kc -n aw-cox retry cox-builder-1-t-1-2") != 1 {
+		t.Fatalf("round 2's retry: %+v", res)
+	}
+}
+
+// F2 (D150): an infra failure coxswain can't retry in place runs the next round, from a fresh
+// base, within max_loops; that round failing too blocks the task.
+func TestInfraRetryNewRound(t *testing.T) {
+	f := setup(t, true)
+	f.d.Now = func() time.Time { return f.clk }
+	f.task("Add a flag", "", "cox-builder-1")
+	f.d.Pass(nil)
+	l1 := active("cox-builder-1-t-1-1", "cox-builder-1", "T-1", "Failed")
+	l1.FailedReason, l1.FailedAt = "VerifyInfraFailed", f.clk.Add(-time.Minute)
+	busy := active("cox-builder-1-t-9-1", "cox-builder-1", "T-9", "Implementing")
+	if res := f.d.Pass([]coxswain.Loop{l1, busy}); len(res.Retried)+len(res.Moved)+len(res.Dispatched) != 0 || f.state("T-1").State != task.InProgress {
+		t.Fatalf("a retry waits for max_loops: %+v %s", res, f.state("T-1").State)
+	}
+	f.clk = f.clk.Add(time.Minute)
+	res := f.d.Pass([]coxswain.Loop{l1})
+	if strings.Join(res.Retried, ",") != "T-1 cox-builder-1-t-1-2 VerifyInfraFailed" || len(res.Moved) != 0 {
+		t.Fatalf("retry: %+v", res)
+	}
+	if dig(f.manifest("cox-builder-1-t-1-2"), "spec", "workspace", "ref") != "aw/cox-builder-1/T-1-base" {
+		t.Fatal("round 2 doesn't start from a base")
+	}
+	for _, a := range f.ran {
+		if len(a) > 5 && a[5] == "retry" {
+			t.Fatalf("retried in place: %q", a)
+		}
+	}
+	// Round 2 isn't listed yet: wait.
+	f.clk = f.clk.Add(time.Minute)
+	if res = f.d.Pass([]coxswain.Loop{l1}); len(res.Retried)+len(res.Moved)+len(res.Dispatched) != 0 {
+		t.Fatalf("before round 2 is listed: %+v", res)
+	}
+	l2 := active("cox-builder-1-t-1-2", "cox-builder-1", "T-1", "Failed")
+	l2.FailedReason, l2.FailedAt = "WorkspaceLost", f.clk
+	f.clk = f.clk.Add(time.Minute)
+	if res = f.d.Pass([]coxswain.Loop{l1, l2}); strings.Join(res.Moved, ",") != "T-1 blocked" || len(res.Retried)+len(res.Dispatched) != 0 {
+		t.Fatalf("round 2 failed: %+v", res)
+	}
+	if ms := f.inbox("orchestrator", "blocked"); len(ms) != 1 || !strings.Contains(ms[0].Body, "WorkspaceLost") || !strings.Contains(ms[0].Body, "retried it once") {
+		t.Fatalf("mail: %+v", ms)
+	}
+}
+
+// F3 (D150): a retry coxswain never picks up blocks the task after loop_stall.
+func TestInfraRetryNeverStarts(t *testing.T) {
+	f := setup(t, true)
+	f.d.Now = func() time.Time { return f.clk }
+	f.d.Stall = 30 * time.Minute
+	f.task("Add a flag", "", "cox-builder-1")
+	f.d.Pass(nil)
+	l := active("cox-builder-1-t-1-1", "cox-builder-1", "T-1", "Failed")
+	l.FailedReason, l.FailedAt = "SandboxFailed", f.clk.Add(-time.Minute)
+	f.d.Pass([]coxswain.Loop{l})
+	f.clk = f.clk.Add(29 * time.Minute)
+	if res := f.d.Pass([]coxswain.Loop{l}); len(res.Moved) != 0 {
+		t.Fatalf("29m: %+v", res)
+	}
+	f.clk = f.clk.Add(2 * time.Minute)
+	if res := f.d.Pass([]coxswain.Loop{l}); strings.Join(res.Moved, ",") != "T-1 blocked" {
+		t.Fatalf("31m: %+v", res)
+	}
+	if ms := f.inbox("orchestrator", "blocked"); len(ms) != 1 || !strings.Contains(ms[0].Body, "hasn't started") {
+		t.Fatalf("mail: %+v", ms)
+	}
+}
+
+// F4 (D150): other classes block at once, with what to do; nothing is retried.
+func TestFailedClasses(t *testing.T) {
+	for reason, want := range map[string]string{"BudgetExceeded": "budget", "TamperedVerify": "integrity", "PodUnschedulable": "setup", "Weird": "Weird"} {
+		f := setup(t, true)
+		f.task("Add a flag", "", "cox-builder-1")
+		f.d.Pass(nil)
+		l := active("cox-builder-1-t-1-1", "cox-builder-1", "T-1", "Failed")
+		l.FailedReason, l.FailedAt = reason, f.clk
+		res := f.d.Pass([]coxswain.Loop{l})
+		if strings.Join(res.Moved, ",") != "T-1 blocked" || len(res.Retried)+len(res.Dispatched) != 0 {
+			t.Fatalf("%s: %+v", reason, res)
+		}
+		ms := f.inbox("orchestrator", "blocked")
+		if len(ms) != 1 || !strings.Contains(ms[0].Body, reason) || !strings.Contains(ms[0].Body, want) {
+			t.Fatalf("%s mail: %+v", reason, ms)
+		}
+		if c := coxswain.Classify(reason); c.Hint != "" && !strings.Contains(ms[0].Body, c.Hint) {
+			t.Errorf("%s: no hint in %q", reason, ms[0].Body)
+		}
+	}
+}
+
+// F2b (D150): a retry run as a new round takes a max_loops slot in the same pass, so a task
+// later in the pass waits for it.
+func TestInfraRetryTakesASlot(t *testing.T) {
+	f := setup(t, true)
+	f.d.Now = func() time.Time { return f.clk }
+	f.task("One", "", "cox-builder-1")
+	f.d.Pass(nil)
+	f.task("Two", "", "cox-builder-1")
+	l1 := active("cox-builder-1-t-1-1", "cox-builder-1", "T-1", "Failed")
+	l1.FailedReason, l1.FailedAt = "VerifyInfraFailed", f.clk.Add(-time.Minute)
+	res := f.d.Pass([]coxswain.Loop{l1})
+	if strings.Join(res.Retried, ",") != "T-1 cox-builder-1-t-1-2 VerifyInfraFailed" || len(res.Dispatched) != 0 || f.state("T-2").State != task.Assigned {
+		t.Fatalf("T-2 started while T-1's retry held the slot: %+v %s", res, f.state("T-2").State)
 	}
 }

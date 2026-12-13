@@ -1,6 +1,6 @@
 # All-Loop workflow: aw as the only orchestrator (draft)
 
-Status: **parked** (2026-12-12) until the coxswain eval results are in (`evals/coxswain`, first baseline run 2026-12-12 overnight). The remote Loops have rarely succeeded so far: earlier on 2026-12-12, 17 coxswain Loops used about 41M tokens and merged one PR. Building more Loop machinery only makes sense if the evals show Loops can do the work. Two pieces are useful whatever the results, so they're done or planned outside this spec: `aw task amend` (Cycle 47), and classifying failures with automatic retry of infrastructure failures. Nothing else here is built.
+Status: **parked** (2026-12-12) until the coxswain eval results are in (`evals/coxswain`, first baseline run 2026-12-12 overnight). The remote Loops have rarely succeeded so far: earlier on 2026-12-12, 17 coxswain Loops used about 41M tokens and merged one PR. Building more Loop machinery only makes sense if the evals show Loops can do the work. Two pieces are useful whatever the results, so they're done outside this spec: `aw task amend` (Cycle 47), and classifying failures with automatic retry of infrastructure failures (Cycle 51, D150: rule 5a, plus a class and a hint in the blocked mail for the others; 5d already existed as D128). Nothing else here is built.
 
 ## The idea
 

@@ -533,6 +533,12 @@ func (b *Board) apply(t *Task, by, kind, note string) error {
 // Retry starts an in-progress task's work over (a remote agent's failed Loop, D122): hook runs
 // under the lock, and on success a retry event is recorded; the task stays in-progress.
 func (b *Board) Retry(by, id string, hook func(*Task) error) (*Task, error) {
+	return b.RetryAs(by, id, "retry", hook)
+}
+
+// RetryAs is Retry with its own history note, such as aw's own retry of a Loop that failed for
+// infrastructure reasons (D150).
+func (b *Board) RetryAs(by, id, note string, hook func(*Task) error) (*Task, error) {
 	return b.update(id, func(t *Task) error {
 		if t.State != InProgress {
 			return fmt.Errorf("can't retry a task that is %s (only %s)", t.State, InProgress)
@@ -540,7 +546,7 @@ func (b *Board) Retry(by, id string, hook func(*Task) error) (*Task, error) {
 		if err := hook(t); err != nil {
 			return err
 		}
-		b.record(t, by, InProgress, "retry")
+		b.record(t, by, InProgress, note)
 		return nil
 	}, nil)
 }

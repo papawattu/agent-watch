@@ -3183,3 +3183,44 @@ The gap: when a remote task's Loop fails, D118 blocks the task. When the human u
 - TestHarnessChoices, rewritten around the bug: enter on the prefilled line switches to the highlighted top choice; the arrows, tab, typing, as typed, an empty line, and the first ↓ on an empty line. It checks the one harness call exactly: the prefix match `count` used before let an empty line's wrong switch pass.
 - TestSpinnerWhileDoing: a spinner frame shows while a kill is under way, turns on each tick, and stops (no tick, no frame) once the kill reports.
 - **Mutants caught:** enter ignoring the highlight (the bug); an empty line taking the top choice (it survived until the exact check); the current harness offered; no as-typed entry; the first ↓ skipping the top; no narrowing; unsorted; no spinner frame; no turning; a spinner that never stops (it hangs, so mutants run with `-timeout`); one that never starts.
+
+## Cycle 51: failure classes, and aw retries infrastructure failures (D150)
+
+- **The request.** "build failure classification with infra retry", the one piece of the parked all-Loop spec (rule 5a) worth having whatever the eval results show. Before this, every failed remote Loop blocked its task (D118), and only a person could run it again (D122), even when the cluster had failed and the agent's work hadn't.
+- **D150: classes.** `coxswain.Classify` sorts the reasons coxswain puts on a Loop's Failed condition (read from coxswain's controller, 2026-12-13):
+  - **infra** (retried): SandboxFailed, VerifyInfraFailed, WorkspaceLost.
+  - **budget**: BudgetExceeded, MaxIterationsExceeded, Stalled, PhaseBlocked. The task may be too big or unclear: split or amend it.
+  - **integrity**: TamperedVerify, SubvertedVerify, TestsRemoved, PinNotDescendant. Look at the work before running it again.
+  - **setup**: PodUnschedulable, CheckpointUnavailable, VerifyToolchainMismatch. Fix the cluster or setup first; a new round fails the same way.
+  - **unknown**: anything else, blocked as before.
+  - PodUnschedulable isn't retried: coxswain only fails with it after the pods have waited past its bound, and its message says the node pool must be fixed.
+  - OOMKilled crash loops (D130) and failed deliveries (D128, rule 5d) already have their own handling.
+- **D150: infra retry, once per round a person started.** A remote task's current Loop Failed with an infra reason, and the round isn't already aw's own retry:
+  - SandboxFailed is retried in place (`kubectl-cox retry`), which restarts the sandbox from its checkpoint and keeps the work.
+  - The others, which `cox retry` refuses, run the next round from a fresh base, within max_loops, as D122 does.
+  - Either way through `Board.RetryAs` (new), which records the note `auto-retry: infra (<reason>)`. The report says "T-n: retried after an infrastructure failure (<reason>), as Loop X". No mail: nothing needs a person yet.
+  - **Is this round a retry?** The latest history event that is either an `auto-retry` note or a move. A person's unblock is a move, so the round it starts gets its own retry. An amendment isn't a move, so it doesn't reset the count.
+  - **Waiting.** coxswain clears the Failed condition on a retry, so a second failure has a newer `lastTransitionTime` (now decoded as `Loop.FailedAt`, with `FailedMessage`). While the Loop shows a failure from before the retry, aw waits. After `loop_stall` with no change, the task is blocked: "the retry hasn't started".
+  - **A second failure** blocks the task. The mail says it failed again after aw retried it once.
+- **The blocked mail** now carries coxswain's message, the class and its hint, and "Unblocking T-n runs a new round" (D122). For SandboxFailed it still names `aw loop retry` as the way to restart from the checkpoint.
+- **The human's Loop alert** (D103) for an aw agent's infra failure says aw retries it once by itself, instead of telling them to run `aw loop retry`.
+
+### Tests
+- TestClassify (coxswain): every reason coxswain sets falls in its class; only infra retries; unknown has no hint.
+- TestInfraRetryInPlace (F1): one `cox retry`, the task in progress with the auto-retry note, no mail; the same old failure waits; an amendment meanwhile; the newer failure blocks, with the reason, class, coxswain's message, "failed again after aw retried it once" and the unblock line; the human's unblock runs round 2, whose own failure is retried once.
+- TestInfraRetryNewRound (F2): VerifyInfraFailed waits for max_loops, then runs round 2 from a base and never `cox retry`; waits while round 2 isn't listed; round 2 failing (WorkspaceLost) blocks.
+- TestInfraRetryNeverStarts (F3): 29m waits, 31m blocks with "hasn't started".
+- TestInfraRetryTakesASlot (F2b): a retry run as a new round takes the max_loops slot, so a task later in the same pass waits.
+- TestFailedClasses (F4): budget, integrity, setup and an unknown reason block at once with the class and hint, and nothing is retried.
+- TestFailed and TestUnblockRetries now use MaxIterationsExceeded, since their infra reasons are retried first.
+- TestDecode: the Failed condition's message and time, and nothing from a Failed condition that isn't True.
+- TestRetryAs: the note, the in-progress-only rule, and Retry still noting "retry".
+- TestRemoteDispatchReport, TestPrintRemoteReport and TestWatchDispatches (F5, through `aw watch --once`): the report field, its line, and the wiring.
+- TestLoopEventsFailed: the human's alert for an aw agent's infra failure, and for a Loop of the human's own.
+
+### Results
+- **Red:** after the scaffold (`Loop.FailedAt`/`FailedMessage`, a `Classify` returning nothing, `RetryAs` still noting "retry", the `Retried` fields), every new test went red on its assertions. TestPrintRemoteReport and TestRemoteDispatchReport went red until the report was wired; TestWatchDispatches's F5 fails with the CLI wiring removed.
+- **Mutants caught:** noretry, once, inplace, maxloops, wait, stall, amendskip, classretry, hint, again, message, decodeat, note, watchreport, alertagent, alerthint.
+  - **activecount** (a new-round retry not taking a max_loops slot) survived until TestInfraRetryTakesASlot was added.
+- **Simplified:** `autoRetried` first also stopped at a `retry` note. A person's retry always follows their unblock, which is a move, so the check could never decide anything.
+- **Moved:** `Classify` began in `remote` and moved to `coxswain`, so the watcher's alert can use it without depending on the dispatcher.

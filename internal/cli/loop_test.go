@@ -283,6 +283,15 @@ func TestWatchDispatches(t *testing.T) {
 		t.Fatalf("resume: %s", out)
 	}
 
+	// F5 (D150): it failed in its sandbox; the watcher retries it in place, once.
+	e.cluster["kubectl --context kc get loops.coxswain.wattu.com -n aw-cox -o json"] = []byte(`{"items":[{"metadata":{"name":"cox-builder-1-t-1-1","namespace":"aw-cox",
+		"labels":{"agent-watch/task":"T-1","agent-watch/agent":"cox-builder-1"}},
+		"status":{"phase":"Failed","conditions":[{"type":"Failed","status":"True","reason":"SandboxFailed","lastTransitionTime":"2026-12-06T10:00:00Z"}]}}]}`)
+	e.clk = e.clk.Add(time.Minute)
+	if out = e.run("", "watch", "--once"); !strings.Contains(out, "T-1: retried after an infrastructure failure (SandboxFailed), as Loop cox-builder-1-t-1-1") {
+		t.Fatalf("infra retry: %s", out)
+	}
+
 	// R2 (D128): its delivery failed; the watcher re-runs it.
 	e.cluster["kubectl --context kc get loops.coxswain.wattu.com -n aw-cox -o json"] = []byte(`{"items":[{"metadata":{"name":"cox-builder-1-t-1-1","namespace":"aw-cox",
 		"labels":{"agent-watch/task":"T-1","agent-watch/agent":"cox-builder-1"}},
@@ -451,10 +460,11 @@ func TestDispatcherSettings(t *testing.T) {
 // a resumed Loop needs two passes (pause, then unblock), and a failed pod list a broken cluster.
 func TestPrintRemoteReport(t *testing.T) {
 	var b bytes.Buffer
-	printReport(&b, watch.Report{Resumed: []string{"T-4 cox-builder-1-t-4-1"},
+	printReport(&b, watch.Report{Resumed: []string{"T-4 cox-builder-1-t-4-1"}, Retried: []string{"T-5 cox-builder-1-t-5-2 VerifyInfraFailed"},
 		NotDispatched: map[string]string{"restarts": "pods is forbidden", "branches": "git push: denied", "loop x-1": "forbidden", "T-2": "no template"}})
 	for _, want := range []string{
 		"T-4: resumed its paused Loop cox-builder-1-t-4-1",
+		"T-5: retried after an infrastructure failure (VerifyInfraFailed), as Loop cox-builder-1-t-5-2",
 		"couldn't read remote agents' restarts: pods is forbidden",
 		"couldn't clean up finished tasks' branches: git push: denied",
 		"couldn't delete old Loop x-1: forbidden",
