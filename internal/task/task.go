@@ -716,6 +716,20 @@ func (b *Board) Unblock(by, id string) (*Task, error) {
 		if to == "" {
 			to = New
 		}
+		// D188: a qa-failed task blocked to wait for its bugs goes back to qa if they were all
+		// resolved meanwhile: settleParent only moves a task that's in qa-failed.
+		if to == QAFailed && len(t.Bugs) > 0 {
+			all := true
+			for _, id := range t.Bugs {
+				if bug, err := b.read(id); err != nil || !resolved(bug.State) {
+					all = false
+					break
+				}
+			}
+			if all {
+				to = InQA
+			}
+		}
 		t.BlockedFrom = ""
 		b.record(t, by, to, "unblock")
 		return nil

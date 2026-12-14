@@ -3748,3 +3748,9 @@ The gap: when a remote task's Loop fails, D118 blocks the task. When the human u
 - **Why.** T-217, unblocked for a third review, waited for a Loop slot (3/3 active), but `aw queue` said "nothing queued". It listed only assigned and changes-requested tasks, so neither a review Loop's wait (D179) nor a merge's, including D183's "after_merge_check running", ever showed.
 - **D187.** After the queue, `aw queue` and `:queue` list, unnumbered ("-"), every in-review or approved task the watcher has a wait reason for. An in-progress task's wait still isn't shown (D167). `QueueRow.Pos()` renders the position.
 - **Tests:** TestQueueWaitingOutside (an in-review and an approved task shown after the queue; in-progress and local tasks not; the TUI snapshot the same). **Mutants caught:** every wait shown; none shown; 0 instead of "-"; approved tasks left out.
+
+## Cycle 88: unblocking a task whose bugs are fixed returns it to qa (D188)
+
+- **Why.** pixme's orchestrator blocked T-221 after qa failed it, to wait for its bug T-223. `settleParent` only moves a parent back to in-qa while the parent is in qa-failed, so T-223 being fixed would leave T-221 blocked. Unblocking it would put it in qa-failed with nothing left to move it.
+- **D188.** `Unblock` into qa-failed checks the task's bugs. If there are any and all are resolved, it goes to in-qa. The history note stays "unblock" (D186 reads it).
+- **Tests:** TestUnblockAfterBugs (one bug open: qa-failed; all resolved: in-qa; no bugs: qa-failed). **Mutants caught:** never to in-qa; an open bug treated as resolved; no bugs treated as all resolved (caught only once that case was added).

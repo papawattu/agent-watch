@@ -381,6 +381,48 @@ func TestBugResolvedBeforeParentFails(t *testing.T) {
 	}
 }
 
+// D188: a qa-failed task blocked to wait for its bug returns to qa on unblock once the bug is
+// resolved, and to qa-failed while it isn't.
+func TestUnblockAfterBugs(t *testing.T) {
+	b := newBoard(t)
+	p := mustNew(t, b, "feature")
+	b.Assign("o", p.ID, "builder-1", "")
+	for _, k := range []string{"review-request", "approved", "merged"} {
+		mail(t, b, "x", p.ID, k)
+	}
+	bug, _ := b.Report("qa", p.ID, Task{Title: "broken spec"})
+	bug2, _ := b.Report("qa", p.ID, Task{Title: "typo"})
+	mail(t, b, "qa", p.ID, "qa-failed")
+	if _, err := b.Block("orchestrator", p.ID, "waits for the bugs"); err != nil {
+		t.Fatal(err)
+	}
+	b.Close("o", bug.ID, "")
+	if s := state(t, b, p.ID); s != Blocked {
+		t.Fatalf("still blocked until unblocked: %s", s)
+	}
+	b.Unblock("o", p.ID)
+	if s := state(t, b, p.ID); s != QAFailed {
+		t.Fatalf("one bug open: %s", s)
+	}
+	b.Block("orchestrator", p.ID, "waits")
+	b.Close("o", bug2.ID, "")
+	b.Unblock("o", p.ID)
+	if s := state(t, b, p.ID); s != InQA {
+		t.Fatalf("all resolved: %s", s)
+	}
+	// No bugs filed: nothing says it's fixed, so it stays qa-failed.
+	q := mustNew(t, b, "other")
+	b.Assign("o", q.ID, "builder-1", "")
+	for _, k := range []string{"review-request", "approved", "merged", "qa-failed"} {
+		mail(t, b, "x", q.ID, k)
+	}
+	b.Block("o", q.ID, "x")
+	b.Unblock("o", q.ID)
+	if s := state(t, b, q.ID); s != QAFailed {
+		t.Fatalf("no bugs: %s", s)
+	}
+}
+
 // K4: commands and mail on one task at once never corrupt it or lose a history entry.
 func TestConcurrentUpdates(t *testing.T) {
 	b := newBoard(t)
