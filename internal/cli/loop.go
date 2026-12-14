@@ -64,7 +64,21 @@ func findLoop(c *coxswain.Client, ref string) (ns, name string, err error) {
 		if err := coxswain.ValidName(ns); err != nil {
 			return "", "", fmt.Errorf("namespace: %w", err)
 		}
-		return ns, name, nil
+		if c.Selector == "" {
+			return ns, name, nil
+		}
+		ls, err := c.List()
+		if err != nil {
+			return "", "", err
+		}
+		// D158: with a selector, a qualified ref must name a Loop the selector lists, so one
+		// project can't act on another's Loops in a shared namespace.
+		for _, l := range ls {
+			if l.Namespace == ns && l.Name == name {
+				return ns, name, nil
+			}
+		}
+		return "", "", fmt.Errorf("loop %q is not one of this project's Loops (selector %s)", ns+"/"+name, c.Selector)
 	}
 	ls, err := c.List()
 	if err != nil {
@@ -78,6 +92,9 @@ func findLoop(c *coxswain.Client, ref string) (ns, name string, err error) {
 	}
 	switch len(found) {
 	case 0:
+		if c.Selector != "" {
+			return "", "", fmt.Errorf("no loop %q in %s (selector %s)", name, c.Context, c.Selector)
+		}
 		return "", "", fmt.Errorf("no loop %q in %s", name, c.Context)
 	case 1:
 		return found[0], name, nil

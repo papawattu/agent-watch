@@ -116,6 +116,7 @@ The template `.aw/loops/<name>.yaml` is a Loop manifest with `{{.Goal}}`, `{{.Re
   - Local copies fetched for review are kept.
   - `aw loop purge` deletes these branches too, without waiting.
 - **Creating and approving:** aw creates Loops but never approves them (phase A, Principle 2).
+- **Acting on Loops (D158):** with a `[coxswain]` selector set, `aw loop` acts only on Loops the selector lists, by bare name or ns/name, so one project's agents can't approve or change another's Loops in a shared namespace.
 - **Deleting (D126):** aw deletes only its own Loops: ones labelled with this project and a remote agent. It deletes them only once they're finished, and only if a later round replaced them or their task is closed or gone.
   - The watcher waits `loop_retention` after a Loop's last activity, so its logs can still be read.
   - `aw loop purge` (human only) deletes the same Loops at once. With `--all`, it also deletes open tasks' finished latest rounds.

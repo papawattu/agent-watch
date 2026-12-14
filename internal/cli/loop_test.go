@@ -531,3 +531,65 @@ func TestLoopApproveCapability(t *testing.T) {
 		t.Fatalf("a refused action ran %q", e.ran[n:])
 	}
 }
+
+// coxSelEnv is coxEnv with a [coxswain] selector: the selector-scoped list is what the
+// client sees, so a qualified ref must name a Loop in it.
+func coxSelEnv(t *testing.T) *env {
+	e := coxEnv(t)
+	cfg := filepath.Join(e.root, ".aw", "aw.toml")
+	orig, _ := os.ReadFile(cfg)
+	os.WriteFile(cfg, append(orig, []byte(`selector = "team=aw"`+"\n")...), 0o644)
+	raw := e.cluster["kubectl --context kc get loops.coxswain.wattu.com -n samples -o json"]
+	sel := "kubectl --context kc get loops.coxswain.wattu.com -n samples -l team=aw -o json"
+	e.cluster[sel] = bytes.ReplaceAll(raw, []byte(`"name": "awaiting"`), []byte(`"name": "ours"`))
+	return e
+}
+
+// D158: with a [coxswain] selector set, aw loop acts only on Loops the selector lists — by
+// bare name or ns/name — so one project's agents can't act on another's Loops in a shared
+// namespace. Without a selector, a qualified ref passes through unchecked as before.
+func TestLoopSelectorScopesActions(t *testing.T) {
+	e := coxSelEnv(t)
+	path := filepath.Join(e.root, ".aw", "personas", "orchestrator.md")
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc := strings.Replace(string(raw), "capabilities: [task.manage, team.scale]", "capabilities: [task.manage, team.scale, loop.approve]", 1)
+	if doc == string(raw) {
+		t.Fatal("setup: the orchestrator persona's capabilities line moved")
+	}
+	if err := os.WriteFile(path, []byte(doc), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	n := len(e.ran)
+	// A qualified ref the selector doesn't list fails without running cox approve.
+	e.fails("orchestrator", "not one of this project's Loops", "loop", "approve", "other-ns/other-loop")
+	e.fails("orchestrator", "selector team=aw", "loop", "approve", "samples/awaiting")
+	for _, argv := range e.ran[n:] { // the refused refs only listed (the selector's list), ran no cox verb
+		if argv[0] != "kubectl" {
+			t.Fatalf("an unlisted ref ran %q", argv)
+		}
+	}
+	if len(e.ran) != n+2 { // one list per refused ref
+		t.Fatalf("unexpected runs: %q", e.ran[n:])
+	}
+	// A listed Loop still approves, by bare name and by ns/name.
+	e.run("orchestrator", "loop", "approve", "ours")
+	if got := strings.Join(e.ran[len(e.ran)-1], " "); got != "kubectl-cox --context kc -n samples approve ours" {
+		t.Fatalf("bare-name approve argv: %s", got)
+	}
+	e.run("orchestrator", "loop", "approve", "samples/ours")
+	if got := strings.Join(e.ran[len(e.ran)-1], " "); got != "kubectl-cox --context kc -n samples approve ours" {
+		t.Fatalf("qualified approve argv: %s", got)
+	}
+	// A bare name the selector lists nothing for names the selector.
+	e.fails("orchestrator", "no loop", "loop", "approve", "ghost")
+	e.fails("orchestrator", "selector team=aw", "loop", "approve", "ghost")
+	// Without a selector, a qualified ref still passes through unchecked (today's behaviour).
+	e = coxEnv(t)
+	e.run("", "loop", "approve", "samples/awaiting")
+	if got := strings.Join(e.ran[len(e.ran)-1], " "); got != "kubectl-cox --context kc -n samples approve awaiting" {
+		t.Fatalf("unscoped qualified approve argv: %s", got)
+	}
+}
