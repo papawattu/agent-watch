@@ -379,6 +379,28 @@ func TestBounceQueued(t *testing.T) {
 	if len(fx.sent("cox-builder-1")) != 0 {
 		t.Fatalf("nothing is typed for a remote agent, got %q", fx.sent("cox-builder-1"))
 	}
+	// The watcher's own mail is never answered and is read in both modes (D144); it is not
+	// queued and not flagged Replied.
+	if _, err := fx.store.Send(&mail.Message{From: mail.Watcher, To: []string{"cox-builder-1"}, Kind: "status", Task: "T-64",
+		Subject: "T-64: from the watcher", Body: "b\n"}); err != nil {
+		t.Fatal(err)
+	}
+	repliesBefore := len(fx.inbox("orchestrator")) // nothing else lands on the orchestrator
+	fx.clk.Add(time.Second)
+	fx.tick()
+	if got := len(fx.inbox("orchestrator")); got != repliesBefore {
+		t.Fatalf("a watcher message gets no reply, orchestrator inbox %d -> %d", repliesBefore, got)
+	}
+	// The watcher's own mail is read (not left unread or flagged Replied) in fold mode too.
+	unread2, err := fx.store.List("cox-builder-1", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range unread2 {
+		if e.Message.From == mail.Watcher {
+			t.Fatalf("a watcher message is read in both modes, got it unread: %+v", e.Message)
+		}
+	}
 }
 
 // D146: a plan waiting for approval is mailed to the human and to each local agent whose persona

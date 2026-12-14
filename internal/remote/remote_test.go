@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"agent-watch/internal/config"
 	"agent-watch/internal/coxswain"
@@ -1348,11 +1349,28 @@ func TestFoldMailCaps(t *testing.T) {
 	if strings.Contains(g, "big 0") {
 		t.Fatalf("the oldest should be dropped at the section cap:\n%s", g)
 	}
-	// Three bodies fit at the 8 KiB cap; each is cut at 2 KiB.
 	// Three bodies fit at the 8 KiB cap; each is cut at 2 KiB. The task body "Make --x work." and
 	// the section header "context" each have one x of their own.
 	if c := strings.Count(g, "x"); c != 3*foldMailBodyMax+2 {
 		t.Fatalf("want three bodies cut at 2 KiB plus the header and task x (%d), got %d", 3*foldMailBodyMax+2, c)
+	}
+}
+
+// D156 (acceptance 9): a body cut at 2 KiB is cut on a rune boundary, so the folded goal stays
+// valid UTF-8 even when the limit lands inside a multi-byte character.
+func TestFoldMailCapsUTF8(t *testing.T) {
+	f := setup(t, true)
+	f.task("Add a flag", "Make --x work.\n", "cox-builder-1")
+	// A body of 3-byte runes that crosses the 2 KiB body limit, so the cut lands mid-rune.
+	body := strings.Repeat("\u00e9\u00e9\u00e9", 1500) // 4500 bytes of multi-byte chars
+	f.mailTo("orchestrator", "", "multi-byte", body+"\n", "T-1")
+	res := f.d.Pass(nil)
+	if strings.Join(res.Dispatched, ",") != "T-1 cox-builder-1-t-1-1" {
+		t.Fatalf("pass: %+v", res)
+	}
+	g := f.goalOf("cox-builder-1-t-1-1")
+	if !utf8.ValidString(g) {
+		t.Fatalf("the folded goal is not valid UTF-8; the 2 KiB cut split a rune")
 	}
 }
 
@@ -1374,7 +1392,8 @@ func TestFoldMailClosedTask(t *testing.T) {
 	if un := f.unread("cox-builder-1"); len(un) != 0 {
 		t.Fatalf("a closed task's unread mail is read, got %+v", un)
 	}
-	// One status per sender (the orchestrator and the reviewer), not one per message.
+	// One status per sender (the orchestrator and the reviewer), not one per message: the
+	// orchestrator sent two messages and is still told only once.
 	var or, rv int
 	for _, m := range f.inbox("orchestrator", "status") {
 		if m.From == mail.Watcher && m.Task == "T-1" {
@@ -1387,6 +1406,6 @@ func TestFoldMailClosedTask(t *testing.T) {
 		}
 	}
 	if or != 1 || rv != 1 {
-		t.Fatalf("one status per sender, got orchestrator=%d reviewer=%d", or, rv)
+		t.Fatalf("one status per sender even with two messages, got orchestrator=%d reviewer=%d", or, rv)
 	}
 }

@@ -60,6 +60,7 @@ func (p *project) watcher(d Deps) *watch.Watcher {
 		w.Loops, w.LoopAlerts, w.LoopPoll = cx.List, p.Config.Coxswain.Alert, p.Config.Coxswain.Poll.D
 		if p.hasRemote() {
 			disp := p.dispatcher(cx, d.Now)
+			w.FoldMail = p.Config.Coxswain.FoldMail // D156: the watcher bounces remote-agent mail per fold_mail
 			w.Remote = func(ls []coxswain.Loop) watch.RemoteResult {
 				r := disp.Pass(ls)
 				return watch.RemoteResult{Dispatched: r.Dispatched, Moved: r.Moved, Deleted: r.Deleted, Redelivered: r.Redelivered,

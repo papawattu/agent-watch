@@ -1490,10 +1490,16 @@ func (w *Watcher) bounce(name string, r *Report) error {
 		if remoteReads[m.Kind] {
 			continue
 		}
+		if m.From == mail.Watcher { // never answer the watcher's own mail; it's read in both modes (D144)
+			if _, err := w.Store.Read(name, m.ID); err != nil {
+				return err
+			}
+			continue
+		}
 		if fold && e.Replied { // D156: already told the sender it's queued; the mail waits
 			continue
 		}
-		if m.From != mail.Watcher { // never answer the watcher's own mail
+		{
 			var body string
 			if fold {
 				body = fmt.Sprintf("%s is a remote agent: each task runs as a coxswain Loop, which runs once with one goal and "+
