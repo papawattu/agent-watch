@@ -3507,3 +3507,21 @@ The gap: when a remote task's Loop fails, D118 blocks the task. When the human u
 - TestTurns (capacity): waiting and older goes first; not waiting, stale or newer doesn't; ties by name; a start seen in the cluster counts but never lowers the record.
 - TestFairTurns (remote): acme waits for pixme; after pixme starts, acme starts and records it, so pixme is next; with nothing left waiting acme holds nobody back. TestDispatcherClusterSettings checks the record's path (cli).
 - **Mutants caught:** no yield; a start not recorded; always recorded as waiting; not wired; stale records counted; no tie-break; the record lowered.
+
+## Cycle 70: plan approval, aw's rules first, then the orchestrator (auto-loops A3, D170)
+
+- **Why.** D146 lets an orchestrator with `loop.approve` approve a remote builder's plan, but nothing stopped it approving a bad one. T-2's first plan would have replaced the repo's PLAN.md. Auto mode needs rules the orchestrator can't get past, and a way back to the human when it doesn't decide.
+- **D170 `[auto]`** in aw.toml: `approve = "human" | "orchestrator"` (default human, today's behaviour), `protect` (path globs added to the defaults PLAN.md, .github/**, go.mod, go.sum, **/*secret*, **/*credential*, .aw/**), `max_plan_bytes` (8 KiB) and `approve_wait` (30m).
+- **The rules** (`internal/auto`): the plan mentions no protected path, matched on whole path-like words (`**` spans directories, `*` doesn't); it isn't over `max_plan_bytes`; and today's Loop budget (D166's record, read only) isn't spent. The first broken rule is the reason.
+- **With approve = orchestrator**, when a plan awaits approval the watcher reads it (`cox plan`) and checks the rules.
+  - **Plan can't be read yet** (peek pod pending): nothing is mailed; it's tried again at the next poll.
+  - **A rule fails:** mailed to the human only, "plan stopped by a rule", naming it.
+  - **All rules pass:** mailed to the plan deciders only. If none of them has decided after `approve_wait`, the human gets "orchestrator hasn't decided", once.
+  - **A re-plan** starts over.
+- **`aw loop approve` run by an agent** re-checks the rules in every mode and refuses with the reason (reject is always allowed; the human is never checked). Reading the plan retries a pending peek pod as D160 does. In human mode this tightens D146: the coxswain team's orchestrator can no longer approve a plan touching PLAN.md or go.mod.
+
+### Tests
+- TestAutoApprove (config); TestCheckPlan (auto: T-2's plan, backticks, globs at any depth, whole paths only, `*` within a directory, size, budget).
+- TestAutoApproveRouting (watch: unreadable plan retried; clean plan to the orchestrator only; stopped plan to the human naming the rule; handed over after approve_wait, once; a re-plan back to the orchestrator).
+- TestLoopApproveRules (an agent refused, approve never run; reject allowed; the human not checked; a clean plan approved), TestWatcherAutoApprove (cli).
+- **Mutants caught:** `**` without depth; `*` across directories; prefix matching; budget ignored; size ignored; a peek error mailed; the human mailed too; escalated twice; escalated early; no re-check; the reason ignored; no default protect list.

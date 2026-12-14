@@ -541,3 +541,78 @@ func TestWaitingFromStateFile(t *testing.T) {
 		t.Fatal("a damaged state file is an error")
 	}
 }
+
+// D170 (auto-loops A3): with approve = orchestrator, a plan that passes aw's rules goes to the
+// plan deciders only, and to the human once approve_wait passes with no decision. One a rule
+// stops goes to the human only, naming the rule. A plan that can't be read yet is tried again.
+func TestAutoApproveRouting(t *testing.T) {
+	fx := setup(t, "[team]\norchestrator = 1\n[auto]\napprove = \"orchestrator\"\n")
+	for _, a := range fx.w.Manager.Config.Agents {
+		if a.Name == "orchestrator" {
+			a.Persona.Capabilities = append(a.Persona.Capabilities, persona.LoopApprove)
+		}
+	}
+	c := &cluster{}
+	c.set("good", func(l *coxswain.Loop) { l.Phase = "Implementing" })
+	c.set("bad", func(l *coxswain.Loop) { l.Phase = "Implementing" })
+	fx.w.Loops, fx.w.LoopAlerts = c.list, []string{"approval"}
+	fx.w.Approve, fx.w.ApproveWait = "orchestrator", 30*time.Minute
+	peekErr := errors.New("plan peek pod did not run (phase=Pending)")
+	fx.w.CheckPlan = func(l coxswain.Loop) (string, error) {
+		if peekErr != nil {
+			return "", peekErr
+		}
+		if l.Name == "bad" {
+			return `the plan mentions protected path "PLAN.md"`, nil
+		}
+		return "", nil
+	}
+	count := func(box, subject string) int {
+		n := 0
+		for _, m := range fx.inbox(box) {
+			if strings.Contains(m.Subject, subject) {
+				n++
+			}
+		}
+		return n
+	}
+	fx.tick()
+	c.set("good", func(l *coxswain.Loop) { l.Phase = "AwaitingApproval"; l.PlanAttempt = 1 })
+	c.set("bad", func(l *coxswain.Loop) { l.Phase = "AwaitingApproval"; l.PlanAttempt = 1 })
+	fx.clk.t = fx.clk.t.Add(time.Minute)
+	fx.tick()
+	if n := count("human", "loop ") + count("orchestrator", "loop "); n != 0 {
+		t.Fatalf("an unreadable plan mails nobody yet: %d", n)
+	}
+	peekErr = nil
+	fx.clk.t = fx.clk.t.Add(time.Minute)
+	fx.tick()
+	if count("orchestrator", "loop good: awaiting approval") != 1 || count("human", "loop good") != 0 {
+		t.Fatalf("a clean plan goes to the orchestrator only: orch %d, human %d", count("orchestrator", "loop good"), count("human", "loop good"))
+	}
+	if count("orchestrator", "loop bad") != 0 || count("human", "loop bad: plan stopped by a rule") != 1 {
+		t.Fatalf("a stopped plan goes to the human only")
+	}
+	if ms := human(fx, "loop bad"); !strings.Contains(ms[0].Body, "PLAN.md") {
+		t.Fatalf("names the rule: %s", ms[0].Body)
+	}
+	fx.clk.t = fx.clk.t.Add(29 * time.Minute)
+	fx.tick()
+	if count("human", "loop good") != 0 {
+		t.Fatal("handed to the human early")
+	}
+	fx.clk.t = fx.clk.t.Add(2 * time.Minute)
+	fx.tick()
+	fx.clk.t = fx.clk.t.Add(time.Minute)
+	fx.tick()
+	if ms := human(fx, "loop good: orchestrator hasn't decided"); len(ms) != 1 || !strings.Contains(ms[0].Body, "aw loop approve") {
+		t.Fatalf("after approve_wait, once, to the human: %+v", ms)
+	}
+	// A new plan attempt starts again with the orchestrator.
+	c.set("good", func(l *coxswain.Loop) { l.PlanAttempt = 2 })
+	fx.clk.t = fx.clk.t.Add(time.Minute)
+	fx.tick()
+	if count("orchestrator", "loop good: awaiting approval") != 2 {
+		t.Fatal("a re-plan goes to the orchestrator again")
+	}
+}

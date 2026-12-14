@@ -102,9 +102,23 @@ type Watcher struct {
 	LoopPoll   time.Duration
 	// Remote dispatches remote agents' tasks after each Loop poll (D109); nil = none.
 	Remote func(loops []coxswain.Loop) RemoteResult
+	// Approve is who decides on plans, from [auto] approve (D170): "orchestrator" checks each plan
+	// against aw's rules (CheckPlan: the first rule broken, or ""; an error is tried again next
+	// poll) and hands a passing one to the plan deciders, then to the human after ApproveWait.
+	Approve     string
+	ApproveWait time.Duration
+	CheckPlan   func(l coxswain.Loop) (string, error)
 	// FoldMail folds a remote agent's unread mail into its next Loop's goal (D156); nil = on,
 	// false = D144 only (one reply, then the message marked read).
 	FoldMail *bool
+}
+
+// approval is a plan the orchestrator has to decide on (D170): its event key, and when it was
+// handed over; Escalated once the human has been told it wasn't decided in time.
+type approval struct {
+	Key       string    `json:"key"`
+	At        time.Time `json:"at"`
+	Escalated bool      `json:"escalated,omitempty"`
 }
 
 // Alert is a stuck agent the watcher has told the human about (D53).
@@ -264,6 +278,9 @@ type state struct {
 	// outage already reported, and when Loops were last listed.
 	Loops     map[string][]string `json:"loops,omitempty"`
 	LoopsInit bool                `json:"loops_init,omitempty"`
+	// Approvals are plans handed to the orchestrator (D170), by Loop, until it decides or the
+	// human is told it hasn't.
+	Approvals map[string]approval `json:"approvals,omitempty"`
 	LoopsDown string              `json:"loops_down,omitempty"`
 	LoopsAt   time.Time           `json:"loops_at,omitempty"`
 	// Dispatch problems already mailed, "T-n: message" (D111).
@@ -1445,6 +1462,43 @@ func subjectLine(s string, n int) string {
 
 // planDeciders are the local agents whose persona may approve or reject a Loop's plan (D146).
 // A remote agent is left out: it reads no mail (D144).
+// approvalsDue hands to the human each plan the orchestrator hasn't decided on within
+// ApproveWait (D170), once, and forgets plans that were decided or replaced.
+func (w *Watcher) approvalsDue(st *state, ls []coxswain.Loop, now time.Time, r *Report) error {
+	byRef := map[string]coxswain.Loop{}
+	for _, l := range ls {
+		byRef[l.Namespace+"/"+l.Name] = l
+	}
+	for ref, a := range st.Approvals {
+		l, ok := byRef[ref]
+		key := ""
+		if ok {
+			for _, e := range loopEvents(l) {
+				if e.kind == "approval" {
+					key = e.key
+				}
+			}
+		}
+		if key != a.Key {
+			delete(st.Approvals, ref) // decided, re-planned or gone
+			continue
+		}
+		if a.Escalated || now.Sub(a.At) < w.ApproveWait {
+			continue
+		}
+		body := fmt.Sprintf("Loop %s\nGoal: %s\n\nThe orchestrator was given this plan %s ago and hasn't approved or rejected it.\n"+
+			"Read it with `aw loop plan %s`, then `aw loop approve %s` or `aw loop reject %s --reason ...`.\n", ref, l.Goal, ago(now.Sub(a.At)), ref, ref, ref)
+		if _, err := w.Store.Send(&mail.Message{From: mail.Watcher, To: []string{mail.Human}, Kind: "status",
+			Subject: subjectLine("loop "+l.Name+": orchestrator hasn't decided", 60), Body: body}); err != nil {
+			return fmt.Errorf("approval mail: %w", err)
+		}
+		a.Escalated = true
+		st.Approvals[ref] = a
+		r.LoopEvents = append(r.LoopEvents, ref+" approval-wait")
+	}
+	return nil
+}
+
 func (w *Watcher) planDeciders() []string {
 	var out []string
 	for _, a := range w.Manager.Config.Agents {
@@ -1496,17 +1550,39 @@ func (w *Watcher) watchLoops(st *state, now time.Time, r *Report) error {
 			if slices.Contains(st.Loops[ref], e.key) {
 				continue
 			}
-			st.Loops[ref] = append(st.Loops[ref], e.key)
 			if !st.LoopsInit || !alerts[e.kind] {
+				st.Loops[ref] = append(st.Loops[ref], e.key)
 				continue // the first pass and unwanted kinds are recorded, not mailed
 			}
 			body := "Loop " + ref + "\nGoal: " + l.Goal + "\n\n" + e.body
+			what := e.what
 			to := []string{mail.Human}
 			if e.kind == "approval" { // D146: an agent that may decide on a plan hears of it too
 				to = append(to, w.planDeciders()...)
 			}
+			if e.kind == "approval" && w.Approve == "orchestrator" { // D170: the rules, then the orchestrator
+				reason := ""
+				if w.CheckPlan != nil {
+					var err error
+					if reason, err = w.CheckPlan(l); err != nil {
+						continue // not recorded: tried again at the next poll
+					}
+				}
+				switch deciders := w.planDeciders(); {
+				case reason != "":
+					to, what = []string{mail.Human}, "plan stopped by a rule"
+					body = "Loop " + ref + "\nGoal: " + l.Goal + "\n\naw's rules kept this plan from the orchestrator: " + reason + ". Decide on it yourself.\n\n" + e.body
+				case len(deciders) > 0:
+					to = deciders
+					if st.Approvals == nil {
+						st.Approvals = map[string]approval{}
+					}
+					st.Approvals[ref] = approval{Key: e.key, At: now}
+				}
+			}
+			st.Loops[ref] = append(st.Loops[ref], e.key)
 			if _, err := w.Store.Send(&mail.Message{From: mail.Watcher, To: to, Kind: "status",
-				Subject: subjectLine("loop "+l.Name+": "+e.what, 60), Body: body}); err != nil {
+				Subject: subjectLine("loop "+l.Name+": "+what, 60), Body: body}); err != nil {
 				return fmt.Errorf("loop mail: %w", err)
 			}
 			r.LoopEvents = append(r.LoopEvents, ref+" "+e.kind)
@@ -1516,6 +1592,9 @@ func (w *Watcher) watchLoops(st *state, now time.Time, r *Report) error {
 		if !seen[ref] {
 			delete(st.Loops, ref) // a deleted Loop is forgotten
 		}
+	}
+	if err := w.approvalsDue(st, ls, now, r); err != nil {
+		return err
 	}
 	st.LoopsInit = true
 	return w.remote(st, ls, r)

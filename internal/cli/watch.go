@@ -72,6 +72,8 @@ func (p *project) watcher(d Deps) *watch.Watcher {
 	}
 	if cx, err := d.cox(p); err == nil { // D101
 		w.Loops, w.LoopAlerts, w.LoopPoll = cx.List, p.Config.Coxswain.Alert, p.Config.Coxswain.Poll.D
+		w.Approve, w.ApproveWait = p.Config.Auto.Approve, p.Config.Auto.ApproveWait.D // D170
+		w.CheckPlan = func(l coxswain.Loop) (string, error) { return p.checkPlan(cx, l) }
 		if p.Cluster.Loops.Endpoint != "" { // D161: every project's Loops count on the model
 			every := *cx
 			every.Selector = ""

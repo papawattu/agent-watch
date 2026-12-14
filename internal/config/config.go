@@ -135,6 +135,7 @@ type Coxswain struct {
 var LoopAlerts = []string{"approval", "failed", "paused", "delivered", "suspicious"}
 
 type Config struct {
+	Auto     Auto // [auto]: what aw does by itself with remote Loops (auto-loops)
 	Coxswain *Coxswain
 	Run      *Run
 	UI       UI
@@ -176,7 +177,23 @@ type file struct {
 	UI             UI                     `toml:"ui"`
 	Coxswain       *Coxswain              `toml:"coxswain"`
 	Run            *Run                   `toml:"run"`
+	Auto           Auto                   `toml:"auto"`
 }
+
+// Auto is [auto] in aw.toml (docs/specs/auto-loops.md).
+type Auto struct {
+	// Approve is who decides on a Loop's plan: "human" (the default) or "orchestrator", which
+	// may approve only a plan that passes aw's rules (A3, D170).
+	Approve string `toml:"approve"`
+	// Protect are path globs a plan the orchestrator approves mustn't mention; the project's are
+	// added to DefaultProtect.
+	Protect      []string `toml:"protect"`
+	MaxPlanBytes int      `toml:"max_plan_bytes"` // default 8 KiB
+	ApproveWait  Duration `toml:"approve_wait"`   // before the plan goes to the human; default 30m
+}
+
+// DefaultProtect are the paths a plan the orchestrator approves may never mention (D170).
+var DefaultProtect = []string{"PLAN.md", ".github/**", "go.mod", "go.sum", "**/*secret*", "**/*credential*", ".aw/**"}
 
 // Load reads and parses an aw.toml file.
 func Load(path string, personas map[string]*persona.Persona) (*Config, error) {
@@ -286,6 +303,23 @@ func Parse(data []byte, personas map[string]*persona.Persona) (*Config, error) {
 			x.FoldMail = &t
 		}
 	}
+	switch f.Auto.Approve { // D170
+	case "":
+		f.Auto.Approve = "human"
+	case "human", "orchestrator":
+	default:
+		return nil, fmt.Errorf("auto: approve must be human or orchestrator, got %q", f.Auto.Approve)
+	}
+	if f.Auto.MaxPlanBytes < 0 {
+		return nil, fmt.Errorf("auto: max_plan_bytes must not be negative")
+	}
+	if f.Auto.MaxPlanBytes == 0 {
+		f.Auto.MaxPlanBytes = 8192
+	}
+	if f.Auto.ApproveWait.D == 0 {
+		f.Auto.ApproveWait.D = 30 * time.Minute
+	}
+	f.Auto.Protect = append(slices.Clone(DefaultProtect), f.Auto.Protect...)
 	if f.UI.RefreshMS == 0 {
 		f.UI.RefreshMS = 1000
 	}
@@ -395,7 +429,7 @@ func Parse(data []byte, personas map[string]*persona.Persona) (*Config, error) {
 	if err != nil {
 		return nil, err
 	}
-	c := &Config{Settings: f.Settings, Prices: f.Prices, ContextWindows: f.ContextWindows, UI: f.UI, Coxswain: f.Coxswain,
+	c := &Config{Auto: f.Auto, Settings: f.Settings, Prices: f.Prices, ContextWindows: f.ContextWindows, UI: f.UI, Coxswain: f.Coxswain,
 		Endpoints: f.Endpoints, Pools: f.Pools, Run: run}
 	for _, a := range agents {
 		c.Agents = append(c.Agents, *a)

@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -411,6 +412,26 @@ func TestRunSettings(t *testing.T) {
 	} {
 		if _, err := Parse([]byte("[team]\norchestrator = 1\n"+bad), personas(t)); err == nil || !strings.Contains(err.Error(), mention) {
 			t.Fatalf("%q: want error mentioning %q, got %v", bad, mention, err)
+		}
+	}
+}
+
+// D170 (auto-loops A3): [auto] approve, with protected paths added to the defaults, a plan size
+// limit and how long the orchestrator has to decide.
+func TestAutoApprove(t *testing.T) {
+	c := parse(t, "[team]\norchestrator = 1\n")
+	if c.Auto.Approve != "human" || c.Auto.MaxPlanBytes != 8192 || c.Auto.ApproveWait.D != 30*time.Minute ||
+		!slices.Contains(c.Auto.Protect, "PLAN.md") || !slices.Contains(c.Auto.Protect, ".aw/**") {
+		t.Fatalf("defaults: %+v", c.Auto)
+	}
+	c = parse(t, "[team]\norchestrator = 1\n[auto]\napprove = \"orchestrator\"\nprotect = [\"deploy/**\"]\nmax_plan_bytes = 4096\napprove_wait = \"10m\"\n")
+	if c.Auto.Approve != "orchestrator" || c.Auto.MaxPlanBytes != 4096 || c.Auto.ApproveWait.D != 10*time.Minute ||
+		!slices.Contains(c.Auto.Protect, "deploy/**") || !slices.Contains(c.Auto.Protect, "go.mod") {
+		t.Fatalf("set: %+v", c.Auto)
+	}
+	for _, bad := range []string{"approve = \"robot\"", "max_plan_bytes = -1"} {
+		if _, err := Parse([]byte("[team]\norchestrator = 1\n[auto]\n"+bad+"\n"), personas(t)); err == nil {
+			t.Fatalf("accepted %s", bad)
 		}
 	}
 }

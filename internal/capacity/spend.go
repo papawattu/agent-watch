@@ -67,3 +67,22 @@ func Tokens(n int64) string {
 	}
 	return fmt.Sprint(n)
 }
+
+// SpentToday reads today's Loop tokens from the record at path without changing it (D170).
+func SpentToday(path string, now time.Time) (int64, error) {
+	raw, err := os.ReadFile(path)
+	if os.IsNotExist(err) {
+		return 0, nil
+	} else if err != nil {
+		return 0, err
+	}
+	var s spent
+	if json.Unmarshal(raw, &s) != nil || s.Day != now.UTC().Format(time.DateOnly) {
+		return 0, nil
+	}
+	var total int64
+	for _, n := range s.Loops {
+		total += n
+	}
+	return total, nil
+}

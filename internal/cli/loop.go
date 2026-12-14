@@ -6,12 +6,15 @@ import (
 	"fmt"
 	"io"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"text/tabwriter"
 	"time"
 
 	"github.com/spf13/cobra"
 
+	"agent-watch/internal/auto"
+	"agent-watch/internal/capacity"
 	"agent-watch/internal/coxswain"
 	"agent-watch/internal/persona"
 )
@@ -230,6 +233,11 @@ func loopCmd(d Deps) *cobra.Command {
 			if err := planDecision("approve"); err != nil {
 				return err
 			}
+			if d.Getenv("AW_AGENT") != "" { // D170: an agent can't approve past aw's rules
+				if err := d.rulesAllow(client, args[0]); err != nil {
+					return err
+				}
+			}
 			return d.planPassThrough(cmd, client, args[0], "approve")
 		},
 	}
@@ -402,3 +410,53 @@ spec:
       - go build ./...
       - go test ./...
 `
+
+// rulesAllow refuses an agent's approve of a plan that breaks aw's rules (D170), naming the rule.
+func (d Deps) rulesAllow(client func() (*coxswain.Client, error), ref string) error {
+	p, err := d.load()
+	if err != nil {
+		return err
+	}
+	cx, err := client()
+	if err != nil {
+		return err
+	}
+	ns, name, err := findLoop(cx, ref)
+	if err != nil {
+		return err
+	}
+	sleep := d.Sleep
+	if sleep == nil {
+		sleep = time.Sleep
+	}
+	var reason string
+	for try := 1; ; try++ { // D160: the plan is read by the same peek pod, which may be pending
+		if reason, err = p.checkPlan(cx, coxswain.Loop{Namespace: ns, Name: name}); err == nil || !strings.Contains(err.Error(), peekPending) || try == peekTries {
+			break
+		}
+		sleep(peekInterval)
+	}
+	if err != nil {
+		return fmt.Errorf("aw loop approve: couldn't read the plan to check it against aw's rules: %w", err)
+	}
+	if reason != "" {
+		return fmt.Errorf("aw loop approve: refused: %s. Reject it with the reason, or leave it for the human", reason)
+	}
+	return nil
+}
+
+// checkPlan reads a Loop's plan and returns the first of aw's rules it breaks, or "" (D170).
+func (p *project) checkPlan(cx *coxswain.Client, l coxswain.Loop) (string, error) {
+	out, err := cx.Cox(l.Namespace, "plan", l.Name)
+	if err != nil {
+		return "", err
+	}
+	a := p.Config.Auto
+	r := auto.Rules{Protect: a.Protect, MaxPlanBytes: a.MaxPlanBytes, TokensPerDay: p.Cluster.Loops.TokensPerDay}
+	if r.TokensPerDay > 0 && p.stateDir != "" {
+		if r.Spent, err = capacity.SpentToday(filepath.Join(p.stateDir, "loop-tokens.json"), time.Now()); err != nil {
+			return "", err
+		}
+	}
+	return r.Check(string(out)), nil
+}

@@ -775,3 +775,53 @@ func TestWatcherClusterSettings(t *testing.T) {
 		t.Fatalf("lists every project's Loops: %q %v", argvs, err)
 	}
 }
+
+// D170 (auto-loops A3): an agent's approve is re-checked against aw's rules and refused with the
+// rule's reason; the human's isn't. A plan that can't be read refuses an agent's approve too.
+func TestLoopApproveRules(t *testing.T) {
+	e := coxEnv(t)
+	path := filepath.Join(e.root, ".aw", "personas", "orchestrator.md")
+	raw, _ := os.ReadFile(path)
+	os.WriteFile(path, []byte(strings.Replace(string(raw), "capabilities: [task.manage, team.scale]", "capabilities: [task.manage, team.scale, loop.approve]", 1)), 0o644)
+	plan := "kubectl-cox --context kc -n samples plan awaiting"
+	e.cluster[plan] = []byte("1. Replace PLAN.md with this plan.\n")
+	n := len(e.ran)
+	e.fails("orchestrator", `protected path "PLAN.md"`, "loop", "approve", "awaiting")
+	for _, argv := range e.ran[n:] {
+		if strings.Contains(strings.Join(argv, " "), " approve ") {
+			t.Fatalf("a refused approve ran: %q", argv)
+		}
+	}
+	e.run("orchestrator", "loop", "reject", "awaiting", "--reason", "don't touch PLAN.md") // rejecting is always allowed
+	e.run("", "loop", "approve", "awaiting")                                               // the human decides for themselves
+	if got := strings.Join(e.ran[len(e.ran)-1], " "); got != "kubectl-cox --context kc -n samples approve awaiting" {
+		t.Fatalf("the human's approve: %s", got)
+	}
+	e.cluster[plan] = []byte("1. Edit internal/cli/queue.go.\n")
+	e.run("orchestrator", "loop", "approve", "awaiting")
+	if got := strings.Join(e.ran[len(e.ran)-1], " "); got != "kubectl-cox --context kc -n samples approve awaiting" {
+		t.Fatalf("a clean plan: %s", got)
+	}
+}
+
+// D170: [auto] approve and approve_wait reach the watcher, whose plan check reads the plan with
+// cox and applies the rules.
+func TestWatcherAutoApprove(t *testing.T) {
+	e := coxEnv(t)
+	cfg := filepath.Join(e.root, ".aw", "aw.toml")
+	orig, _ := os.ReadFile(cfg)
+	os.WriteFile(cfg, append([]byte("[auto]\napprove = \"orchestrator\"\napprove_wait = \"20m\"\n"), orig...), 0o644)
+	e.cluster["kubectl-cox --context kc -n samples plan awaiting"] = []byte("edit go.sum\n")
+	d := e.deps("", &bytes.Buffer{}, &bytes.Buffer{}, "")
+	p, err := d.load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := p.watcher(d)
+	if w.Approve != "orchestrator" || w.ApproveWait != 20*time.Minute || w.CheckPlan == nil {
+		t.Fatalf("watcher: %q %s", w.Approve, w.ApproveWait)
+	}
+	if why, err := w.CheckPlan(coxswain.Loop{Namespace: "samples", Name: "awaiting"}); err != nil || !strings.Contains(why, "go.sum") {
+		t.Fatalf("check: %q %v", why, err)
+	}
+}
