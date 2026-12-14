@@ -1499,29 +1499,27 @@ func (w *Watcher) bounce(name string, r *Report) error {
 		if fold && e.Replied { // D156: already told the sender it's queued; the mail waits
 			continue
 		}
-		{
-			var body string
-			if fold {
-				body = fmt.Sprintf("%s is a remote agent: each task runs as a coxswain Loop, which runs once with one goal and "+
-					"can't read mail mid-run, so this is queued to be added to the goal of its next Loop (the task's next round, "+
-					"or its next task). To change the running Loop now, amend the task or request changes on its PR. "+
-					"To see what it's doing, read its Loop: aw loop list, then aw loop plan or aw loop logs.\n", name)
-			} else {
-				about := "the task"
-				if m.Task != "" {
-					about = m.Task
-				}
-				body = fmt.Sprintf("%s is a remote agent: each task runs as a coxswain Loop, with no session to read mail, "+
-					"so it won't see this message or answer it.\n\n"+
-					"What reaches it: the task's text, when its next Loop starts; and the newest changes-requested review of "+
-					"the task, added to the goal of its next round. To change what it does, update %s or request changes on its PR. "+
-					"To see what it's doing, read its Loop: aw loop list, then aw loop plan or aw loop logs.\n", name, about)
+		var body string
+		if fold {
+			body = fmt.Sprintf("%s is a remote agent: each task runs as a coxswain Loop, which runs once with one goal and "+
+				"can't read mail mid-run, so this is queued to be added to the goal of its next Loop (the task's next round, "+
+				"or its next task). To change the running Loop now, amend the task or request changes on its PR. "+
+				"To see what it's doing, read its Loop: aw loop list, then aw loop plan or aw loop logs.\n", name)
+		} else {
+			about := "the task"
+			if m.Task != "" {
+				about = m.Task
 			}
-			if _, err := w.Store.Send(&mail.Message{From: mail.Watcher, To: []string{m.From}, Kind: "status", Task: m.Task,
-				Subject: subjectLine("Re: "+strings.TrimPrefix(m.Subject, "Re: "), 60), InReplyTo: m.ID,
-				References: append(append([]string{}, m.References...), m.ID), Body: body}); err != nil {
-				return fmt.Errorf("telling %s that %s can't read mail: %w", m.From, name, err)
-			}
+			body = fmt.Sprintf("%s is a remote agent: each task runs as a coxswain Loop, with no session to read mail, "+
+				"so it won't see this message or answer it.\n\n"+
+				"What reaches it: the task's text, when its next Loop starts; and the newest changes-requested review of "+
+				"the task, added to the goal of its next round. To change what it does, update %s or request changes on its PR. "+
+				"To see what it's doing, read its Loop: aw loop list, then aw loop plan or aw loop logs.\n", name, about)
+		}
+		if _, err := w.Store.Send(&mail.Message{From: mail.Watcher, To: []string{m.From}, Kind: "status", Task: m.Task,
+			Subject: subjectLine("Re: "+strings.TrimPrefix(m.Subject, "Re: "), 60), InReplyTo: m.ID,
+			References: append(append([]string{}, m.References...), m.ID), Body: body}); err != nil {
+			return fmt.Errorf("telling %s that %s can't read mail: %w", m.From, name, err)
 		}
 		if fold {
 			if _, err := w.Store.SetFlag(name, m.ID, 'R', true); err != nil { // D156: answered, but left unread to fold in

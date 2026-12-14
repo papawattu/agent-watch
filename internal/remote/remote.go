@@ -805,11 +805,12 @@ func renderFolded(msgs []*mail.Message) (string, []string) {
 	for i := range msgs {
 		m := msgs[i]
 		body := m.Body
-		if len(body) > foldMailBodyMax {
-			body = body[:foldMailBodyMax]
-			for len(body) > 0 && !utf8.RuneStart(body[len(body)-1]) { // D156: cut on a rune boundary, not mid-codepoint
-				body = body[:len(body)-1]
+		if len(body) > foldMailBodyMax { // D156: cut on a rune boundary, not mid-codepoint
+			cut := foldMailBodyMax
+			for cut > 0 && !utf8.RuneStart(body[cut]) {
+				cut--
 			}
+			body = body[:cut]
 		}
 		blocks = append(blocks, fmt.Sprintf("--- %s, %s: \"%s\" ---\n%s\n", m.From, m.Date.UTC().Format("2006-01-02 15:04 UTC"), subjectLine(m.Subject, 60), body))
 		ids = append(ids, m.ID)

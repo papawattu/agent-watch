@@ -1356,21 +1356,40 @@ func TestFoldMailCaps(t *testing.T) {
 	}
 }
 
-// D156 (acceptance 9): a body cut at 2 KiB is cut on a rune boundary, so the folded goal stays
-// valid UTF-8 even when the limit lands inside a multi-byte character.
+// D156 (acceptance 9): a body cut at 2 KiB is cut on a rune boundary, so renderFolded keeps the
+// section valid UTF-8 even when the limit lands inside a multi-byte character.
 func TestFoldMailCapsUTF8(t *testing.T) {
-	f := setup(t, true)
-	f.task("Add a flag", "Make --x work.\n", "cox-builder-1")
-	// A body of 3-byte runes that crosses the 2 KiB body limit, so the cut lands mid-rune.
-	body := strings.Repeat("\u00e9\u00e9\u00e9", 1500) // 4500 bytes of multi-byte chars
-	f.mailTo("orchestrator", "", "multi-byte", body+"\n", "T-1")
-	res := f.d.Pass(nil)
-	if strings.Join(res.Dispatched, ",") != "T-1 cox-builder-1-t-1-1" {
-		t.Fatalf("pass: %+v", res)
-	}
-	g := f.goalOf("cox-builder-1-t-1-1")
-	if !utf8.ValidString(g) {
-		t.Fatalf("the folded goal is not valid UTF-8; the 2 KiB cut split a rune")
+	// "€" is 3 bytes, so pad 0, 1, 2 put the 2 KiB cut at every offset inside a character. The
+	// check must be on renderFolded directly: round-tripping the section through a JSON manifest
+	// would mask a split rune, because encoding/json replaces invalid UTF-8 with U+FFFD.
+	mailMsg := &mail.Message{From: "orchestrator", Subject: "multi-byte", Date: time.Unix(1, 0)}
+	for _, pad := range []int{0, 1, 2} {
+		body := strings.Repeat("a", pad) + strings.Repeat("\u20ac", 1000)
+		mailMsg.Body = body
+		section, ids := renderFolded([]*mail.Message{mailMsg})
+		if !utf8.ValidString(section) {
+			t.Fatalf("pad %d: section is not valid UTF-8; the 2 KiB cut split a rune", pad)
+		}
+		if len(ids) != 1 {
+			t.Fatalf("pad %d: want one folded message, got %+v", pad, ids)
+		}
+		// The body is the block between the "--- … ---" header line and its trailing newline.
+		lines := strings.SplitAfter(section, "\n")
+		start := -1
+		for i, ln := range lines {
+			if strings.HasPrefix(ln, "--- ") {
+				start = i + 1
+				break
+			}
+		}
+		if start < 0 || start >= len(lines) {
+			t.Fatalf("pad %d: no body in section:\n%s", pad, section)
+		}
+		kept := strings.TrimSuffix(lines[start], "\n")
+		if len(kept) > foldMailBodyMax || len(kept) < foldMailBodyMax-3 {
+			t.Fatalf("pad %d: body cut outside the rune boundary, want in [%d, %d] bytes, got %d",
+				pad, foldMailBodyMax-3, foldMailBodyMax, len(kept))
+		}
 	}
 }
 
