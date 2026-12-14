@@ -3460,3 +3460,12 @@ The gap: when a remote task's Loop fails, D118 blocks the task. When the human u
 - TestModelGate (a busy local agent fills the group; another project's planning Loop fills it; once it's Verifying one task starts, and that start fills the group for the second), TestModelGateOff (remote).
 - TestDispatcherClusterSettings (the Loop endpoint and groups reach the dispatcher, and every project's Loops are listed), TestOtherProjectsBusy (the model ledger counts the project's own busy agents and the other projects') (cli).
 - **Mutants caught:** a start not counted; Verifying counted; the model gate off; listing with no gate; own busy agents ignored; others ignored. Not tested: freeing a replaced stuck Loop's model slot (it mirrors D159's freed, which is tested).
+
+## Cycle 65: the queue goes by priority, then the oldest assignment (auto-loops A2, D165)
+
+- **Why.** The dispatcher took tasks in ID order, so once gates (D159, D164) left room for fewer Loops than tasks waiting, an old low-priority task beat a new urgent one.
+- **D165.** Each pass, the dispatcher orders the tasks by priority (D163's `Rank`: urgent, normal, low), then by when each was last assigned (its last move to assigned), then by ID. A task never assigned goes last. Every gate then fills in that order.
+
+### Tests
+- TestQueueOrder (remote): four tasks with one slot per pass dispatch urgent first, then the earlier-assigned normal one (assigned before a lower ID), then the other normal, then low.
+- **Mutants caught:** priority ignored; assignment time ignored; no ordering.

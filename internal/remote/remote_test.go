@@ -1603,3 +1603,42 @@ func TestModelGateOff(t *testing.T) {
 		t.Fatalf("pass: %+v", res)
 	}
 }
+
+// D165 (auto-loops A2): when gates leave room for fewer Loops than tasks wait, the queue goes by
+// priority, then the oldest assignment, not by task ID.
+func TestQueueOrder(t *testing.T) {
+	f := setup(t, true)
+	f.d.MaxActive = 1
+	f.d.Config.Coxswain.MaxLoops = 5
+	f.d.AllLoops = func() ([]coxswain.Loop, error) { return nil, nil }
+	for _, title := range []string{"Old normal", "Low", "New normal", "Urgent"} {
+		if _, err := f.d.Tasks.New(task.Human, task.Task{Title: title}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, id := range []string{"T-3", "T-1", "T-2", "T-4"} { // T-3 assigned before T-1
+		if _, err := f.d.Tasks.Assign(task.Human, id, "cox-builder-1", "reviewer"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	setPri := func(id, p string) {
+		if _, err := f.d.Tasks.SetPriority(task.Human, id, p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	setPri("T-2", task.Low)
+	setPri("T-4", task.Urgent)
+	if res := f.d.Pass(nil); strings.Join(res.Dispatched, ",") != "T-4 cox-builder-1-t-4-1" {
+		t.Fatalf("urgent first: %+v", res)
+	}
+	// AllLoops lists none, so each pass has room for one more.
+	if res := f.d.Pass(nil); strings.Join(res.Dispatched, ",") != "T-3 cox-builder-1-t-3-1" {
+		t.Fatalf("then the oldest assignment: %+v", res)
+	}
+	if res := f.d.Pass(nil); strings.Join(res.Dispatched, ",") != "T-1 cox-builder-1-t-1-1" {
+		t.Fatalf("then the next oldest normal: %+v", res)
+	}
+	if res := f.d.Pass(nil); strings.Join(res.Dispatched, ",") != "T-2 cox-builder-1-t-2-1" {
+		t.Fatalf("low last: %+v", res)
+	}
+}

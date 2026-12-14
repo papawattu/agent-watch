@@ -106,6 +106,30 @@ func autoRetried(t *task.Task) (time.Time, bool) {
 	return time.Time{}, false
 }
 
+// queue orders tasks the way the dispatcher takes them (D165): by priority, then the oldest
+// assignment (the last move to assigned; a task never assigned goes last), then ID.
+func queue(tasks []*task.Task) {
+	assigned := func(t *task.Task) time.Time {
+		for i := len(t.History) - 1; i >= 0; i-- {
+			if t.History[i].To == task.Assigned {
+				return t.History[i].At
+			}
+		}
+		return time.Time{}
+	}
+	sort.SliceStable(tasks, func(i, j int) bool {
+		a, b := tasks[i], tasks[j]
+		if a.Rank() != b.Rank() {
+			return a.Rank() < b.Rank()
+		}
+		ta, tb := assigned(a), assigned(b)
+		if ta.IsZero() != tb.IsZero() {
+			return tb.IsZero()
+		}
+		return ta.Before(tb)
+	})
+}
+
 func finished(phase string) bool { return phase == "Succeeded" || phase == "Failed" }
 
 // running reports whether a Loop in this phase holds a sandbox slot (D159): a paused Loop doesn't.
@@ -202,6 +226,7 @@ func (d *Dispatcher) Pass(loops []coxswain.Loop) Result {
 		res.Problems["tasks"] = err.Error()
 		return res
 	}
+	queue(tasks)
 	for _, t := range tasks {
 		a, ok := d.Config.Agent(t.Owner)
 		if !ok || !a.Remote() {
