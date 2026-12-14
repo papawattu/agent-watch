@@ -3736,3 +3736,9 @@ The gap: when a remote task's Loop fails, D118 blocks the task. When the human u
 - **D185.** The review check is now `cat .aw-review.json && echo && grep … | sed …`. It prints the first `"verdict"` value again on a last line, `AW-VERDICT <verdict>`, and still fails with no file. `parseVerdict` prefers a whole JSON verdict. If there isn't one, it takes the last line's verdict, with what's left of the output (its end, where the findings are) as the review text, without coxswain's TRUNCATED marker. The goal also asks for a verdict file under 1 KB.
 - **Tests:** TestParseVerdict (the whole JSON wins; a cut-short output; an unknown verdict on the last line) and TestVerdictCheck (runs the check with sh: no file fails; the first verdict is printed last even when a finding has its own "verdict" key).
 - **Mutants caught:** a missing file passing; no whole-JSON preference; any verdict on the last line; the marker kept; the last `"verdict"` taken instead of the first (caught only once the finding had its own key); the old check.
+
+## Cycle 86: unblocking a review-blocked task reviews it again (D186)
+
+- **Why.** T-217 was blocked after two review Loops that aw couldn't read (D185). The block mail says "unblock it to review it again", but the dispatcher counted every review Loop on the branch, so an unblocked task would be blocked again on the next tick.
+- **D186.** Only review Loops created at or after the task's last unblock (from its history) count toward the two tries.
+- **Tests:** TestReviewLoopNoVerdict continues past the block: unblock, a third review starts, and its verdict approves. **Mutants caught:** all Loops counted; a Loop made at the unblock time not counted; unblocks never found (caught only once the test read the unblock time from the history itself).

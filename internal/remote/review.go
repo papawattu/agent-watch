@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"time"
 
 	"agent-watch/internal/config"
 	"agent-watch/internal/coxswain"
@@ -20,6 +21,16 @@ const verdictFile = ".aw-review.json"
 // leading "verdict" can be cut off (D185). A missing file still fails the check.
 const verdictCheck = "cat " + verdictFile + ` && echo && grep -o '"verdict"[[:space:]]*:[[:space:]]*"[A-Za-z-]*"' ` + verdictFile +
 	` | head -1 | sed 's/.*"\([A-Za-z-]*\)"$/` + verdictLine + `\1/'`
+
+// lastUnblock is when t was last unblocked; zero if never.
+func lastUnblock(t *task.Task) time.Time {
+	for i := len(t.History) - 1; i >= 0; i-- {
+		if t.History[i].Note == "unblock" {
+			return t.History[i].At
+		}
+	}
+	return time.Time{}
+}
 
 // verdictLine starts verdictCheck's last line.
 const verdictLine = "AW-VERDICT "
@@ -133,14 +144,16 @@ func (d *Dispatcher) reviews(loops []coxswain.Loop, tasks []*task.Task, active m
 			continue
 		}
 		// This branch's review Loops, and the highest round of any.
+		// D186: an unblock starts the count again, as the block mail says.
 		var mine []coxswain.Loop
 		n := d.recorded(a.Name, t.ID)
+		since := lastUnblock(t)
 		for _, l := range loops {
 			if l.Labels[coxswain.AgentLabel] != a.Name || l.Labels[TaskLabel] != t.ID {
 				continue
 			}
 			n = max(n, round(l.Name))
-			if l.Ref == t.Branch {
+			if l.Ref == t.Branch && !l.Created.Before(since) {
 				mine = append(mine, l)
 			}
 		}

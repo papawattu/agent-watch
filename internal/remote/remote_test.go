@@ -1982,6 +1982,21 @@ func TestReviewLoopNoVerdict(t *testing.T) {
 	if ms := f.inbox("orchestrator", "blocked"); len(ms) != 1 || !strings.Contains(ms[0].Body, "no verdict") {
 		t.Fatalf("mail: %+v", ms)
 	}
+	// D186: unblocking reviews it again, as the mail says: Loops before the unblock don't count.
+	if _, err := f.d.Tasks.Unblock("human", "T-1"); err != nil {
+		t.Fatal(err)
+	}
+	h := f.state("T-1").History
+	at := h[len(h)-1].At // the unblock
+	r1.Created, r2.Created = at.Add(-time.Hour), at.Add(-time.Minute)
+	if res := f.d.Pass([]coxswain.Loop{b1, r1, r2}); strings.Join(res.Dispatched, ",") != "T-1 cox-reviewer-t-1-3 review" {
+		t.Fatalf("after unblock: %+v %s", res, f.state("T-1").State)
+	}
+	r3 := verdict(active("cox-reviewer-t-1-3", "cox-reviewer", "T-1", ""), "{\"verdict\": \"approved\"}\n")
+	r3.Ref, r3.Created = br, at.Add(time.Second)
+	if f.d.Pass([]coxswain.Loop{b1, r1, r2, r3}); f.state("T-1").State != task.Approved {
+		t.Fatalf("approved after unblock: %s", f.state("T-1").State)
+	}
 }
 
 // D179: a review Loop waits for the cluster's limits like any Loop, and none starts without
