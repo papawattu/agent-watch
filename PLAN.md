@@ -275,6 +275,7 @@ aw mail read <id|latest>                 # print + mark seen
 aw mail send <to>[,<to>] -s "subject" [-m "body" | stdin]
 aw mail reply <id> [-m "body" | stdin]   # sets In-Reply-To, Re: subject
 aw mail thread <id>                      # whole conversation
+aw mail purge [--older-than 72h] [--keep-finished] [--dry-run]   # mark stale unread mail read (D169)
 aw mail wait [--timeout 10m]             # block until new mail (for scripted agents)
 aw mail send ... --kind <kind> --task <id>   # typed message, moves the task forward
 aw who                                   # agents, personas, status (so agents know who exists)

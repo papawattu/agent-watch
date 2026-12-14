@@ -43,6 +43,10 @@ aw peek builder-1     # print the last lines of its screen
 aw prompt builder-1 "run the tests"   # type a line into its session
 aw mail send orchestrator -s "New feature" -m "..."   # you are 'human'
 aw mail inbox
+aw mail purge         # mark stale unread mail read (nothing deleted): older than --older-than (72h; 7d;
+                      #   0 = off) or about a closed/accepted/rejected task (--keep-finished keeps those);
+                      #   your words to an agent go by age only; nothing under 1h. Yours by default;
+                      #   name agents (aw mail purge qa builder-2) or --all; --dry-run lists them
 aw task new -s "Login form" -m "Acceptance: ..."   # tasks live in .aw/tasks/T-<n>.md
 aw task assign T-1 builder-1 --reviewer reviewer   # also mails builder-1
 aw task list         # or: aw task show T-1, aw task mine (as an agent)
