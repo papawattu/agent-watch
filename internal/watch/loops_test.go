@@ -10,6 +10,7 @@ import (
 	"agent-watch/internal/coxswain"
 	"agent-watch/internal/mail"
 	"agent-watch/internal/persona"
+	"agent-watch/internal/task"
 )
 
 type cluster struct {
@@ -621,4 +622,117 @@ func TestAutoApproveRouting(t *testing.T) {
 	if count("orchestrator", "loop good: awaiting approval") != 2 {
 		t.Fatal("a re-plan goes to the orchestrator again")
 	}
+}
+
+// D176 (auto-loops A5): [auto] after_accept runs once per batch of newly accepted tasks, never
+// for tasks accepted before the watcher first looked, and not while one of the project's Loops
+// is running. A failure is mailed to the human once.
+func TestAfterAccept(t *testing.T) {
+	fx, c := loopFixture(t)
+	c.loops = nil
+	var tasks []*task.Task
+	fx.w.Tasks = func() ([]*task.Task, error) { return tasks, nil }
+	var runs int
+	var fail error
+	fx.w.AfterAccept = func() (string, error) { runs++; return "installed", fail }
+	tasks = []*task.Task{{ID: "T-1", State: task.Accepted}}
+	fx.tick()
+	if runs != 0 {
+		t.Fatal("ran for a task accepted before the watcher looked")
+	}
+	tasks = append(tasks, &task.Task{ID: "T-2", State: task.Accepted}, &task.Task{ID: "T-3", State: task.Accepted})
+	c.set("busy", func(l *coxswain.Loop) { l.Phase = "Implementing" })
+	fx.clk.t = fx.clk.t.Add(time.Minute)
+	if r := fx.tick(); runs != 0 || !strings.Contains(r.AfterAccept, "Loop") {
+		t.Fatalf("ran while a Loop is running: %d %q", runs, r.AfterAccept)
+	}
+	c.set("busy", func(l *coxswain.Loop) { l.Phase = "Succeeded" })
+	fx.clk.t = fx.clk.t.Add(time.Minute)
+	if r := fx.tick(); runs != 1 || !strings.Contains(r.AfterAccept, "T-2 T-3") {
+		t.Fatalf("one run for the batch: %d %q", runs, r.AfterAccept)
+	}
+	fx.clk.t = fx.clk.t.Add(time.Minute)
+	if fx.tick(); runs != 1 {
+		t.Fatal("ran again")
+	}
+	fail = errors.New("exit status 2")
+	tasks = append(tasks, &task.Task{ID: "T-4", State: task.Accepted})
+	fx.clk.t = fx.clk.t.Add(time.Minute)
+	fx.tick()
+	if ms := human(fx, "after_accept failed"); runs != 2 || len(ms) != 1 || !strings.Contains(ms[0].Body, "installed") {
+		t.Fatalf("failure: %d %+v", runs, ms)
+	}
+}
+
+// D177 (auto-loops A7): in auto mode the watcher keeps a log of the day's Loop work and mails
+// the human one digest when the local day turns: dispatched, delivered, merged, reverted,
+// failed, the day's Loop tokens, and what needs the human (blocked tasks). Loop event mail goes
+// to the orchestrator instead of the human, except a plan stopped by a rule.
+func TestDigest(t *testing.T) {
+	fx, c := loopFixture(t)
+	c.loops = nil
+	fx.w.Digest = true
+	fx.w.LoopMailTo = []string{"orchestrator"}
+	fx.w.DayTokens = func(day time.Time) (int64, error) { return 1_500_000, nil }
+	var tasks []*task.Task
+	fx.w.Tasks = func() ([]*task.Task, error) { return tasks, nil }
+	moves := []RemoteResult{
+		{Dispatched: []string{"T-1 cox-t-1-1"}},
+		{Moved: []string{"T-1 review-request", "T-2 merged abc123", "T-3 reverted, T-9 filed"}},
+	}
+	fx.w.Remote = func([]coxswain.Loop) RemoteResult {
+		if len(moves) == 0 {
+			return RemoteResult{}
+		}
+		m := moves[0]
+		moves = moves[1:]
+		return m
+	}
+	fx.tick()
+	c.set("l1", func(l *coxswain.Loop) { l.Phase = "Implementing" })
+	fx.clk.t = fx.clk.t.Add(time.Minute)
+	fx.tick()
+	c.set("l1", func(l *coxswain.Loop) {
+		l.Phase, l.FailedReason, l.FailedMessage, l.FailedAt = "Failed", "Error", "boom", fx.clk.t
+	})
+	fx.clk.t = fx.clk.t.Add(time.Minute)
+	fx.tick()
+	if ms := human(fx, "loop l1"); len(ms) != 0 {
+		t.Fatalf("Loop event mail went to the human in auto mode: %+v", ms)
+	}
+	if n := len(inbox(fx, "orchestrator", "loop l1")); n != 1 {
+		t.Fatalf("the orchestrator got %d Loop event mails", n)
+	}
+	if ms := human(fx, "digest"); len(ms) != 0 {
+		t.Fatal("a digest before the day turned")
+	}
+	tasks = []*task.Task{{ID: "T-3", Title: "Thing", State: task.Blocked}}
+	fx.clk.t = fx.clk.t.Add(24 * time.Hour)
+	fx.tick()
+	ms := human(fx, "digest")
+	if len(ms) != 1 {
+		t.Fatalf("digests: %d", len(ms))
+	}
+	for _, want := range []string{"Dispatched: T-1", "Delivered: T-1", "Merged: T-2", "Reverted: T-3", "Failed: ", "l1", "1.5M", "T-3 Thing (blocked)"} {
+		if !strings.Contains(ms[0].Body, want) {
+			t.Errorf("digest lacks %q:\n%s", want, ms[0].Body)
+		}
+	}
+	fx.clk.t = fx.clk.t.Add(time.Hour)
+	fx.tick()
+	fx.clk.t = fx.clk.t.Add(24 * time.Hour)
+	fx.tick()
+	if ms := human(fx, "digest"); len(ms) != 2 || !strings.Contains(ms[1].Body, "No Loop work") {
+		t.Fatalf("a quiet day still gets its digest: %d", len(ms))
+	}
+}
+
+func inbox(fx *fixture, box, about string) []*mail.Message {
+	var out []*mail.Message
+	for _, m := range fx.inbox(box) {
+		if strings.Contains(m.Subject, about) {
+			out = append(out, m)
+		}
+	}
+	return out
 }

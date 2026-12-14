@@ -199,6 +199,10 @@ type Auto struct {
 	AfterAccept     string `toml:"after_accept"`
 }
 
+// AutoOn reports whether the project runs in auto mode: the orchestrator approves plans or the
+// watcher merges by rules (D177).
+func (c *Config) AutoOn() bool { return c.Auto.Approve == "orchestrator" || c.Auto.Merge == "rules" }
+
 // AutoProblem is why the project can't run in auto mode as configured, or "" (D173): merging by
 // rules needs a real reviewer, a local agent whose persona may review. A remote placeholder
 // (such as agent-watch's) doesn't count until review Loops exist.

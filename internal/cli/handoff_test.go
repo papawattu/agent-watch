@@ -104,3 +104,12 @@ func TestPrintReportSwitch(t *testing.T) {
 		t.Fatalf("context wording: %q", out)
 	}
 }
+
+// D176: the watch line shows what after_accept did.
+func TestPrintReportAfterAccept(t *testing.T) {
+	var b bytes.Buffer
+	printReport(&b, watch.Report{AfterAccept: "after_accept ran for T-2 T-3"})
+	if !strings.Contains(b.String(), "after_accept ran for T-2 T-3") {
+		t.Fatalf("%q", b.String())
+	}
+}

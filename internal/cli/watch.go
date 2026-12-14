@@ -70,6 +70,16 @@ func (p *project) watcher(d Deps) *watch.Watcher {
 			w.EndpointSlots[name] = *ep.Slots
 		}
 	}
+	if p.Config.AutoOn() { // D177: the daily digest; Loop event mail to the managers
+		w.Digest, w.LoopMailTo = true, p.holders("task.manage")
+		if p.Cluster.Loops.TokensPerDay > 0 && p.stateDir != "" {
+			path := filepath.Join(p.stateDir, "loop-tokens.json")
+			w.DayTokens = func(day time.Time) (int64, error) { return capacity.SpentToday(path, day) }
+		}
+	}
+	if line := p.Config.Auto.AfterAccept; line != "" { // D176
+		w.AfterAccept = func() (string, error) { return runHook(p.Root, line) }
+	}
 	if cx, err := d.cox(p); err == nil { // D101
 		w.Loops, w.LoopAlerts, w.LoopPoll = cx.List, p.Config.Coxswain.Alert, p.Config.Coxswain.Poll.D
 		w.Approve, w.ApproveWait = p.Config.Auto.Approve, p.Config.Auto.ApproveWait.D // D170
@@ -190,6 +200,9 @@ func printReport(w io.Writer, r watch.Report) {
 	}
 	if r.LoopsDown != "" {
 		fmt.Fprintf(w, "coxswain unreachable: %s\n", r.LoopsDown)
+	}
+	if r.AfterAccept != "" {
+		fmt.Fprintln(w, r.AfterAccept)
 	}
 	for _, a := range sortedKeys(r.Synced) {
 		if v := r.Synced[a]; strings.HasPrefix(v, "skipped: ") {

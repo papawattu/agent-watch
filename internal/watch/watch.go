@@ -92,6 +92,7 @@ type Watcher struct {
 	// OtherBusy counts the other projects' busy local agents per endpoint (D162); nil = none.
 	OtherBusy func() map[string]int
 	loopsBusy int // Loops using the model at the last poll
+	ownLoops  int // this project's Loops still running at the last poll (D176)
 
 	// SyncQA fast-forwards qa worktrees (D90); nil = off.
 	SyncQA func() ([]agent.Sync, error)
@@ -107,6 +108,15 @@ type Watcher struct {
 	// poll) and hands a passing one to the plan deciders, then to the human after ApproveWait.
 	Approve     string
 	ApproveWait time.Duration
+	// Digest turns on the daily digest to the human (D177, auto mode). DayTokens reports the Loop
+	// tokens spent on a local day; nil = not shown.
+	Digest    bool
+	DayTokens func(day time.Time) (int64, error)
+	// LoopMailTo, if set, gets the Loop event mail the human would get (D177, auto mode); a plan
+	// stopped by a rule still goes to the human.
+	LoopMailTo []string
+	// AfterAccept runs [auto] after_accept (D176); nil = off. Its output goes in a failure mail.
+	AfterAccept func() (string, error)
 	CheckPlan   func(l coxswain.Loop) (string, error)
 	// FoldMail folds a remote agent's unread mail into its next Loop's goal (D156); nil = on,
 	// false = D144 only (one reply, then the message marked read).
@@ -191,6 +201,7 @@ var (
 
 // Report says what one Tick did.
 type Report struct {
+	AfterAccept     string              // what after_accept did or why it waits (D176)
 	LoopEvents      []string            // Loop events mailed this pass (D103)
 	Dispatched      []string            // "T-n loop-name" per task dispatched to a remote agent (D109)
 	RemoteMoved     []string            // "T-n <kind>" per task move sent as a remote agent (D117-D119)
@@ -278,6 +289,11 @@ type state struct {
 	// outage already reported, and when Loops were last listed.
 	Loops     map[string][]string `json:"loops,omitempty"`
 	LoopsInit bool                `json:"loops_init,omitempty"`
+	// Day is the Loop work logged for the digest (D177).
+	Day *dayLog `json:"day,omitempty"`
+	// Accepted are accepted tasks after_accept has seen (D176); AcceptedInit marks the first look.
+	Accepted     []string `json:"accepted,omitempty"`
+	AcceptedInit bool     `json:"accepted_init,omitempty"`
 	// Approvals are plans handed to the orchestrator (D170), by Loop, until it decides or the
 	// human is told it hasn't.
 	Approvals map[string]approval `json:"approvals,omitempty"`
@@ -352,6 +368,9 @@ func (w *Watcher) Tick() (Report, error) {
 			return r, fmt.Errorf("tasks: %w", err)
 		}
 	}
+	if err := w.afterAccept(st, tasks, &r); err != nil {
+		return r, err
+	}
 	for _, s := range statuses {
 		if s.State == agent.Orphan {
 			r.Orphans = append(r.Orphans, s.Agent)
@@ -396,7 +415,86 @@ func (w *Watcher) Tick() (Report, error) {
 	if err := w.spend(st, now, &r); err != nil {
 		return r, err
 	}
+	if err := w.digest(st, now, tasks, &r); err != nil {
+		return r, err
+	}
 	return r, w.save(st)
+}
+
+// dayLog is one local day's Loop work, for the digest (D177).
+type dayLog struct {
+	Date                                            string   `json:"date"`
+	Dispatched, Delivered, Merged, Reverted, Failed []string `json:",omitempty"`
+}
+
+// digest logs this pass's Loop work and, when the local day turns, mails the human the last
+// day's digest (D177).
+func (w *Watcher) digest(st *state, now time.Time, tasks []*task.Task, r *Report) error {
+	if !w.Digest {
+		return nil
+	}
+	today := now.Local().Format("2006-01-02")
+	if st.Day != nil && st.Day.Date != today {
+		if err := w.sendDigest(st.Day, tasks); err != nil {
+			return err
+		}
+		st.Day = nil
+	}
+	if st.Day == nil {
+		st.Day = &dayLog{Date: today}
+	}
+	d := st.Day
+	for _, x := range r.Dispatched {
+		d.Dispatched = append(d.Dispatched, x)
+	}
+	for _, m := range r.RemoteMoved {
+		id, rest, _ := strings.Cut(m, " ")
+		switch {
+		case rest == "review-request":
+			d.Delivered = append(d.Delivered, id)
+		case strings.HasPrefix(rest, "merged"):
+			d.Merged = append(d.Merged, id)
+		case strings.HasPrefix(rest, "reverted"):
+			d.Reverted = append(d.Reverted, m)
+		}
+	}
+	return nil
+}
+
+func (w *Watcher) sendDigest(d *dayLog, tasks []*task.Task) error {
+	var b strings.Builder
+	line := func(label string, xs []string) {
+		if len(xs) > 0 {
+			fmt.Fprintf(&b, "%s: %s\n", label, strings.Join(xs, ", "))
+		}
+	}
+	line("Dispatched", d.Dispatched)
+	line("Delivered", d.Delivered)
+	line("Merged", d.Merged)
+	line("Reverted", d.Reverted)
+	line("Failed", d.Failed)
+	if b.Len() == 0 {
+		b.WriteString("No Loop work.\n")
+	}
+	if w.DayTokens != nil {
+		if day, err := time.ParseInLocation("2006-01-02", d.Date, time.Local); err == nil {
+			if n, err := w.DayTokens(day.Add(12 * time.Hour)); err == nil {
+				fmt.Fprintf(&b, "Loop tokens: %s\n", capacity.Tokens(n))
+			}
+		}
+	}
+	var needs []string
+	for _, t := range tasks {
+		if t.State == task.Blocked {
+			needs = append(needs, fmt.Sprintf("  %s %s (blocked)", t.ID, t.Title))
+		}
+	}
+	if len(needs) > 0 {
+		fmt.Fprintf(&b, "\nNeeds you:\n%s\n", strings.Join(needs, "\n"))
+	}
+	_, err := w.Store.Send(&mail.Message{From: mail.Watcher, To: []string{mail.Human}, Kind: "status",
+		Subject: "digest " + d.Date, Body: b.String()})
+	return err
 }
 
 // logWake records a line the watcher typed (D75). A failure doesn't undo or fail the send.
@@ -1515,6 +1613,43 @@ func (w *Watcher) planDeciders() []string {
 	return out
 }
 
+// afterAccept runs [auto] after_accept once per batch of newly accepted tasks (D176). Tasks
+// accepted before the first look don't count. It waits while a Loop of this project is running,
+// so a hook such as make install never restarts anything under a running Loop.
+func (w *Watcher) afterAccept(st *state, tasks []*task.Task, r *Report) error {
+	if w.AfterAccept == nil || w.Tasks == nil {
+		return nil
+	}
+	var fresh []string
+	for _, t := range tasks {
+		if t.State == task.Accepted && !slices.Contains(st.Accepted, t.ID) {
+			fresh = append(fresh, t.ID)
+		}
+	}
+	if !st.AcceptedInit {
+		st.Accepted, st.AcceptedInit = append(st.Accepted, fresh...), true
+		return nil
+	}
+	if len(fresh) == 0 {
+		return nil
+	}
+	if w.ownLoops > 0 {
+		r.AfterAccept = fmt.Sprintf("after_accept waits for %s: %d Loop(s) of this project running", strings.Join(fresh, " "), w.ownLoops)
+		return nil
+	}
+	st.Accepted = append(st.Accepted, fresh...)
+	out, err := w.AfterAccept()
+	if err == nil {
+		r.AfterAccept = "after_accept ran for " + strings.Join(fresh, " ")
+		return nil
+	}
+	r.AfterAccept = fmt.Sprintf("after_accept failed for %s: %v", strings.Join(fresh, " "), err)
+	_, serr := w.Store.Send(&mail.Message{From: mail.Watcher, To: []string{mail.Human}, Kind: "status",
+		Subject: "after_accept failed (" + strings.Join(fresh, " ") + ")",
+		Body:    fmt.Sprintf("[auto] after_accept failed after %s were accepted: %v\n\n%s\n", strings.Join(fresh, ", "), err, strings.TrimRight(out, "\n"))})
+	return serr
+}
+
 // watchLoops mails the human once per new Loop event (D101-D104).
 func (w *Watcher) watchLoops(st *state, now time.Time, r *Report) error {
 	if w.Loops == nil || (!st.LoopsAt.IsZero() && now.Sub(st.LoopsAt) < w.LoopPoll) {
@@ -1531,6 +1666,12 @@ func (w *Watcher) watchLoops(st *state, now time.Time, r *Report) error {
 		return nil
 	}
 	st.LoopsDown = ""
+	w.ownLoops = 0
+	for _, l := range ls {
+		if l.Phase != "Succeeded" && l.Phase != "Failed" {
+			w.ownLoops++
+		}
+	}
 	if w.LoopEndpoint != "" && w.AllLoops != nil { // D161: every project's Loops on the model
 		if all, err := w.AllLoops(); err == nil {
 			w.loopsBusy = 0
@@ -1563,6 +1704,9 @@ func (w *Watcher) watchLoops(st *state, now time.Time, r *Report) error {
 			body := "Loop " + ref + "\nGoal: " + l.Goal + "\n\n" + e.body
 			what := e.what
 			to := []string{mail.Human}
+			if len(w.LoopMailTo) > 0 { // D177: auto mode
+				to = append([]string{}, w.LoopMailTo...)
+			}
 			if e.kind == "approval" { // D146: an agent that may decide on a plan hears of it too
 				to = append(to, w.planDeciders()...)
 			}
@@ -1592,6 +1736,9 @@ func (w *Watcher) watchLoops(st *state, now time.Time, r *Report) error {
 				return fmt.Errorf("loop mail: %w", err)
 			}
 			r.LoopEvents = append(r.LoopEvents, ref+" "+e.kind)
+			if e.kind == "failed" && st.Day != nil {
+				st.Day.Failed = append(st.Day.Failed, l.Name)
+			}
 		}
 	}
 	for ref := range st.Loops {

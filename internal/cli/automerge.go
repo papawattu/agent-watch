@@ -76,20 +76,26 @@ func (p *project) autoMerge(t *task.Task) remote.MergeResult {
 // checkTimeout bounds [auto] after_merge_check; the watcher waits for it.
 var checkTimeout = 30 * time.Minute
 
-// afterMergeCheck runs line with sh in dir; a failure carries the output's tail.
-func afterMergeCheck(dir, line string) error {
+// runHook runs line with sh in dir, up to checkTimeout, and returns the output's last 4000 bytes.
+func runHook(dir, line string) (string, error) {
 	cx, cancel := context.WithTimeout(context.Background(), checkTimeout)
 	defer cancel()
 	c := exec.CommandContext(cx, "sh", "-c", line)
 	c.Dir = dir
 	out, err := c.CombinedOutput()
-	if err == nil {
-		return nil
-	}
 	if len(out) > 4000 {
 		out = append([]byte("…"), out[len(out)-4000:]...)
 	}
-	return fmt.Errorf("`%s` failed (%v):\n%s", line, err, strings.TrimRight(string(out), "\n"))
+	return string(out), err
+}
+
+// afterMergeCheck runs line with sh in dir; a failure carries the output's tail.
+func afterMergeCheck(dir, line string) error {
+	out, err := runHook(dir, line)
+	if err == nil {
+		return nil
+	}
+	return fmt.Errorf("`%s` failed (%v):\n%s", line, err, strings.TrimRight(out, "\n"))
 }
 
 // revertMerge undoes merge commit head after its check failed (D175): git revert -m 1, an

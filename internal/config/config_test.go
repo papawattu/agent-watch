@@ -459,3 +459,15 @@ func TestAutoMergeNeedsReviewer(t *testing.T) {
 		t.Fatal("accepted merge = yolo")
 	}
 }
+
+// D177: auto mode is on when the orchestrator approves or the watcher merges.
+func TestAutoOn(t *testing.T) {
+	if parse(t, "[team]\norchestrator = 1\n").AutoOn() {
+		t.Fatal("on by default")
+	}
+	for _, a := range []string{"approve = \"orchestrator\"", "merge = \"rules\""} {
+		if !parse(t, "[team]\norchestrator = 1\nreviewer = 1\n[auto]\n"+a+"\n").AutoOn() {
+			t.Fatalf("%s: off", a)
+		}
+	}
+}

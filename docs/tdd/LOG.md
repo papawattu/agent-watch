@@ -3608,3 +3608,22 @@ The gap: when a remote task's Loop fails, D118 blocks the task. When the human u
 ### Tests
 - TestAutoMergeCheck (cli, real git: fails, passes, no qa); TestWatcherMayAccept (task); the dispatcher's reverted move.
 - **Mutants caught:** check ignored; check skipped; no revert; the bug not urgent; the task not blocked; no-qa stuck in in-qa; qa skipped when there is a qa agent; the watcher failing QA.
+
+## Cycle 76: after_accept, never under a running Loop (auto-loops A5, D176)
+
+- **D176.** `[auto] after_accept` (for example `make install`) runs with sh in the project root, once per batch of newly accepted tasks. It never runs for tasks accepted before the watcher first looked (state `accepted`, `accepted_init`). It waits while any of the project's own Loops is still running, that is, not Succeeded or Failed at the last poll, so a hook that restarts things never pulls the rug from a running Loop. The watch line says what it did; a failure is mailed to the human once with the output.
+- **Tests:** TestAfterAccept (watch), TestPrintReportAfterAccept. **Mutants caught:** running under a Loop; running for history; running every pass; a Succeeded Loop counting as running.
+
+## Cycle 77: the daily digest; Loop event mail to the orchestrator (auto-loops A7, D177)
+
+- **Why.** In auto mode the human shouldn't get a mail per Loop event, but should see the day at a glance.
+- **D177.** `Config.AutoOn` is true when approve = orchestrator or merge = rules. The watcher then keeps the day's log (state `day`):
+  - dispatched;
+  - delivered (review-request);
+  - merged;
+  - reverted;
+  - Loops that failed.
+- **The digest:** when the local day turns, the human gets one mail, "digest YYYY-MM-DD". It has those lines (or "No Loop work."), that day's Loop tokens when a `tokens_per_day` ledger is kept, and "Needs you:" with the blocked tasks.
+- **Mail that still goes to the human at once:** plans stopped by a rule (D170), orchestrator approvals overdue, "not merged automatically" (D174), reverts (D175), budget, and after_accept failures.
+- **Loop event mail** (failed, paused, suspicious, delivered) goes to the task managers instead of the human in auto mode. The orchestrator owns unblocking.
+- **Tests:** TestDigest (watch), TestAutoOn (config). **Mutants caught:** Loop mail to the human; a digest every pass; a blank quiet day; needs omitted; merged lost; approve-only not counting as auto. The cli wiring (Digest, LoopMailTo, DayTokens set when AutoOn) is a few plain assignments, untested.
