@@ -290,6 +290,13 @@ func TestCoxswainSettings(t *testing.T) {
 		c.Coxswain.LoopRetention.D != 2*time.Hour {
 		t.Fatalf("loop_stall/loop_retention: %+v", c.Coxswain)
 	}
+
+	if x := c.Coxswain; x.FoldMail == nil || !*x.FoldMail { // D156: fold_mail defaults on when unset
+		t.Fatalf("fold_mail default: %+v", x.FoldMail)
+	}
+	if c := parse(t, "[team]\norchestrator = 1\n[coxswain]\ncontext = \"k\"\nfold_mail = false\n"); c.Coxswain.FoldMail == nil || *c.Coxswain.FoldMail {
+		t.Fatalf("fold_mail = false should be false: %+v", c.Coxswain.FoldMail)
+	}
 	c = parse(t, "[team]\norchestrator = 1\n[coxswain]\ncontext = \"k\"\nalert = [\"approval\"]\npoll = \"1m\"\n")
 	if strings.Join(c.Coxswain.Alert, ",") != "approval" || c.Coxswain.Poll.D != time.Minute {
 		t.Fatalf("set: %+v", c.Coxswain)

@@ -312,7 +312,12 @@ func (p *project) dispatcher(cx *coxswain.Client, now func() time.Time) *remote.
 	return &remote.Dispatcher{Config: p.Config, Root: p.Root, Home: p.Home, Project: p.Config.Settings.Project,
 		Tasks: p.Tasks, Mail: p.Store, ReportTo: p.holders("task.manage"), Client: cx,
 		Keep: p.Config.Coxswain.LoopRetention.D, Stall: p.Config.Coxswain.LoopStall.D,
-		MaxRestarts: p.Config.Coxswain.MaxRestarts, Now: now}
+		MaxRestarts: p.Config.Coxswain.MaxRestarts, FoldMail: p.foldMail(), Now: now}
+}
+
+// foldMail reports whether a remote agent's unread mail goes into its next Loop's goal (D156).
+func (p *project) foldMail() bool {
+	return p.Config.Coxswain == nil || p.Config.Coxswain.FoldMail == nil || *p.Config.Coxswain.FoldMail
 }
 
 // hasRemote reports whether any agent runs on coxswain.

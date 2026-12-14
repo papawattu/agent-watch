@@ -49,6 +49,7 @@ func setup(t *testing.T, team string) *fixture {
 	f := tmuxtest.New()
 	clk := &clock{t: time.Date(2026, 12, 3, 9, 0, 0, 0, time.UTC)}
 	m := &agent.Manager{Root: root, Home: home, Config: cfg, Tmux: f, AwBin: "/bin/aw"}
+	m.LookPath = func(string) error { return nil } // the harness programs aren't installed in tests
 	store := &mail.Store{Root: filepath.Join(home, "mail"), Now: clk.Now, Directory: cfg.Directory()}
 	fx := &fixture{t: t, f: f, m: m, store: store, clk: clk}
 	fx.w = fx.newWatcher()

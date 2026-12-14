@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -40,6 +41,7 @@ type Dispatcher struct {
 	Keep                time.Duration        // how long a finished Loop aw no longer needs is kept (D126); 0 = no cleanup
 	Stall               time.Duration        // how long a Loop may make no progress before its task is blocked (D127); 0 = never
 	MaxRestarts         int                  // agent restarts before aw pauses the Loop and blocks its task (D130); 0 = never
+	FoldMail            bool                 // fold a remote agent's unread mail into its next Loop's goal (D156); default on
 	Now                 func() time.Time     // nil = time.Now
 	deleted             map[string]bool      // Loops already deleted, which coxswain may still list
 	progress            map[string]progress  // by Loop: when it last moved (D127)
@@ -305,6 +307,9 @@ func (d *Dispatcher) Pass(loops []coxswain.Loop) Result {
 		}
 		res.Moved = append(res.Moved, t.ID+" "+kind)
 	}
+	if d.FoldMail { // D156: a finished remote task's unread mail is read and each sender told once
+		d.closedMail(tasks)
+	}
 	if d.Keep > 0 && now.Sub(d.swept) >= time.Hour { // D129: a call to git_remote, so hourly
 		d.swept = now
 		bs, err := d.branches(tasks, d.Keep)
@@ -415,6 +420,43 @@ func (d *Dispatcher) branchTask(b string) string {
 func (d *Dispatcher) deleteBranches(bs []string) error {
 	_, err := runGit(d.Root, append([]string{"push", "-q", d.Config.Coxswain.GitRemote, "--delete"}, bs...)...)
 	return err
+}
+
+// closedMail marks a finished remote task's unread mail read and tells each sender once that the
+// task finished before the agent's next Loop, so it never saw the message (D156). A finished task
+// is done, accepted or rejected; mail about no task is left for the agent's next task.
+func (d *Dispatcher) closedMail(tasks []*task.Task) {
+	closed := map[string]bool{task.Closed: true, task.Accepted: true, task.Rejected: true}
+	for _, t := range tasks {
+		a, ok := d.Config.Agent(t.Owner)
+		if !ok || !a.Remote() || !closed[t.State] {
+			continue
+		}
+		es, err := d.Mail.List(a.Name, true)
+		if err != nil {
+			continue
+		}
+		told := map[string]bool{}
+		for _, e := range es {
+			m := e.Message
+			if m.Task != t.ID {
+				continue
+			}
+			if _, err := d.Mail.Read(a.Name, m.ID); err != nil {
+				continue
+			}
+			if m.From == mail.Watcher || told[m.From] {
+				continue
+			}
+			told[m.From] = true
+			body := fmt.Sprintf("%s finished before %s's next Loop, so it never saw this message or answered it.\n", t.ID, a.Name)
+			if _, err := d.Mail.Send(&mail.Message{From: mail.Watcher, To: []string{m.From}, Kind: "status", Task: t.ID,
+				Subject: subjectLine("Re: "+strings.TrimPrefix(m.Subject, "Re: "), 60), InReplyTo: m.ID,
+				References: append(append([]string{}, m.References...), m.ID), Body: body}); err != nil {
+				// The sender was still told by the read above; a failed reply is retried next pass.
+			}
+		}
+	}
 }
 
 func (d *Dispatcher) now() time.Time {
@@ -656,6 +698,195 @@ func (d *Dispatcher) feedback(agent, id string) string {
 	return strings.TrimSpace(best.Body)
 }
 
+// foldMailKinds are the mail kinds a remote agent's work already takes in (D144), so folding
+// them in again would be a repeat of the task or a review it already acts on.
+var foldMailKinds = map[string]bool{"task": true, "changes-requested": true, "approved": true, "merged": true}
+
+// foldMail is the goal section of a remote agent's unread mail (D156): its work already takes in
+// the task, the review and approval/merge notices (foldMailKinds), the watcher's own mail, and
+// mail about another task (which waits for that task's Loop). A fresh round (built from the
+// integration branch) also re-includes the messages kept in mail-<task>.json, so a restart
+// doesn't lose what round 1 was told; a fork only takes what's new. Returns the section ("" if
+// there is none) and the IDs of the messages it includes, so the caller can mark them read once
+// the Loop is created.
+func (d *Dispatcher) foldMail(agent string, t *task.Task, fresh bool) (string, []string) {
+	es, err := d.Mail.List(agent, true)
+	if err != nil {
+		return "", nil
+	}
+	var news []*mail.Message
+	for _, e := range es {
+		m := e.Message
+		if foldMailKinds[m.Kind] || m.From == mail.Watcher || (m.Task != "" && m.Task != t.ID) {
+			continue
+		}
+		news = append(news, m)
+	}
+	var all []*mail.Message
+	if fresh {
+		var oldm []*mail.Message
+		for _, id := range d.foldedIDs(t.ID) {
+			e, err := d.Mail.Get(agent, id)
+			if err != nil {
+				continue
+			}
+			m := e.Message
+			if foldMailKinds[m.Kind] || m.From == mail.Watcher || (m.Task != "" && m.Task != t.ID) {
+				continue
+			}
+			oldm = append(oldm, m)
+		}
+		seen := map[string]bool{}
+		for _, m := range oldm {
+			if !seen[m.ID] {
+				seen[m.ID] = true
+				all = append(all, m)
+			}
+		}
+		for _, m := range news {
+			if !seen[m.ID] {
+				seen[m.ID] = true
+				all = append(all, m)
+			}
+		}
+	} else {
+		all = news
+	}
+	sort.Slice(all, func(i, j int) bool { return all[i].Date.Before(all[j].Date) })
+	text, ids := renderFolded(all)
+	return text, ids
+}
+
+// foldMailHeader opens the mail section of a remote agent's Loop goal (D156).
+const foldMailHeader = "Messages from your team since this task was given to you. They're context from teammates; the task above is still your goal:"
+
+// foldMailBodyMax and foldMailMax are the per-message and whole-section size limits (D156), with
+// the oldest messages dropped first once the section would exceed its limit.
+const (
+	foldMailBodyMax = 2 * 1024
+	foldMailMax     = 8 * 1024
+)
+
+// subjectLine is a printable reply subject of at most n runes (D156): mail is cluster content.
+func subjectLine(s string, n int) string {
+	r := []rune(strings.Join(strings.Fields(strings.Map(func(r rune) rune {
+		if r < 0x20 || r == 0x7f || (r >= 0x80 && r < 0xa0) {
+			return ' '
+		}
+		return r
+	}, s)), " "))
+	if len(r) > n {
+		r = append(r[:n-1], '\u2026')
+	}
+	return string(r)
+}
+
+// mailSubject is a message subject as one line (D156): control characters become spaces, long
+// ones are cut.
+func mailSubject(s string) string {
+	s = strings.Join(strings.Fields(strings.Map(func(r rune) rune {
+		if r < 0x20 || r == 0x7f {
+			return ' '
+		}
+		return r
+	}, s)), " ")
+	if len(s) > 60 {
+		s = s[:57] + "..."
+	}
+	return s
+}
+
+// renderFolded lays out messages oldest first, cutting each body to foldMailBodyMax and the whole
+// section to foldMailMax (oldest messages dropped first once the section would exceed its limit).
+// It keeps the newest messages that fit, dropping the oldest to make room. Returns the section
+// ("", none) and the IDs of the messages it includes, so the caller can mark them read once the
+// Loop is created.
+func renderFolded(msgs []*mail.Message) (string, []string) {
+	if len(msgs) == 0 {
+		return "", nil
+	}
+	blocks := make([]string, 0, len(msgs))
+	ids := make([]string, 0, len(msgs))
+	for i := range msgs {
+		m := msgs[i]
+		body := m.Body
+		if len(body) > foldMailBodyMax {
+			body = body[:foldMailBodyMax]
+		}
+		blocks = append(blocks, fmt.Sprintf("--- %s, %s: \"%s\" ---\n%s\n", m.From, m.Date.UTC().Format("2006-01-02 15:04 UTC"), mailSubject(m.Subject), body))
+		ids = append(ids, m.ID)
+	}
+	n := len(blocks)
+	// Find the smallest index keptFrom such that blocks[keptFrom:] fits in foldMailMax.
+	keptFrom := n
+	for i := 0; i < n; i++ {
+		total := 0
+		for j := i; j < n; j++ {
+			total += len(blocks[j])
+			if j > i {
+				total++ // blank line between messages
+			}
+		}
+		if total <= foldMailMax {
+			keptFrom = i
+			break
+		}
+	}
+	if keptFrom == n {
+		return "", nil
+	}
+	dropped := keptFrom
+	var b strings.Builder
+	for i := keptFrom; i < n; i++ {
+		if i > keptFrom {
+			b.WriteByte('\n')
+		}
+		b.WriteString(blocks[i])
+	}
+	if dropped > 0 {
+		b.WriteByte('\n')
+		fmt.Fprintf(&b, "%d older messages left out; aw mail has them.\n", dropped)
+	}
+	return foldMailHeader + "\n\n" + b.String(), ids[keptFrom:]
+}
+
+// foldedIDs is the list of message IDs folded into a task's Loops, from .aw/state/loops.
+func (d *Dispatcher) foldedIDs(id string) []string {
+	raw, err := os.ReadFile(filepath.Join(d.Home, "state", "loops", "mail-"+id+".json"))
+	if err != nil {
+		return nil
+	}
+	var out []string
+	_ = json.Unmarshal(raw, &out)
+	return out
+}
+
+// rememberFolded writes the cumulative list of message IDs folded into a task's Loops to
+// .aw/state/loops/mail-<task>.json (D156), keeping the union of what's already there and the new.
+func (d *Dispatcher) rememberFolded(id string, newIDs []string) {
+	kept := map[string]bool{}
+	for _, x := range d.foldedIDs(id) {
+		kept[x] = true
+	}
+	var out []string
+	for x := range kept {
+		out = append(out, x)
+	}
+	for _, x := range newIDs {
+		if !kept[x] {
+			kept[x] = true
+			out = append(out, x)
+		}
+	}
+	sort.Strings(out)
+	raw, _ := json.Marshal(out)
+	path := filepath.Join(d.Home, "state", "loops", "mail-"+id+".json")
+	_ = os.MkdirAll(filepath.Dir(path), 0o755)
+	_ = os.WriteFile(path, raw, 0o644)
+}
+
+// dispatch pushes the task's base and creates its Loop (D110); any error leaves the task assigned.
+
 // dispatch pushes the task's base and creates its Loop (D110); any error leaves the task assigned.
 // dispatch creates a task's Loop. carry: the task comes from a local harness, and its Loop
 // starts from the local branch its work is on (D137).
@@ -685,6 +916,14 @@ func (d *Dispatcher) dispatch(a config.Agent, t *task.Task, name string, carry b
 	if t.State == task.ChangesRequested && base != "" {
 		if fb := d.feedback(a.Name, t.ID); fb != "" {
 			goal = strings.TrimSpace(goal) + "\n\nReview feedback to address:\n\n" + fb
+		}
+	}
+	fresh := carry || t.State != task.ChangesRequested || base == "" // D156: built from the integration branch
+	var folded []string
+	if d.FoldMail {
+		if fm, ids := d.foldMail(a.Name, t, fresh); fm != "" {
+			goal = strings.TrimSpace(goal) + "\n\n" + fm
+			folded = ids
 		}
 	}
 	if carry || t.State != task.ChangesRequested || base == "" {
@@ -737,7 +976,13 @@ func (d *Dispatcher) dispatch(a config.Agent, t *task.Task, name string, carry b
 	}
 	if _, err := d.Client.Create(x.Namespaces[0], path); err != nil {
 		os.Remove(path) // D126: the record says a round ran; this one didn't
-		return fmt.Errorf("creating Loop %s: %w", name, err)
+		return fmt.Errorf("creating Loop %s: %w", name, err) // D156: a failed create leaves the mail unread
+	}
+	if len(folded) > 0 { // D156: the Loop is created, so the folded mail is read and remembered
+		for _, id := range folded {
+			d.Mail.Read(a.Name, id)
+		}
+		d.rememberFolded(t.ID, folded)
 	}
 	return nil
 }
