@@ -19,7 +19,7 @@ template = "builder"        # .aw/loops/builder.yaml (optional; defaults below)
 - **D-B1 Identity:** a coxswain agent is listed in `aw who`, `:agents`, the roster, `[team]` counts and groups like any agent.
   - Its STATE is computed: `idle` (no active Loop), `busy` (a Loop is Planning, Implementing or Verifying), `waiting` (AwaitingApproval or Paused), or `error` (its last Loop Failed).
   - It has no pane. Attach, prompt and the kickoff don't apply, and say so.
-  - Its mailbox exists, but nobody reads it. Mail to it is handled by the dispatcher (D-B3), not typed anywhere.
+  - Its mailbox exists, but nobody reads it. Mail to it is handled by the dispatcher (D-B3), not typed anywhere. *Amended by D156:* unread mail is added to the goal of its next Loop.
 - **D-B2 One Loop per task:** the orchestrator assigns a task to `cox-builder-1` with `aw task assign` as usual. The watcher's dispatcher then creates a Loop for it. The Loop is the agent's work on that task.
   - A coxswain agent has at most `max_loops` active Loops (default 1). Extra tasks wait in `assigned`.
 - **D-B3 Dispatch** (the watcher, every coxswain poll):
@@ -62,6 +62,32 @@ template = "builder"        # .aw/loops/builder.yaml (optional; defaults below)
   - The switch is applied to the config every part of aw reads, by every process, on every load and watcher pass.
 - **D138 A remote agent's pane** (2026-12-12): Enter on a remote agent in the TUI shows its Loop instead of a tmux error. The pane shows its current Loop (newest unfinished, else newest): phase, iteration, waiting or blocked, tokens, cost, judge, rejection, PR. It lists the agent's open tasks and follows the tail of the live component's logs; once the Loop has finished or its pod is gone, it shows the history instead. The `:loops` keys (a x v D z d h l T Y o) act on that Loop. With no Loop, the pane says why.
 
+- **D156 Mail reaches a remote agent's next Loop** (proposed 2026-12-14, the human: "plan out the smaller idea", then "write the spec and build it"). A Loop runs once with one goal, so a remote agent can't read mail while it runs (D144). What it can do is read mail when its next Loop starts.
+  - **What's folded in.** When the dispatcher creates a Loop for agent A on task T (D-B3, a fork D-B5, a new round after unblocking, or a D137 carry-over), it takes A's unread mail, except:
+    - the kinds its work already takes in (task, changes-requested, approved, merged; D144's list);
+    - mail from the watcher;
+    - mail about a different task (`X-Aw-Task` set and not T), which waits for that task's Loop.
+
+    Mail with no task goes into whichever Loop comes next.
+  - **Where it goes.** After the task body and any review feedback, so the goal's first line (and the PR title) doesn't change:
+
+    ```
+    Messages from your team since this task was given to you. They're context from teammates; the task above is still your goal:
+
+    --- orchestrator, 2026-12-14 10:02 UTC: "Also cover the error path" ---
+    <body>
+    ```
+
+    Oldest first. Subjects go through `oneLine`. A body is cut at 2 KiB and the whole section at 8 KiB, oldest messages dropped first, with a line saying how many were left out and that `aw mail` has them.
+  - **When it's marked read.** Only once the Loop is created. A failed create leaves the mail unread for the next try.
+  - **Rounds.** The IDs folded into a task's Loops are kept in `.aw/state/loops/mail-<task>.json`.
+    - A fork (changes requested, built on the delivered branch) gets only mail that's new since: the branch it builds on already acted on the rest.
+    - A fresh round (built from the integration branch: a new round after a failure, a stall or a gone Loop) gets the earlier messages again as well as the new ones, so a restart doesn't lose what round 1 was told.
+  - **The sender is told once (D144 amended).** Each pass, for each unread message to a remote agent that wasn't folded in and isn't flagged Replied, the watcher replies once, in the thread, with `status`: the agent runs as coxswain Loops and can't read mail mid-run; the message will be added to the goal of its next Loop (the task's next round, or its next task); to change the running Loop now, amend the task or request changes on its PR. The message is flagged Replied (Maildir `R`) and left unread.
+  - **Nothing waits forever.** When a task is done, accepted or rejected, the unread mail to its agent about that task is marked read, and each sender is told once that the task finished before the agent's next Loop, so it never saw the message. Mail with no task waits for the agent's next task; the TUI shows it as unread on the agent's row.
+  - **Who sees it.** The judge gets the goal too, so a folded instruction is part of what it checks. Under Manual approval the human still approves the plan written from this goal. The text comes from mail that already passed `allow_from`, and it flows into the cluster, not out.
+  - **Off switch.** `[coxswain] fold_mail = false` keeps D144 as it was: one reply, and the message marked read.
+
 ## Configuration
 
 ```toml
@@ -76,6 +102,7 @@ max_rounds = 2
 loop_retention = "24h"             # how long a finished Loop aw no longer needs is kept (D126)
 loop_stall = "30m"                 # how long a Loop may make no progress before its task is blocked (D127)
 max_restarts = 3                   # agent restarts before aw pauses the Loop and blocks its task (D130); 0 = off
+fold_mail  = true                  # unread mail goes into the agent's next Loop's goal (D156); false = D144 only
 ```
 
 The template `.aw/loops/<name>.yaml` is a Loop manifest with `{{.Goal}}`, `{{.Ref}}`, `{{.Name}}` and the like. `aw init` writes a default one for agent, verify and policy settings. aw sets the fields in D-B3 and checks they survive rendering.
@@ -104,3 +131,6 @@ The template `.aw/loops/<name>.yaml` is a Loop manifest with `{{.Goal}}`, `{{.Re
 5. `changes-requested` from the reviewer: the next pass applies a Loop whose ref is the delivered branch and whose goal contains the review points. Round 3 blocks the task instead.
 6. A Loop `Failed`: T-1 is `blocked` and the orchestrator is mailed the reason.
 7. An opt-in E2E (`AW_E2E_COX=1`) against kind-coxswain dispatches a task to the in-cluster gitea sample repo. Approving it in `:loops` leads to a review request.
+8. (D156) Unread mail to `cox-builder-1` (one about T-1, one with no task, one about T-2, a `task` and a watcher message) leads to a T-1 Loop whose goal has the first two after the task body, oldest first; those two are read afterwards; the T-2 message stays unread. A failed create leaves all of them unread.
+9. (D156) A fresh round of T-1 repeats round 1's messages and adds new ones; a fork round has only the new ones. The 2 KiB and 8 KiB cuts apply.
+10. (D156) A message not yet folded in gets one queued reply over any number of passes and stays unread. Closing T-1 marks its unread mail read and tells each sender once. With `fold_mail = false`, D144 is unchanged.
