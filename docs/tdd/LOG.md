@@ -3627,3 +3627,9 @@ The gap: when a remote task's Loop fails, D118 blocks the task. When the human u
 - **Mail that still goes to the human at once:** plans stopped by a rule (D170), orchestrator approvals overdue, "not merged automatically" (D174), reverts (D175), budget, and after_accept failures.
 - **Loop event mail** (failed, paused, suspicious, delivered) goes to the task managers instead of the human in auto mode. The orchestrator owns unblocking.
 - **Tests:** TestDigest (watch), TestAutoOn (config). **Mutants caught:** Loop mail to the human; a digest every pass; a blank quiet day; needs omitted; merged lost; approve-only not counting as auto. The cli wiring (Digest, LoopMailTo, DayTokens set when AutoOn) is a few plain assignments, untested.
+
+## Cycle 78: a Paused Loop aw no longer needs is cleaned up (D178)
+
+- **Why.** pixme's builder-2-t-11-1 sat Paused (ModelUnavailable) for 46h after T-11 closed. D126's cleanup only took finished Loops, so a paused one whose task was over stayed for ever.
+- **D178.** A Paused Loop is deleted once it's loop_retention old, under the same rules as a finished one: a later round replaced it, or its task is over or gone. An open task's latest paused round is kept, even by `aw loop purge --all`, because unblocking resumes it (D130).
+- **Tests:** TestCleanupPausedLoops. **Mutants caught:** paused kept; purge --all taking a resumable paused round.

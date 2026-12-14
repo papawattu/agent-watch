@@ -821,7 +821,8 @@ func (d *Dispatcher) old(loops []coxswain.Loop, tasks []*task.Task, keep time.Du
 	}
 	var out []coxswain.Loop
 	for _, l := range loops {
-		if l.Labels[ProjectLabel] != d.Project || l.Labels[coxswain.AgentLabel] == "" || !finished(l.Phase) ||
+		paused := l.Phase == "Paused" // D178: a paused Loop aw no longer needs goes too
+		if l.Labels[ProjectLabel] != d.Project || l.Labels[coxswain.AgentLabel] == "" || !finished(l.Phase) && !paused ||
 			d.deleted[l.Namespace+"/"+l.Name] {
 			continue
 		}
@@ -834,8 +835,8 @@ func (d *Dispatcher) old(loops []coxswain.Loop, tasks []*task.Task, keep time.Du
 		}
 		t, ok := byID[l.Labels[TaskLabel]]
 		replaced := round(l.Name) < latest[l.Labels[coxswain.AgentLabel]+"/"+l.Labels[TaskLabel]]
-		if ok && t.Open() && !replaced && !all {
-			continue
+		if ok && t.Open() && !replaced && (!all || paused) {
+			continue // an open task's latest round; a paused one may still be resumed
 		}
 		out = append(out, l)
 	}

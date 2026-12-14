@@ -1838,3 +1838,33 @@ func TestAutoMergeDispatch(t *testing.T) {
 		t.Fatal("merge = human: the dispatcher doesn't merge")
 	}
 }
+
+// D178: a Paused Loop whose task is over or gone, or that a later round replaced, is deleted
+// once it's loop_retention old, like a finished one (pixme's builder-2-t-11-1 sat Paused 46h
+// after T-11 closed). An open task's latest paused round stays: it may be resumed.
+func TestCleanupPausedLoops(t *testing.T) {
+	f := setup(t, true)
+	f.d.Keep = 24 * time.Hour
+	f.d.Now = func() time.Time { return f.clk }
+	f.task("open", "", "cox-builder-1")   // T-1
+	f.task("closed", "", "cox-builder-1") // T-2
+	if _, err := f.d.Tasks.Close(task.Human, "T-2", "done with"); err != nil {
+		t.Fatal(err)
+	}
+	day := 25 * time.Hour
+	loops := []coxswain.Loop{
+		f.mine("cox-builder-1-t-1-1", "T-1", "Paused", day),         // replaced by round 2: goes
+		f.mine("cox-builder-1-t-1-2", "T-1", "Paused", day),         // T-1's latest round: kept
+		f.mine("cox-builder-1-t-2-1", "T-2", "Paused", day),         // T-2 is closed: goes
+		f.mine("cox-builder-1-t-9-1", "T-9", "Paused", 2*time.Hour), // young: kept
+	}
+	res := f.d.Pass(loops)
+	if want := "cox-builder-1-t-1-1,cox-builder-1-t-2-1"; strings.Join(res.Deleted, ",") != want {
+		t.Fatalf("deleted %q, want %q (problems %v)", res.Deleted, want, res.Problems)
+	}
+	// aw loop purge --all takes open tasks' latest finished rounds, but not a paused one.
+	got, err := f.d.Purge([]coxswain.Loop{f.mine("cox-builder-1-t-1-3", "T-1", "Paused", day)}, true, true)
+	if err != nil || len(got.Loops) != 0 {
+		t.Fatalf("purge --all: %+v %v", got, err)
+	}
+}
