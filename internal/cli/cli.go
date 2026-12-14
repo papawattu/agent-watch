@@ -67,7 +67,7 @@ func NewRoot(d Deps) *cobra.Command {
 		initCmd(d),
 		upCmd(d), downCmd(d), restartCmd(d), harnessCmd(d), whoCmd(d), attachCmd(d), statusCmd(d),
 		promptCmd(d), peekCmd(d), watchCmd(d), doctorCmd(d),
-		mailCmd(d), taskCmd(d), reviewCmd(d), mergeCmd(d), checkCmd(d), tuiCmd(d), planCmd(d), backlogCmd(d), usageCmd(d), loopCmd(d), runCmd(d), queueCmd(d), guideCmd(d),
+		mailCmd(d), taskCmd(d), reviewCmd(d), mergeCmd(d), checkCmd(d), tuiCmd(d), planCmd(d), backlogCmd(d), usageCmd(d), loopCmd(d), runCmd(d), queueCmd(d), guideCmd(d), scheduleCmd(d),
 	)
 	return root
 }

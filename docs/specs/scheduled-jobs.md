@@ -1,6 +1,6 @@
 # Spec: scheduled jobs — cleanup, grooming, lessons and a summary for the human
 
-**Status:** proposed, waiting for the human's decisions (see Open questions). Author: Claude, 2026-12-14, after the first day of pixme in auto mode. **Builds on** [auto-loops](auto-loops.md) (the daily digest D177, Loop cleanup D178, the background check D183) and [lessons](lessons.md) (4d, decided, not built yet).
+**Status:** proposed, waiting for the human's decisions (see Open questions). Step 1 of the Order, the scheduler, is built (D192, Cycle 92): `[schedule]` command jobs, `schedule.json`/`schedule.jsonl`, `aw schedule` and `aw schedule run`, and the digest as the built-in job `digest`. Author: Claude, 2026-12-14, after the first day of pixme in auto mode. **Builds on** [auto-loops](auto-loops.md) (the daily digest D177, Loop cleanup D178, the background check D183) and [lessons](lessons.md) (4d, decided, not built yet).
 
 ## Problem
 

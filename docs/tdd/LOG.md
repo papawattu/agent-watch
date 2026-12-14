@@ -3773,6 +3773,32 @@ The gap: when a remote task's Loop fails, D118 blocks the task. When the human u
 - **D191.** `references/test-strategy.md` (gated on `qa`) holds the detail: the test impact map's format, selection, measuring with JSON reporters and `aw run`, flaky rates, escape checks, the skip list, and handing script changes to a builder. `skill.OnDemand` marks references that `Inline` leaves out and names instead ("More, when the work calls for it: `aw guide test-strategy`"). `aw guide [topic]` prints a reference, or lists the ones the caller's capabilities allow; the human sees all. The qa persona's strategy section (here and in pixme and coxswain) is now two lines and a pointer: 2,671 bytes down to 2,052.
 - **Tests:** TestOnDemand (inline names it and leaves it out; not named to an agent who can't read it; Guide for qa, refused for a builder), TestGuide (CLI), and TestRender (qa has the reference; the link pattern now allows hyphens). **Mutants caught:** inlined anyway; ungated; not named; an agent seeing every guide.
 
+## Cycle 92: scheduled jobs, the scheduler (D192)
+
+- **Why.** The scheduled-jobs spec's step 1. aw cleaned up and reported only as a side effect, and the digest was the one thing it did on a timer, wired straight into the tick. Every later job (cleanup, summary, health, ...) needs a timer that survives restarts, never runs inside the tick (lesson 4, D183) and never runs twice at once.
+- **D192.**
+  - **Config:** `[schedule]` with `quiet = "HH:MM-HH:MM"` (parsed and kept; only LLM jobs will use it), and `[schedule.<name>]` command jobs: exactly one of `every` (a Go duration) or `at` ("HH:MM" local), `run` (a shell line), `timeout` (default 30m), `on_fail` = summary (default, recorded only), mail (one mail to the human per failed run) or task (filed with the output, the task managers told). The spec's future built-in names without `run` are refused as "not built yet"; other names need `run`. Absent = no jobs.
+  - **The digest** is the built-in job `digest`: what it sends and when (the local day turning) are unchanged. Its runs are recorded in schedule.json; `aw schedule` lists it when it's on, and `aw schedule run digest` mails the day so far without touching the watcher's day log. An empty `[schedule.digest]` turns it on outside auto mode; any setting in it is refused.
+  - **Due:** `every` has passed since the last start, or the latest `at` time (today's, or yesterday's if today's hasn't come) is after the last start. A job that never ran is due. Counting from the last start means a watcher down for 5 periods runs it once.
+  - **Running** (`internal/schedule`): the tick only collects finished runs and starts due ones in a goroutine, as D183 does. `sh -c` in the project root with `AW_JOB`, in its own process group, which is killed at the timeout. One run per job: the runner's own map, and the record's `running` with its pid. A `running` record whose process is gone (or is this process, after a restart) is marked `interrupted` and the job runs again by its normal rule; on_fail doesn't fire for it. A live other process (`aw schedule run`) holds it.
+  - **State:** `.aw/state/schedule.json` (written with WriteAtomic under a flock shared with `aw schedule run`): per job the last start, end, result (ok, failed, timeout, running, interrupted), exit code and the output's last 4 KiB. `schedule.jsonl`: one line per finished run (job, start, end, result, exit, bytes). A failure mail puts the tail first and the job, result and exit code on its last line (lesson 2).
+  - **CLI:** `aw schedule [--json]` (job, kind, every/at, last start, result, next due) and `aw schedule run <job>` (the human only; output to the terminal, recorded the same way, refused while a live process runs it, fails with the job). `aw watch --once` waits for the jobs its pass started and records them.
+- **Tests:** TestScheduleConfig (config); TestDue (every and at, never ran, boundary, 5 periods missed, yesterday's at missed), TestEveryAcrossRestarts (AC 1: hourly across a restart, 5 hours down runs once), TestRunningAndInterrupted (not started twice, even with its record gone; interrupted on restart and run again; held by a live process; interrupted when that process dies; `aw schedule run` refused), TestTimeoutKillsGroup (a backgrounded grandchild dies too), TestOnFail, TestTailBounded, TestRunNow (schedule); TestScheduleInTick (the tick isn't held; the digest recorded) and TestDigest unchanged (watch); TestScheduleCommands (CLI). Race detector clean.
+- **Mutants caught:**
+  - the every boundary (`After` for `!Before`), every always due, at without yesterday's time, at never due;
+  - a missed run once per period (the start moved back a period);
+  - no in-process guard (caught only once the test lost the record mid-run), no recorded-running guard;
+  - no interrupted on restart, a live other process interrupted, a dead one kept;
+  - no process-group kill, no Setpgid, no timeout result;
+  - no jsonl line from the tick or from `aw schedule run`;
+  - on_fail never, no mail, no task;
+  - the head kept instead of the tail;
+  - the tick running the job in line (hangs);
+  - `aw schedule run` ignoring a running job;
+  - the digest not recorded, the tick ignoring the scheduler, the scheduler not wired, `--once` not waiting;
+  - config: both every and at accepted, run not required.
+- **Left for later:** `every` takes Go durations, so the spec's "7d" is "168h" for now. Quiet hours are parsed but unused until LLM jobs. Machine-wide jobs in cluster.toml (step 12), the `:schedule` TUI view and the summary job reading schedule.jsonl come with their steps.
+
 ## Cycle 93: an agent isn't held by its own reservation (D193)
 
 - **Why.** pixme's orchestrator sat idle with 13 unread mails, held by "qwen4-5060 is full (0 of 1 slots busy)". It had been nudged about urgent mail (D180) it hadn't read yet, so each pass reserved the endpoint's one slot for it. With nothing new to nudge about, its only way back in was the work reminder at Normal priority, which counts reservations as busy. The orchestrator was waiting for a slot reserved for itself.

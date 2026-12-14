@@ -78,6 +78,24 @@ aw watch --once       # one watcher pass: restart crashed agents, start new sess
                       #   is stuck (busy with a still screen, or at a prompt) or a task stalls
                       #   (timings in [settings]: idle_after, remind_after, max_reminders, busy_stall,
                       #   stall_check, waiting_alert, task_stale; spec: docs/specs/keep-agents-working.md)
+aw schedule           # scheduled jobs: name, kind, every/at, last run, result, next (--json). The
+                      #   watcher starts due jobs in the background each pass (one run per job at a
+                      #   time, sh -c in the project root, its process group killed at timeout) and keeps
+                      #   .aw/state/schedule.json (last run, result, output tail) and schedule.jsonl (a
+                      #   line per run). A missed run (watcher down) runs once; a run cut off by a
+                      #   restart is "interrupted" and runs again when due. In aw.toml:
+                      #     [schedule]
+                      #     quiet = "22:00-07:00"       # for LLM jobs, later; command jobs ignore it
+                      #     [schedule.vulncheck]        # any name: a command job
+                      #     every = "168h"              # or at = "03:00" (local, daily); exactly one
+                      #     run = "govulncheck ./..."
+                      #     timeout = "30m"             # the default
+                      #     on_fail = "mail"            # summary (default: recorded only), mail (you),
+                      #                                 #   or task (filed with the output)
+                      #     [schedule.digest]           # empty: the daily digest outside auto mode too
+                      #   spec: docs/specs/scheduled-jobs.md
+aw schedule run vulncheck   # run a job now in the foreground, recorded the same way (refused while
+                      #   it runs elsewhere); aw schedule run digest mails today's digest so far
 aw down               # stop the team and the watcher
 aw restart [agent...] # stop and start the team or named agents; the watcher (and a TUI in its session) keeps running
 ```

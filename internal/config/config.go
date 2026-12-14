@@ -139,7 +139,8 @@ type Coxswain struct {
 var LoopAlerts = []string{"approval", "failed", "paused", "delivered", "suspicious"}
 
 type Config struct {
-	Auto     Auto // [auto]: what aw does by itself with remote Loops (auto-loops)
+	Auto     Auto     // [auto]: what aw does by itself with remote Loops (auto-loops)
+	Schedule Schedule // [schedule]: jobs the watcher runs on a timer (D192)
 	Coxswain *Coxswain
 	Run      *Run
 	UI       UI
@@ -171,17 +172,18 @@ type agentSpec struct {
 }
 
 type file struct {
-	Settings       Settings               `toml:"settings"`
-	Team           map[string]int         `toml:"team"`
-	Agent          []agentSpec            `toml:"agent"`
-	Prices         map[string]usage.Price `toml:"prices"`
-	ContextWindows map[string]int64       `toml:"context_windows"`
-	Endpoints      map[string]Endpoint    `toml:"endpoints"`
-	Pools          map[string][]string    `toml:"pools"`
-	UI             UI                     `toml:"ui"`
-	Coxswain       *Coxswain              `toml:"coxswain"`
-	Run            *Run                   `toml:"run"`
-	Auto           Auto                   `toml:"auto"`
+	Settings       Settings                  `toml:"settings"`
+	Team           map[string]int            `toml:"team"`
+	Agent          []agentSpec               `toml:"agent"`
+	Prices         map[string]usage.Price    `toml:"prices"`
+	ContextWindows map[string]int64          `toml:"context_windows"`
+	Endpoints      map[string]Endpoint       `toml:"endpoints"`
+	Pools          map[string][]string       `toml:"pools"`
+	UI             UI                        `toml:"ui"`
+	Coxswain       *Coxswain                 `toml:"coxswain"`
+	Run            *Run                      `toml:"run"`
+	Auto           Auto                      `toml:"auto"`
+	Schedule       map[string]toml.Primitive `toml:"schedule"`
 }
 
 // Auto is [auto] in aw.toml (docs/specs/auto-loops.md).
@@ -260,6 +262,10 @@ func Load(path string, personas map[string]*persona.Persona) (*Config, error) {
 func Parse(data []byte, personas map[string]*persona.Persona) (*Config, error) {
 	var f file
 	md, err := toml.NewDecoder(bytes.NewReader(data)).Decode(&f)
+	if err != nil {
+		return nil, err
+	}
+	sched, err := parseSchedule(md, f.Schedule) // D192; decoded first, so its unknown keys are known
 	if err != nil {
 		return nil, err
 	}
@@ -484,7 +490,7 @@ func Parse(data []byte, personas map[string]*persona.Persona) (*Config, error) {
 	if err != nil {
 		return nil, err
 	}
-	c := &Config{Auto: f.Auto, Settings: f.Settings, Prices: f.Prices, ContextWindows: f.ContextWindows, UI: f.UI, Coxswain: f.Coxswain,
+	c := &Config{Auto: f.Auto, Schedule: sched, Settings: f.Settings, Prices: f.Prices, ContextWindows: f.ContextWindows, UI: f.UI, Coxswain: f.Coxswain,
 		Endpoints: f.Endpoints, Pools: f.Pools, Run: run}
 	for _, a := range agents {
 		c.Agents = append(c.Agents, *a)

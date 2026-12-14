@@ -1,0 +1,123 @@
+package config
+
+import (
+	"fmt"
+	"regexp"
+	"slices"
+	"sort"
+	"time"
+
+	"github.com/BurntSushi/toml"
+)
+
+// Schedule is [schedule] in aw.toml: jobs the watcher runs on a timer (D192,
+// docs/specs/scheduled-jobs.md). Absent = no jobs.
+type Schedule struct {
+	// Quiet is "HH:MM-HH:MM" local: jobs that use an LLM wait outside it (none yet; command jobs
+	// ignore it).
+	Quiet string
+	// Digest is set by an empty [schedule.digest]: the daily digest (D177) is sent even outside
+	// auto mode. In auto mode it's sent anyway.
+	Digest bool
+	Jobs   []ScheduleJob // command jobs, sorted by name
+}
+
+// ScheduleJob is one [schedule.<name>] command job.
+type ScheduleJob struct {
+	Name    string   `toml:"-"`
+	Every   Duration `toml:"every"`   // since its last start; or
+	At      string   `toml:"at"`      // "HH:MM" local, daily
+	Run     string   `toml:"run"`     // a shell line, run with sh -c in the project root
+	Timeout Duration `toml:"timeout"` // default 30m; the process group is killed after it
+	OnFail  string   `toml:"on_fail"` // summary (default: recorded only) | mail (the human) | task (filed with the output)
+}
+
+// FutureBuiltins are the spec's built-in jobs that aren't built yet: a table with one of these
+// names and no run is an error that says so.
+var FutureBuiltins = []string{"cleanup", "groom", "lessons", "health", "summary", "trim", "tune", "scale", "mail"}
+
+var (
+	jobName = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]*$`)
+	clock   = regexp.MustCompile(`^([01][0-9]|2[0-3]):[0-5][0-9]$`)
+)
+
+// ParseClock reads "HH:MM" into hours and minutes.
+func ParseClock(s string) (h, m int, ok bool) {
+	if !clock.MatchString(s) {
+		return 0, 0, false
+	}
+	fmt.Sscanf(s, "%d:%d", &h, &m)
+	return h, m, true
+}
+
+func parseSchedule(md toml.MetaData, raw map[string]toml.Primitive) (Schedule, error) {
+	var s Schedule
+	names := make([]string, 0, len(raw))
+	for k := range raw {
+		names = append(names, k)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		prim := raw[name]
+		if name == "quiet" {
+			if err := md.PrimitiveDecode(prim, &s.Quiet); err != nil {
+				return s, fmt.Errorf("schedule: quiet: %w", err)
+			}
+			from, to, ok := cutRange(s.Quiet)
+			if _, _, ok1 := ParseClock(from); !ok || !ok1 {
+				return s, fmt.Errorf("schedule: quiet must be HH:MM-HH:MM, got %q", s.Quiet)
+			}
+			if _, _, ok2 := ParseClock(to); !ok2 {
+				return s, fmt.Errorf("schedule: quiet must be HH:MM-HH:MM, got %q", s.Quiet)
+			}
+			continue
+		}
+		if !jobName.MatchString(name) {
+			return s, fmt.Errorf("schedule: %q is not a job name (lower-case letters, digits, - and _)", name)
+		}
+		j := ScheduleJob{Name: name}
+		if err := md.PrimitiveDecode(prim, &j); err != nil {
+			return s, fmt.Errorf("schedule.%s: %w", name, err)
+		}
+		if name == "digest" {
+			if j.Every.D != 0 || j.At != "" || j.Run != "" || j.Timeout.D != 0 || j.OnFail != "" {
+				return s, fmt.Errorf("schedule.digest: the digest is sent when the local day turns and takes no settings yet (an empty [schedule.digest] turns it on outside auto mode)")
+			}
+			s.Digest = true
+			continue
+		}
+		if j.Run == "" {
+			if slices.Contains(FutureBuiltins, name) {
+				return s, fmt.Errorf("schedule.%s: the built-in %s job isn't built yet; give it run = \"…\" to make it a command job", name, name)
+			}
+			return s, fmt.Errorf("schedule.%s: run is required (a shell line)", name)
+		}
+		if (j.Every.D == 0) == (j.At == "") {
+			return s, fmt.Errorf("schedule.%s: needs exactly one of every or at", name)
+		}
+		if _, _, ok := ParseClock(j.At); j.At != "" && !ok {
+			return s, fmt.Errorf("schedule.%s: at must be HH:MM (24-hour, local), got %q", name, j.At)
+		}
+		switch j.OnFail {
+		case "":
+			j.OnFail = "summary"
+		case "summary", "mail", "task":
+		default:
+			return s, fmt.Errorf("schedule.%s: on_fail must be summary, mail or task, got %q", name, j.OnFail)
+		}
+		if j.Timeout.D == 0 {
+			j.Timeout.D = 30 * time.Minute
+		}
+		s.Jobs = append(s.Jobs, j)
+	}
+	return s, nil
+}
+
+func cutRange(s string) (from, to string, ok bool) {
+	for i := 0; i < len(s); i++ {
+		if s[i] == '-' {
+			return s[:i], s[i+1:], true
+		}
+	}
+	return "", "", false
+}

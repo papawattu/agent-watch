@@ -24,6 +24,7 @@ import (
 	"agent-watch/internal/fsutil"
 	"agent-watch/internal/mail"
 	"agent-watch/internal/persona"
+	"agent-watch/internal/schedule"
 	"agent-watch/internal/task"
 	"agent-watch/internal/tmux"
 	"agent-watch/internal/usage"
@@ -115,6 +116,9 @@ type Watcher struct {
 	// tokens spent on a local day; nil = not shown.
 	Digest    bool
 	DayTokens func(day time.Time) (int64, error)
+	// Schedule runs [schedule]'s command jobs in the background (D192), and records the digest's
+	// runs as the built-in job "digest"; nil = none.
+	Schedule *schedule.Runner
 	// LoopMailTo, if set, gets the Loop event mail the human would get (D177, auto mode); a plan
 	// stopped by a rule still goes to the human.
 	LoopMailTo []string
@@ -237,6 +241,9 @@ type Report struct {
 	WakeLogErr      string              // writing the wake log failed (D75); typing went ahead
 	State           string              // a damaged state file this pass found and fixed (D132)
 	Bounced         []string            // remote agent/message id: told the sender it can't be read (D144)
+	JobsStarted     []string            // scheduled jobs started this pass (D192)
+	JobsFinished    []string            // "job result" per scheduled job finished this pass (D192)
+	ScheduleErr     string              // the scheduler's problem this pass; the rest of the pass went ahead (D192)
 }
 
 type agentState struct {
@@ -423,6 +430,12 @@ func (w *Watcher) Tick() (Report, error) {
 	if err := w.digest(st, now, tasks, &r); err != nil {
 		return r, err
 	}
+	if w.Schedule != nil { // D192: starts and collects only; the jobs run in the background
+		var err error
+		if r.JobsStarted, r.JobsFinished, err = w.Schedule.Tick(); err != nil {
+			r.ScheduleErr = err.Error()
+		}
+	}
 	return r, w.save(st)
 }
 
@@ -440,7 +453,13 @@ func (w *Watcher) digest(st *state, now time.Time, tasks []*task.Task, r *Report
 	}
 	today := now.Local().Format("2006-01-02")
 	if st.Day != nil && st.Day.Date != today {
-		if err := w.sendDigest(st.Day, tasks); err != nil {
+		err := w.sendDigest(st.Day, tasks)
+		if w.Schedule != nil { // D192: the digest is the built-in job "digest"
+			if rerr := w.Schedule.Record("digest", now, w.Now(), err); rerr != nil && err == nil {
+				r.ScheduleErr = rerr.Error()
+			}
+		}
+		if err != nil {
 			return err
 		}
 		st.Day = nil
@@ -464,6 +483,28 @@ func (w *Watcher) digest(st *state, now time.Time, tasks []*task.Task, r *Report
 		}
 	}
 	return nil
+}
+
+// DigestNow mails the human the digest of the local day so far (aw schedule run digest, D192).
+// The watcher's log of the day is left as it is, so the full day's digest still goes when the
+// day turns.
+func (w *Watcher) DigestNow() error {
+	st, err := w.load()
+	if err != nil {
+		return err
+	}
+	var tasks []*task.Task
+	if w.Tasks != nil {
+		if tasks, err = w.Tasks(); err != nil {
+			return err
+		}
+	}
+	today := w.Now().Local().Format("2006-01-02")
+	d := st.Day
+	if d == nil || d.Date != today {
+		d = &dayLog{Date: today}
+	}
+	return w.sendDigest(d, tasks)
 }
 
 func (w *Watcher) sendDigest(d *dayLog, tasks []*task.Task) error {

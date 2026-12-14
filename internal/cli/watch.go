@@ -71,12 +71,18 @@ func (p *project) watcher(d Deps) *watch.Watcher {
 			w.EndpointSlots[name] = *ep.Slots
 		}
 	}
-	if p.Config.AutoOn() { // D177: the daily digest; Loop event mail to the managers
-		w.Digest, w.LoopMailTo = true, p.holders("task.manage")
+	if p.Config.AutoOn() { // D177: Loop event mail to the managers
+		w.LoopMailTo = p.holders("task.manage")
+	}
+	if p.digestOn() { // D177: the daily digest; D192: or with [schedule.digest]
+		w.Digest = true
 		if p.Cluster.Loops.TokensPerDay > 0 && p.stateDir != "" {
 			path := filepath.Join(p.stateDir, "loop-tokens.json")
 			w.DayTokens = func(day time.Time) (int64, error) { return capacity.SpentToday(path, day) }
 		}
+	}
+	if len(p.Config.Schedule.Jobs) > 0 || w.Digest { // D192
+		w.Schedule = p.scheduler(d.Now)
 	}
 	if line := p.Config.Auto.AfterAccept; line != "" { // D176
 		w.AfterAccept = func() (string, error) { return runHook(p.Root, line) }
@@ -270,6 +276,15 @@ func printReport(w io.Writer, r watch.Report) {
 	if r.WakeLogErr != "" {
 		fmt.Fprintf(w, "wake log: %s\n", r.WakeLogErr)
 	}
+	for _, j := range r.JobsStarted { // D192
+		fmt.Fprintf(w, "schedule: started %s\n", j)
+	}
+	for _, j := range r.JobsFinished {
+		fmt.Fprintf(w, "schedule: %s\n", j)
+	}
+	if r.ScheduleErr != "" {
+		fmt.Fprintf(w, "schedule: %s\n", r.ScheduleErr)
+	}
 }
 
 // contextWindow is a model's context window in tokens, 0 = unknown (D131).
@@ -351,6 +366,12 @@ func watchCmd(d Deps) *cobra.Command {
 					fmt.Fprintf(cmd.ErrOrStderr(), "watch: %v\n", err)
 				}
 				if once {
+					if w.Schedule != nil { // D192: let what this pass started finish, and record it
+						w.Schedule.Wait()
+						_, done, err := w.Schedule.Tick()
+						printReport(out, watch.Report{JobsFinished: done})
+						return err
+					}
 					return nil
 				}
 				time.Sleep(interval)
