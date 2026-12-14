@@ -507,6 +507,12 @@ func TestRemoteWaitingReport(t *testing.T) {
 	if ms := human(fx, "no Loop starts: budget"); len(ms) != 1 || !strings.Contains(ms[0].Body, "50.0M") {
 		t.Fatalf("budget problem mail: %+v", ms)
 	}
+	problems = map[string]string{"merge T-4": "T-4's branch touches .github/x.yml (protected: .github/**)"} // D174
+	fx.clk.t = fx.clk.t.Add(time.Minute)
+	fx.tick()
+	if ms := human(fx, "T-4 not merged automatically"); len(ms) != 1 || ms[0].Task != "T-4" || !strings.Contains(ms[0].Body, ".github") {
+		t.Fatalf("merge problem mail: %+v", ms)
+	}
 	waiting, problems = map[string]string{"T-1": "2/2 Loops active"}, map[string]string{}
 	fx.clk.t = fx.clk.t.Add(time.Minute)
 	if r := fx.tick(); r.Waiting["T-1"] == "" {

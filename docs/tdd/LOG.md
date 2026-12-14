@@ -3575,3 +3575,20 @@ The gap: when a remote task's Loop fails, D118 blocks the task. When the human u
 - TestAutoMergeNeedsReviewer (config: defaults, set, no reviewer, a remote reviewer doesn't count, a bad value).
 - TestAutoMergeNeedsReviewerCLI (cli: up refused, doctor fails, the problem shown, up with a reviewer); TestDeliveredDefaultReviewer (remote).
 - **Mutants caught:** a remote reviewer counting; up starting anyway; doctor silent; the default reviewer outside auto mode; review-request to nobody.
+
+## Cycle 74: the watcher merges an approved remote task by aw's rules (auto-loops A5, D174)
+
+- **Why.** In auto mode an approved task sat waiting for devops or the human to run `aw merge`.
+- **D174.** With `[auto] merge = "rules"`, the dispatcher merges an approved remote task once the task's current Loop delivered (its verify passed), and only if that Loop's branch is the branch the reviewer approved. An earlier round's Loop never counts. `Dispatcher.Merge` (cli `p.autoMerge`) then checks two more things:
+  - The diff against the integration branch touches no `protect` path; otherwise it's refused, naming the file and the rule, and left for `aw merge`.
+  - The main checkout is clean and on the integration branch; otherwise it waits and retries on the next pass.
+- **Merging:** it then merges exactly as `aw merge` does. The body moved into `mergeTask`, which both share: the merged mail goes to the managers and qa, the qa worktrees sync, and a conflict sends changes-requested to the owner (D12).
+- **Who it sends as:** the first `merge` holder, or the watcher in a project with none. `task.Allowed` lets the watcher send `merged` and an approved task's conflict `changes-requested`, nothing else.
+- **What people see:** a refused merge is mailed once to the human, "T-n not merged automatically", with the reason, and shown in the watch line.
+- **Paths:** A5's "the diff stays inside the task's paths" isn't checked, because tasks have no `paths` field yet. The protect rules cover the safety part.
+
+### Tests
+- TestAutoMergeDispatch (remote): a stale-branch Loop isn't merged; merged, wait, refused and merge = human.
+- TestAutoMerge (cli, real git): protected path refused; dirty checkout waits; main untouched; the merge moves the task to in-qa with mail from devops.
+- TestWatcherMayMerge (task), plus the watch and loop report checks.
+- **Mutants caught:** a stale branch merged; merge = human merging; protect ignored; a dirty checkout merged; always sending as the watcher; the watcher sending anything; a plain problem mail.

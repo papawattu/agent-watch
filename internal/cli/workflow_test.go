@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -228,5 +229,47 @@ func TestCheckWrites(t *testing.T) {
 	out, err := e.runIn("", "", "check")
 	if err == nil || !strings.Contains(out, "qa") || !strings.Contains(out, "src/fix.go") || strings.Contains(out, "login_test.go") || strings.Contains(out, "anything.go") {
 		t.Fatalf("check: err=%v\n%s", err, out)
+	}
+}
+
+// D174 (auto-loops A5): the watcher's merge by rules refuses a diff touching a protected path,
+// waits while the main checkout isn't clean on the integration branch, and otherwise merges as
+// aw merge does, as the merge holder (or the watcher with none).
+func TestAutoMerge(t *testing.T) {
+	e := gitProject(t)
+	e.toReview()
+	e.run("reviewer", "mail", "reply", "latest", "--kind", "approved", "-m", "LGTM")
+	d := e.deps("", &bytes.Buffer{}, &bytes.Buffer{}, "")
+	p, err := d.load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	tk, _ := p.Tasks.Get("T-1")
+	// A protected path in the diff: refused, main untouched.
+	wt := e.worktree("builder-1")
+	e.commit(wt, ".github/workflows/ci.yml", "on: push\n", "ci")
+	head0 := e.git(e.root, "rev-parse", "HEAD")
+	if m := p.autoMerge(tk); !strings.Contains(m.Refused, ".github/workflows/ci.yml") || !strings.Contains(m.Refused, ".github/**") {
+		t.Fatalf("protected: %+v", m)
+	}
+	e.git(wt, "reset", "-q", "--hard", "HEAD~1")
+	// A dirty checkout: wait.
+	os.WriteFile(filepath.Join(e.root, "README.md"), []byte("local edit\n"), 0o644)
+	if m := p.autoMerge(tk); !strings.Contains(m.Wait, "uncommitted") {
+		t.Fatalf("dirty: %+v", m)
+	}
+	e.git(e.root, "checkout", "README.md")
+	if e.git(e.root, "rev-parse", "HEAD") != head0 {
+		t.Fatal("a refused or waiting merge moved main")
+	}
+	m := p.autoMerge(tk)
+	if m.Merged == "" || m.Err != nil {
+		t.Fatalf("merge: %+v", m)
+	}
+	if s := taskState(t, e, "T-1"); s != "in-qa" {
+		t.Fatalf("after merge: %s", s)
+	}
+	if got := e.latest("qa"); !strings.Contains(got, "Kind: merged") || !strings.Contains(got, "From: devops") {
+		t.Fatalf("merged mail from the merge holder:\n%s", got)
 	}
 }

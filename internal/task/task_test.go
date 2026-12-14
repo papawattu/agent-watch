@@ -864,3 +864,24 @@ func TestWait(t *testing.T) {
 		t.Fatal("an assigned task is its owner's to move, not to wait")
 	}
 }
+
+// D174: the watcher, merging by rules in a project with no merge holder, may send merged and a
+// merge conflict's changes-requested for an approved task; nothing else.
+func TestWatcherMayMerge(t *testing.T) {
+	k := &Task{ID: "T-1", State: Approved, Owner: "builder-1", Reviewer: "reviewer"}
+	none := func(string) bool { return false }
+	for _, kind := range []string{"merged", "changes-requested"} {
+		if err := Allowed(k, "watcher", kind, none); err != nil {
+			t.Fatalf("%s: %v", kind, err)
+		}
+	}
+	for _, kind := range []string{"approved", "qa-passed", "accepted"} {
+		if Allowed(k, "watcher", kind, none) == nil {
+			t.Fatalf("the watcher may not send %s", kind)
+		}
+	}
+	k.State = InReview
+	if Allowed(k, "watcher", "changes-requested", none) == nil {
+		t.Fatal("only an approved task's merge conflict")
+	}
+}

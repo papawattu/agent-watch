@@ -57,6 +57,9 @@ type Dispatcher struct {
 	// and sums today's from every project's Loops.
 	TokensPerDay int64
 	Spent        func(all []coxswain.Loop) (int64, error)
+	// Merge merges an approved task's branch by aw's rules (D174); used only with [auto] merge =
+	// "rules", and only once the task's current Loop delivered the approved branch.
+	Merge func(t *task.Task) MergeResult
 	// Turns is the record every project shares to take turns at the shared limits (D168); nil =
 	// first come, first served.
 	Turns       *capacity.Turns
@@ -93,6 +96,14 @@ type Result struct {
 	Retried     []string          // "T-n loop-name reason" per Loop aw re-ran by itself after an infrastructure failure (D150)
 	Waiting     map[string]string // by task ID: why a Loop it would start waits (D159)
 	Problems    map[string]string
+}
+
+// MergeResult is what Merge did (D174): merged (the new head), why it waits (a busy or dirty
+// checkout), why aw's rules refuse it (a person merges it), or an error. A conflict is merged ""
+// with the task sent back as changes-requested, which Merge reports as Conflict.
+type MergeResult struct {
+	Merged, Wait, Refused, Conflict string
+	Err                             error
 }
 
 // autoSteps starts the history note of a round aw re-ran with maxSteps doubled (D172).
@@ -333,6 +344,24 @@ func (d *Dispatcher) Pass(loops []coxswain.Loop) Result {
 		var kind string
 		var err error
 		switch {
+		case t.State == task.Approved && d.Config.Auto.Merge == "rules" && d.Merge != nil:
+			// D174: merged by aw's rules once this round's Loop delivered the approved branch.
+			if !has || !l.Delivered || l.Branch == "" || l.Branch != t.Branch {
+				continue
+			}
+			switch m := d.Merge(t); {
+			case m.Err != nil:
+				res.Problems["merge "+t.ID] = m.Err.Error()
+			case m.Wait != "":
+				res.Waiting[t.ID] = m.Wait
+			case m.Refused != "":
+				res.Problems["merge "+t.ID] = m.Refused
+			case m.Conflict != "":
+				res.Moved = append(res.Moved, t.ID+" changes-requested")
+			case m.Merged != "":
+				res.Moved = append(res.Moved, t.ID+" merged "+m.Merged)
+			}
+			continue
 		case t.State == task.InProgress && has && l.Delivered:
 			kind, err = "review-request", d.delivered(*a, t, l)
 		case t.State == task.InProgress && unblocked(t) && (has && l.Phase == "Failed" || gone || stalled):

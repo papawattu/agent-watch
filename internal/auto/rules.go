@@ -57,6 +57,9 @@ func pathWords(plan string) []string {
 	return out
 }
 
+// Match reports whether path matches glob as a protect pattern: ** spans directories (D174).
+func Match(glob, path string) bool { return globRE(glob).MatchString(path) }
+
 // globRE matches a whole path against a glob: ** spans directories, * and ? don't.
 func globRE(g string) *regexp.Regexp {
 	var b strings.Builder

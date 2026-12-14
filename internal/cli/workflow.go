@@ -112,49 +112,68 @@ func mergeCmd(d Deps) *cobra.Command {
 			if t.Branch == "" {
 				return fmt.Errorf("%s has no branch to merge", t.ID)
 			}
-			integ := p.Config.Settings.IntegrationBranch
-			if br, err := workspace.Branch(p.Root); err != nil {
-				return err
-			} else if br != integ {
-				return fmt.Errorf("the main checkout is on %q, not the integration branch %q: switch it first", br, integ)
-			}
-			if err := workspace.Clean(p.Root); err != nil {
-				return err
-			}
-			conflicts, err := workspace.Merge(p.Root, t.Branch, fmt.Sprintf("Merge %s: %s (%s)", t.ID, t.Title, t.Branch))
+			head, told, notes, err := mergeTask(p, me, t)
 			if err != nil {
 				return err
 			}
-			if len(conflicts) > 0 {
-				_, err := p.Store.Send(&mail.Message{From: me, To: []string{t.Owner}, Kind: "changes-requested", Task: t.ID,
-					Subject: fmt.Sprintf("%s: merge conflict with %s", t.ID, integ),
-					Body: fmt.Sprintf("Merging %s into %s conflicts in:\n  %s\nRebase or merge %s into your branch, resolve the conflicts, and ask for review again.\n",
-						t.Branch, integ, strings.Join(conflicts, "\n  "), integ)})
-				if err != nil {
-					return fmt.Errorf("merge conflict in %s, and telling %s failed: %w", strings.Join(conflicts, ", "), t.Owner, err)
-				}
-				return fmt.Errorf("not merged: conflict in %s. Sent back to %s as changes-requested", strings.Join(conflicts, ", "), t.Owner)
-			}
-			head, _ := workspace.Head(p.Root, "HEAD")
-			notes := syncNotes(p, integ) // D90
-			to := append(p.holders("task.manage"), p.holders("qa")...)
-			if len(to) == 0 {
-				to = []string{mail.Human}
-			}
-			var cc []string
-			if t.Owner != "" {
-				cc = []string{t.Owner}
-			}
-			if _, err := p.Store.Send(&mail.Message{From: me, To: to, Cc: cc, Kind: "merged", Task: t.ID,
-				Subject: fmt.Sprintf("%s merged into %s", t.ID, integ),
-				Body:    fmt.Sprintf("%s (%s) is merged into %s as %.10s. Ready for QA.\n", t.ID, t.Branch, integ, head) + notes}); err != nil {
-				return fmt.Errorf("merged %s into %s, but the merged mail failed: %w", t.ID, integ, err)
-			}
-			fmt.Fprintf(cmd.OutOrStdout(), "merged %s into %s (%.10s); told %s\n", t.ID, integ, head, strings.Join(append(to, cc...), ", "))
+			integ := p.Config.Settings.IntegrationBranch
+			fmt.Fprintf(cmd.OutOrStdout(), "merged %s into %s (%.10s); told %s\n", t.ID, integ, head, strings.Join(told, ", "))
 			fmt.Fprint(cmd.OutOrStdout(), notes)
 			return nil
 		},
 	}
+}
+
+// errConflict is a merge that conflicted; mergeTask has sent the task back as changes-requested.
+type errConflict struct{ files []string }
+
+func (e errConflict) Error() string {
+	return fmt.Sprintf("not merged: conflict in %s. Sent back to its owner as changes-requested", strings.Join(e.files, ", "))
+}
+
+// mergeTask merges an approved task's branch into the integration branch in the main checkout,
+// as me, and tells the managers and qa (D12, D90). It's aw merge's work, and the watcher's when
+// it merges by rules (D174). A conflict sends the task back to its owner and returns errConflict.
+func mergeTask(p *project, me string, t *task.Task) (head string, told []string, notes string, err error) {
+	integ := p.Config.Settings.IntegrationBranch
+	if br, err := workspace.Branch(p.Root); err != nil {
+		return "", nil, "", err
+	} else if br != integ {
+		return "", nil, "", fmt.Errorf("the main checkout is on %q, not the integration branch %q: switch it first", br, integ)
+	}
+	if err := workspace.Clean(p.Root); err != nil {
+		return "", nil, "", err
+	}
+	conflicts, err := workspace.Merge(p.Root, t.Branch, fmt.Sprintf("Merge %s: %s (%s)", t.ID, t.Title, t.Branch))
+	if err != nil {
+		return "", nil, "", err
+	}
+	if len(conflicts) > 0 {
+		_, err := p.Store.Send(&mail.Message{From: me, To: []string{t.Owner}, Kind: "changes-requested", Task: t.ID,
+			Subject: fmt.Sprintf("%s: merge conflict with %s", t.ID, integ),
+			Body: fmt.Sprintf("Merging %s into %s conflicts in:\n  %s\nRebase or merge %s into your branch, resolve the conflicts, and ask for review again.\n",
+				t.Branch, integ, strings.Join(conflicts, "\n  "), integ)})
+		if err != nil {
+			return "", nil, "", fmt.Errorf("merge conflict in %s, and telling %s failed: %w", strings.Join(conflicts, ", "), t.Owner, err)
+		}
+		return "", nil, "", errConflict{conflicts}
+	}
+	head, _ = workspace.Head(p.Root, "HEAD")
+	notes = syncNotes(p, integ) // D90
+	to := append(p.holders("task.manage"), p.holders("qa")...)
+	if len(to) == 0 {
+		to = []string{mail.Human}
+	}
+	var cc []string
+	if t.Owner != "" {
+		cc = []string{t.Owner}
+	}
+	if _, err := p.Store.Send(&mail.Message{From: me, To: to, Cc: cc, Kind: "merged", Task: t.ID,
+		Subject: fmt.Sprintf("%s merged into %s", t.ID, integ),
+		Body:    fmt.Sprintf("%s (%s) is merged into %s as %.10s. Ready for QA.\n", t.ID, t.Branch, integ, head) + notes}); err != nil {
+		return head, nil, notes, fmt.Errorf("merged %s into %s, but the merged mail failed: %w", t.ID, integ, err)
+	}
+	return head, append(to, cc...), notes, nil
 }
 
 func checkCmd(d Deps) *cobra.Command {

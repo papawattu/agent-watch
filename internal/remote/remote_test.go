@@ -1793,3 +1793,44 @@ func TestDeliveredDefaultReviewer(t *testing.T) {
 		}
 	}
 }
+
+// D174 (auto-loops A5): merging by rules, an approved remote task whose current Loop delivered
+// the approved branch is merged through Merge; one whose Loop didn't deliver that branch isn't.
+// Merge's answers become a move, a wait or a problem.
+func TestAutoMergeDispatch(t *testing.T) {
+	f := setup(t, true)
+	f.d.Config.Auto.Merge = "rules"
+	var asked []string
+	answer := MergeResult{Merged: "abc123"}
+	f.d.Merge = func(t *task.Task) MergeResult { asked = append(asked, t.ID); return answer }
+	f.task("Add a flag", "", "cox-builder-1")
+	f.d.Pass(nil)
+	const br = "aw/cox-builder-1/cox-builder-1-t-1-1-0123abcd"
+	l := f.deliver("cox-builder-1-t-1-1", "T-1", br)
+	f.d.Pass([]coxswain.Loop{l})
+	if err := f.d.Tasks.OnMail("reviewer", "T-1", "approved", "", func() error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	stale := l
+	stale.Branch = "aw/cox-builder-1/an-earlier-round"
+	if res := f.d.Pass([]coxswain.Loop{stale}); len(asked) != 0 || len(res.Moved) != 0 {
+		t.Fatalf("a Loop that didn't deliver the approved branch isn't merged: %v %+v", asked, res)
+	}
+	res := f.d.Pass([]coxswain.Loop{l})
+	if strings.Join(asked, ",") != "T-1" || strings.Join(res.Moved, ",") != "T-1 merged abc123" {
+		t.Fatalf("merged: %v %+v", asked, res)
+	}
+	answer = MergeResult{Wait: "the main checkout has uncommitted changes"}
+	if res = f.d.Pass([]coxswain.Loop{l}); res.Waiting["T-1"] != "the main checkout has uncommitted changes" {
+		t.Fatalf("wait: %+v", res)
+	}
+	answer = MergeResult{Refused: "it touches .github/workflows/ci.yml (protected: .github/**)"}
+	if res = f.d.Pass([]coxswain.Loop{l}); !strings.Contains(res.Problems["merge T-1"], ".github") {
+		t.Fatalf("refused: %+v", res)
+	}
+	f.d.Config.Auto.Merge = "human"
+	asked = nil
+	if f.d.Pass([]coxswain.Loop{l}); len(asked) != 0 {
+		t.Fatal("merge = human: the dispatcher doesn't merge")
+	}
+}

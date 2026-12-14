@@ -1721,6 +1721,9 @@ func (w *Watcher) remote(st *state, ls []coxswain.Loop, r *Report) error {
 		if id == "restarts" { // D130
 			subject, body = "couldn't read remote agents' restarts", "The watcher couldn't list the Loops' sandbox pods, so it can't stop a crash-looping agent"
 		}
+		if tid, ok := strings.CutPrefix(id, "merge "); ok { // D174
+			subject, body = tid+" not merged automatically", "The watcher didn't merge "+tid+" by aw's rules"
+		}
 		if id == "turns" { // D168
 			subject, body = "couldn't take turns with the other projects", "The watcher couldn't read or write the record projects share to take turns at the Loop limits"
 		}
@@ -1745,6 +1748,7 @@ func (w *Watcher) remote(st *state, ls []coxswain.Loop, r *Report) error {
 
 // taskRef is id if it names a task (problems may be about something else, such as "tasks").
 func taskRef(id string) string {
+	id = strings.TrimPrefix(id, "merge ") // D174
 	if strings.HasPrefix(id, "T-") || strings.HasPrefix(id, "B-") {
 		return id
 	}

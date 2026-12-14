@@ -152,6 +152,10 @@ func printReport(w io.Writer, r watch.Report) {
 			fmt.Fprintf(w, "couldn't take turns with the other projects: %s\n", r.NotDispatched[id])
 			continue
 		}
+		if tid, ok := strings.CutPrefix(id, "merge "); ok { // D174
+			fmt.Fprintf(w, "%s not merged automatically: %s\n", tid, r.NotDispatched[id])
+			continue
+		}
 		if id == "budget" { // D166
 			fmt.Fprintf(w, "no Loop starts: %s\n", r.NotDispatched[id])
 			continue
@@ -352,7 +356,8 @@ func (p *project) dispatcher(cx *coxswain.Client, now func() time.Time) *remote.
 		MaxRestarts: p.Config.Coxswain.MaxRestarts, FoldMail: p.foldMail(), Now: now,
 		MaxActive: p.Cluster.Loops.MaxActive, AllLoops: allLoops(p.Cluster, cx),
 		Model: p.modelLedger(), ModelEndpoint: p.Cluster.Loops.Endpoint,
-		TokensPerDay: p.Cluster.Loops.TokensPerDay, Spent: p.spent(now), Turns: p.loopTurns(now)}
+		TokensPerDay: p.Cluster.Loops.TokensPerDay, Spent: p.spent(now), Turns: p.loopTurns(now),
+		Merge: p.autoMerge}
 }
 
 // loopTurns is the record every project shares to take turns at the shared limits (D168); nil

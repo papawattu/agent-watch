@@ -485,7 +485,7 @@ func TestPrintRemoteReport(t *testing.T) {
 		Held:    map[string]string{"builder-2": "vllm is full (1 of 1 slots busy)"},
 		Waiting: map[string]string{"T-6": "3/3 Loops active"},
 		NotDispatched: map[string]string{"restarts": "pods is forbidden", "branches": "git push: denied", "loop x-1": "forbidden", "T-2": "no template",
-			"cluster": "loops is forbidden", "budget": "today's Loop tokens reached tokens_per_day (50.0M)"}})
+			"cluster": "loops is forbidden", "budget": "today's Loop tokens reached tokens_per_day (50.0M)", "merge T-7": "protected"}})
 	for _, want := range []string{
 		"T-4: resumed its paused Loop cox-builder-1-t-4-1",
 		"T-5: retried after an infrastructure failure (VerifyInfraFailed), as Loop cox-builder-1-t-5-2",
@@ -497,6 +497,7 @@ func TestPrintRemoteReport(t *testing.T) {
 		"T-6 waits for a Loop slot: 3/3 Loops active",
 		"couldn't count the cluster's Loops: loops is forbidden",
 		"no Loop starts: today's Loop tokens reached tokens_per_day (50.0M)",
+		"T-7 not merged automatically: protected",
 	} {
 		if !strings.Contains(b.String(), want) {
 			t.Errorf("no %q in:\n%s", want, b.String())
@@ -614,7 +615,7 @@ func TestDispatcherClusterSettings(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if disp := p.dispatcher(nil, d.Now); disp.MaxActive != 0 || disp.AllLoops != nil {
+	if disp := p.dispatcher(nil, d.Now); disp.MaxActive != 0 || disp.AllLoops != nil || disp.Merge == nil {
 		t.Fatalf("no cluster file, no limit: %d", disp.MaxActive)
 	}
 	os.WriteFile(cluster, []byte("[loops]\nmax_active = 2\n"), 0o644)
