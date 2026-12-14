@@ -374,6 +374,50 @@ func TestDelivered(t *testing.T) {
 	}
 }
 
+// D157: two passes over a Delivered Loop whose review-request can't be delivered record the
+// branch on the task once.
+func TestSetBranchOnceWhenReviewRequestFails(t *testing.T) {
+	f := setup(t, true)
+	f.task("Add a flag", "Make --x work.", "cox-builder-1")
+	f.d.Pass(nil)
+	// Make the reviewer unknown to the mail directory so the review-request can't be sent.
+	if _, err := f.d.Tasks.Assign(task.Human, "T-1", "cox-builder-1", "ghost-reviewer"); err != nil {
+		t.Fatal(err)
+	}
+	const br = "aw/cox-builder-1/cox-builder-1-t-1-1-0123abcd"
+	l := f.deliver("cox-builder-1-t-1-1", "T-1", br)
+	// Pass 1: SetBranch runs, Send fails (unknown recipient), problem reported.
+	res := f.d.Pass([]coxswain.Loop{l})
+	if len(res.Moved) != 0 {
+		t.Fatalf("pass 1 moved: %+v", res)
+	}
+	if p, ok := res.Problems["T-1"]; !ok || !strings.Contains(p, "ghost-reviewer") {
+		t.Fatalf("pass 1 problem: %v", res.Problems)
+	}
+	// Pass 2: SetBranch is a no-op, Send fails again, problem reported again.
+	res = f.d.Pass([]coxswain.Loop{l})
+	if len(res.Moved) != 0 {
+		t.Fatalf("pass 2 moved: %+v", res)
+	}
+	if p, ok := res.Problems["T-1"]; !ok || !strings.Contains(p, "ghost-reviewer") {
+		t.Fatalf("pass 2 problem: %v", res.Problems)
+	}
+	// The task's branch is set, with exactly one branch history event.
+	tk := f.state("T-1")
+	if tk.Branch != br {
+		t.Fatalf("branch: %q", tk.Branch)
+	}
+	var branchEvents int
+	for _, e := range tk.History {
+		if e.Note == "branch "+br {
+			branchEvents++
+		}
+	}
+	if branchEvents != 1 {
+		t.Fatalf("expected one branch event, got %d: %+v", branchEvents, tk.History)
+	}
+}
+
 // E2 (D118)
 func TestFailed(t *testing.T) {
 	f := setup(t, true)
