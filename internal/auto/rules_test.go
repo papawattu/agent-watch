@@ -27,6 +27,9 @@ func TestCheckPlan(t *testing.T) {
 		{"* stays in its directory", "edit docs/specs/auto-loops.md", ""},
 		{"* within it", "edit docs/README.md", `(protected: docs/*.md)`},
 		{"too big", strings.Repeat("x", 201), "201 bytes, over max_plan_bytes (200)"},
+		{"a word isn't a path", "There are no push credentials or secrets in the sandbox.", ""},
+		{"a file is", "read credentials.json first", `"credentials.json" (protected: **/*credential*)`},
+		{"a dir is", "list secrets/ for the keys", `"secrets/" (protected: **/*secret*)`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got := rules().Check(tc.plan)
@@ -36,6 +39,11 @@ func TestCheckPlan(t *testing.T) {
 		})
 	}
 	r := rules()
+	r.Protect = append(r.Protect, "Makefile")
+	if got := r.Check("add a target to Makefile"); !strings.Contains(got, `"Makefile"`) {
+		t.Fatalf("an exact protected name with no dot: %q", got)
+	}
+	r = rules()
 	r.TokensPerDay, r.Spent = 1000, 1000
 	if got := r.Check("fine"); !strings.Contains(got, "budget") {
 		t.Fatalf("over budget: %q", got)

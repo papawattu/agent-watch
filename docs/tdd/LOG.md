@@ -3710,3 +3710,9 @@ The gap: when a remote task's Loop fails, D118 blocks the task. When the human u
 - **Why.** pixme's first auto-mode Loop (builder-1-t-221-1) had a clean plan, but aw's rules stopped it with "mentions protected path PLAN.md". The plan only said "the harness writes PLAN.md from my reply", because coxswain's planner writes its plan as PLAN.md. Every coxswain plan names it, so the orchestrator could never approve one.
 - **D181.** PLAN.md is out of `config.DefaultProtect`. A repo whose own PLAN.md matters, like agent-watch with its design doc (the case the default came from), lists it in `[auto] protect`. The spec's default list and AC 5 are updated.
 - **Tests:** TestDefaultsAllowPlanFile (auto). T-2's plan is still stopped as a project rule. TestAutoApprove and TestLoopApproveRules now use .github instead.
+
+## Cycle 82: a word in a plan isn't a path (D182)
+
+- **Why.** pixme's second auto-mode plan (builder-2-t-217-1) was stopped with "mentions protected path credentials (protected: **/*credential*)". The plan only said in prose that the sandbox has no push credentials. The globs matched any word.
+- **D182.** A plan word is checked against the protected globs only if it looks like a path, with a `/` or a `.` in it, or if it's exactly a protected name (so a project's `Makefile` still matches). A directory written with a trailing slash ("secrets/") matches its glob.
+- **Tests:** TestCheckPlan gained a word that isn't a path, a file, a directory and an exact name. **Mutants caught:** words counting as paths; exact names skipped; a directory not a path; the trailing slash.

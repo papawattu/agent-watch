@@ -27,7 +27,12 @@ func (r Rules) Check(plan string) string {
 	for _, g := range r.Protect {
 		re := globRE(g)
 		for _, w := range words {
-			if re.MatchString(w) {
+			// D182: a bare word is prose ("no push credentials here"), not a path, unless it's
+			// exactly a protected name such as Makefile.
+			if !strings.ContainsAny(w, "/.") && w != g {
+				continue
+			}
+			if re.MatchString(w) || re.MatchString(strings.TrimSuffix(w, "/")) { // "secrets/" is the directory
 				if w == g {
 					return fmt.Sprintf("the plan mentions protected path %q", w)
 				}
