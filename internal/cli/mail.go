@@ -15,7 +15,7 @@ import (
 
 func mailCmd(d Deps) *cobra.Command {
 	c := &cobra.Command{Use: "mail", Short: "Send and read mail between agents and the human"}
-	c.AddCommand(sendCmd(d), inboxCmd(d), readCmd(d), replyCmd(d), threadCmd(d))
+	c.AddCommand(sendCmd(d), inboxCmd(d), readCmd(d), replyCmd(d), threadCmd(d), purgeCmd(d))
 	return c
 }
 

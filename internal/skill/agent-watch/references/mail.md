@@ -4,6 +4,7 @@
 - `aw mail inbox`: your messages, newest last; `*` marks unread.
 - `aw mail read <id|latest>`: print one and mark it read. An ID prefix is enough.
 - `aw mail thread <id>`: the whole conversation it belongs to.
+- `aw mail purge`: mark your stale unread mail read (older than 72h, or about a finished task). Nothing is deleted; `--dry-run` lists what it would mark.
 
 ## Sending
 ```sh

@@ -3508,6 +3508,22 @@ The gap: when a remote task's Loop fails, D118 blocks the task. When the human u
 - TestFairTurns (remote): acme waits for pixme; after pixme starts, acme starts and records it, so pixme is next; with nothing left waiting acme holds nobody back. TestDispatcherClusterSettings checks the record's path (cli).
 - **Mutants caught:** no yield; a start not recorded; always recorded as waiting; not wired; stale records counted; no tie-break; the record lowered.
 
+## Cycle 69: aw mail purge marks stale mail read (D169)
+
+- **Why.** Agents' inboxes filled with unread mail nobody would act on: pixme's qa had 45 unread (39 FYI "T-n merged into main"), coxswain's devops 24 from days ago, the remote cox-builder-1 19 about long-finished tasks, and the human inboxes 92, 74 and 20, mostly watcher status. The watcher nudged each once and the agents never read them. The counts show in `aw who` and the TUI, and D156 folds a remote agent's unread mail into its next Loop's goal, so stale mail is noise there too.
+- **D169: `aw mail purge`.** Marks stale unread messages read, new/ to cur/ with the S flag, as `aw mail read` does (`Store.MarkSeen`). Nothing is deleted, so history and threads stay.
+  - **Stale** (either): unread and older than `--older-than` (default `72h`; Go durations or days, `7d`, `1.5d`; `0` turns it off; negative refused), or naming a task (Task header) that is closed, accepted or rejected (not `Open()`); `--keep-finished` turns that off. A message that is both counts as finished task.
+  - **Never purged:** mail from the human to an agent by the finished-task rule alone (only by age; the human's own inbox has no such exception), and anything younger than 1h (`mail.PurgeFloor`), whatever the criteria.
+  - **Whose inbox:** an agent only its own (naming another agent, or `--all`, is refused). The human: the human inbox with no args, the agents it names (`aw mail purge qa builder-2`), or `--all` (every agent's, then the human's). Names and `--all` together are refused.
+  - **Output:** one line per mailbox, `qa: 4 marked read (2 finished task, 2 older than 72h), 3 left unread`; a `total:` line when there's more than one. `--dry-run` says "would be marked read", lists each message under its line (id, from, age, subject, why: `finished task T-1` or `older than 72h`) and changes nothing.
+  - The rule is the pure `mail.PurgeRule.Why(m, box, now)` (Keep, FinishedTask, OlderThan); the CLI looks each task up once per run.
+
+### Tests
+- TestStaleWhy (mail): fresh and open; finished; old; exactly the age isn't older; old and finished counts as finished; the 1h floor beats a finished task and a 1m age; just past the floor; human to agent kept by finished task, purged by age; human to human finished; keep-finished; older-than 0.
+- TestMailPurgeCriteria (cli): both by default, `--keep-finished`, `--older-than 0`, neither, `4d` and `5d`, and the 1h floor (`--older-than 1m` leaves only the in-flight message), checking the line and new/.
+- TestMailPurgeKeepsHumanAndInFlight, TestMailPurgeDryRun (the listing, and new/ unchanged), TestMailPurgeScopes (agent refused for another box and `--all`, unknown name, names with `--all`, human default, named agents with the total), TestMailPurgeAll, TestMailPurgeBadAge, TestParseAge (cli).
+- **Mutants, all caught:** nofloor, humanignored, humantohuman (human's own inbox exempt too), oldfirst (age counted before finished), agege (`>=`), zeroon (`--older-than 0` not off), keepinverted, openinverted, dryMarks (dry run marks), agentother, agentall, allnohuman, totalone (total for one box), dayshours, negative, leftcount, humandefault, unknownname, bothallnamed.
+
 ## Cycle 70: plan approval, aw's rules first, then the orchestrator (auto-loops A3, D170)
 
 - **Why.** D146 lets an orchestrator with `loop.approve` approve a remote builder's plan, but nothing stopped it approving a bad one. T-2's first plan would have replaced the repo's PLAN.md. Auto mode needs rules the orchestrator can't get past, and a way back to the human when it doesn't decide.
