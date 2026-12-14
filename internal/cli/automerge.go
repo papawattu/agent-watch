@@ -126,7 +126,7 @@ func (p *project) runCheck(c *mergeCheck) {
 	p.checkMu.Unlock()
 	line := p.Config.Auto.AfterMergeCheck
 	go func() {
-		c.err = afterMergeCheck(p.Root, line)
+		c.err = afterMergeCheck(p.Root, line, "AW_TASK="+c.Task, "AW_MERGE_HEAD="+c.Head)
 		close(c.done)
 	}()
 	select {
@@ -177,11 +177,14 @@ func (p *project) pendingCheck(t *task.Task) (remote.MergeResult, bool) {
 }
 
 // runHook runs line with sh in dir, up to checkTimeout, and returns the output's last 4000 bytes.
-func runHook(dir, line string) (string, error) {
+func runHook(dir, line string, env ...string) (string, error) {
 	cx, cancel := context.WithTimeout(context.Background(), checkTimeout)
 	defer cancel()
 	c := exec.CommandContext(cx, "sh", "-c", line)
 	c.Dir = dir
+	if len(env) > 0 {
+		c.Env = append(os.Environ(), env...)
+	}
 	out, err := c.CombinedOutput()
 	if len(out) > 4000 {
 		out = append([]byte("…"), out[len(out)-4000:]...)
@@ -189,9 +192,11 @@ func runHook(dir, line string) (string, error) {
 	return string(out), err
 }
 
-// afterMergeCheck runs line with sh in dir; a failure carries the output's tail.
-func afterMergeCheck(dir, line string) error {
-	out, err := runHook(dir, line)
+// afterMergeCheck runs line with sh in dir; a failure carries the output's tail. The watcher's
+// check gets AW_TASK and AW_MERGE_HEAD (D189), so it can diff the merge itself
+// ("$AW_MERGE_HEAD^1" "$AW_MERGE_HEAD") even if HEAD has moved on since.
+func afterMergeCheck(dir, line string, env ...string) error {
+	out, err := runHook(dir, line, env...)
 	if err == nil {
 		return nil
 	}

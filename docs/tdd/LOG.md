@@ -3754,3 +3754,9 @@ The gap: when a remote task's Loop fails, D118 blocks the task. When the human u
 - **Why.** pixme's orchestrator blocked T-221 after qa failed it, to wait for its bug T-223. `settleParent` only moves a parent back to in-qa while the parent is in qa-failed, so T-223 being fixed would leave T-221 blocked. Unblocking it would put it in qa-failed with nothing left to move it.
 - **D188.** `Unblock` into qa-failed checks the task's bugs. If there are any and all are resolved, it goes to in-qa. The history note stays "unblock" (D186 reads it).
 - **Tests:** TestUnblockAfterBugs (one bug open: qa-failed; all resolved: in-qa; no bugs: qa-failed). **Mutants caught:** never to in-qa; an open bug treated as resolved; no bugs treated as all resolved (caught only once that case was added).
+
+## Cycle 89: the check after merging knows its merge (D189)
+
+- **Why.** pixme's check picks browser specs from `git diff --name-only HEAD^1 HEAD`. With the check in the background (D183), HEAD can move on before that line runs, for example after a commit to fix the check itself, and the check would then test the wrong files.
+- **D189.** The watcher's after_merge_check gets `AW_TASK` and `AW_MERGE_HEAD` in its environment. `runHook` and `afterMergeCheck` take extra environment entries. after_accept is unchanged.
+- **Tests:** TestAutoMergeCheck's passing case checks both variables. **Mutant caught:** no environment.

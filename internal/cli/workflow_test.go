@@ -287,7 +287,7 @@ func TestAutoMergeCheck(t *testing.T) {
 		name, check, team string
 	}{
 		{"fails", "echo broke the build; exit 3", ""},
-		{"passes", "test -f feature.go", ""},
+		{"passes", `test -f feature.go && test "$AW_TASK" = T-1 && test "$(git rev-parse HEAD)" = "$AW_MERGE_HEAD"`, ""},
 		{"no qa", "true", "[team]\norchestrator = 1\nbuilder = 2\nreviewer = 1\ndevops = 1\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
