@@ -3633,3 +3633,43 @@ The gap: when a remote task's Loop fails, D118 blocks the task. When the human u
 - **Why.** pixme's builder-2-t-11-1 sat Paused (ModelUnavailable) for 46h after T-11 closed. D126's cleanup only took finished Loops, so a paused one whose task was over stayed for ever.
 - **D178.** A Paused Loop is deleted once it's loop_retention old, under the same rules as a finished one: a later round replaced it, or its task is over or gone. An open task's latest paused round is kept, even by `aw loop purge --all`, because unblocking resumes it (D130).
 - **Tests:** TestCleanupPausedLoops. **Mutants caught:** paused kept; purge --all taking a resumable paused round.
+
+## Cycle 79: review Loops (all-loop §4, D179)
+
+- **Why.** Auto merging needs a real reviewer (D173), and that meant a local agent. A remote-only team (agent-watch's), or a team moving off local agents (pixme), had no reviewer. The all-loop spec's first step is review Loops.
+- **D179.** `[coxswain] review_loops = true` makes a remote agent whose persona may review run each review as a coxswain Loop. `Config.Reviewer()` is the default reviewer: a local reviewer first, otherwise with review_loops a remote one. It counts for `[auto] merge = "rules"`, and a delivered task with no reviewer gets it.
+- **The review pass** runs before builds in each dispatcher pass. For a task in review whose reviewer reviews in Loops, it starts `<reviewer>-t-n-k` from the reviewer's template (`.aw/loops/reviewer.yaml`) with these settings:
+  - `workspace.ref` set to the delivered branch;
+  - `delivery: None`;
+  - `approval: Auto`;
+  - one acceptance check, `cat .aw-review.json`.
+  - The goal says it's a read-only review: diff against the integration branch, what to check, P1/P2 block and P3 doesn't, and the verdict as JSON, `{"verdict": "approved"|"changes-requested", "summary", "findings": [{severity, file, line, text}]}`.
+- **How the verdict comes back.** coxswain keeps a passing verify's check output in `status.verify.checkOutputs` (coxswain T-73), and aw decodes it, along with `spec.workspace.ref`, into `coxswain.Loop`. The verdict is the last JSON object in that output with a known verdict.
+- **What aw does with it:**
+  - It's sent as the reviewer, to the owner, as approved or changes-requested, with the findings as lines ("- P1 a.go:3 nil deref"), and the reviewer's review-requests for the task are marked read.
+  - changes-requested forks the build's next round with the findings in its goal (D119).
+  - approved goes to merging by rules (D174) or to a person.
+- **Rules:**
+  - A review counts only for the branch it ran on, so a new round's branch gets a new review.
+  - A running review isn't doubled.
+  - A failed review Loop, or one with no verdict, is re-run once for that branch; a second one blocks the task to the managers.
+  - Review Loops take the same gates as builds: max_loops, max_active, model group, budget and turns.
+  - review-request joins the mail a remote agent takes in, so it isn't bounced (D144).
+- **The refactor:** `createLoop` is the manifest code that build and review Loops share. Its template, metadata, repo and secret come from `dispatchSteps`.
+- **Needs** a coxswain controller with T-73. The live one (b76e09c, 2026-12-12) predates it, so until it's redeployed a review Loop finds no output and the task is blocked after two tries.
+
+### Tests
+- TestReviewLoop: changes-requested, then the fork with findings, then a new branch's review approved.
+- TestReviewLoopNoVerdict; TestReviewLoopGated (max_active, flag off); TestParseVerdict; TestDecodeRefAndCheckOutputs; config Reviewer; the bounce test.
+- **Mutants caught:**
+  - an old branch's review counting;
+  - a double review;
+  - retrying forever, or never retrying;
+  - any JSON counting as a verdict;
+  - the verdict having to start the output;
+  - findings dropped;
+  - a review delivering a PR or waiting for plan approval;
+  - review Loops ungated;
+  - review-requests left unread;
+  - review Loops without the flag;
+  - a remote reviewer counting without the flag.

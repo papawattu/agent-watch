@@ -1,0 +1,226 @@
+package remote
+
+import (
+	"encoding/json"
+	"fmt"
+	"strings"
+
+	"agent-watch/internal/config"
+	"agent-watch/internal/coxswain"
+	"agent-watch/internal/mail"
+	"agent-watch/internal/task"
+)
+
+// verdictFile is where a review Loop writes its verdict; its one check prints it, and coxswain
+// keeps the output of a passing verify's checks in status (T-73).
+const verdictFile = ".aw-review.json"
+
+// Verdict is what a review Loop decides (D179).
+type Verdict struct {
+	Verdict  string    `json:"verdict"` // approved | changes-requested
+	Summary  string    `json:"summary"`
+	Findings []Finding `json:"findings"`
+}
+
+// Finding is one problem a review Loop found.
+type Finding struct {
+	Severity string `json:"severity"`
+	File     string `json:"file"`
+	Line     int    `json:"line"`
+	Text     string `json:"text"`
+}
+
+// parseVerdict finds the verdict in what the Loop's checks printed: the last JSON object, from
+// the end, that has a known verdict (D179).
+func parseVerdict(outs []string) (Verdict, bool) {
+	for i := len(outs) - 1; i >= 0; i-- {
+		s := outs[i]
+		for at := strings.LastIndex(s, "{"); at >= 0; at = strings.LastIndex(s[:at], "{") {
+			var v Verdict
+			if json.NewDecoder(strings.NewReader(s[at:])).Decode(&v) == nil {
+				v.Verdict = strings.ToLower(strings.TrimSpace(v.Verdict))
+				if v.Verdict == "approved" || v.Verdict == "changes-requested" {
+					return v, true
+				}
+			}
+		}
+	}
+	return Verdict{}, false
+}
+
+// body is the verdict as a review mail.
+func (v Verdict) body() string {
+	var b strings.Builder
+	if v.Summary != "" {
+		b.WriteString(strings.TrimSpace(v.Summary) + "\n")
+	}
+	if len(v.Findings) > 0 {
+		b.WriteString("\nFindings:\n")
+		for _, f := range v.Findings {
+			at := f.File
+			if f.Line > 0 {
+				at = fmt.Sprintf("%s:%d", f.File, f.Line)
+			}
+			fmt.Fprintf(&b, "- %s %s %s\n", f.Severity, at, strings.TrimSpace(f.Text))
+		}
+	}
+	if b.Len() == 0 {
+		b.WriteString(v.Verdict + "\n")
+	}
+	return b.String()
+}
+
+// reviewer is the remote agent that reviews t in Loops (D179), if there is one.
+func (d *Dispatcher) reviewer(t *task.Task) (config.Agent, bool) {
+	x := d.Config.Coxswain
+	if x == nil || !x.ReviewLoops {
+		return config.Agent{}, false
+	}
+	name := t.Reviewer
+	if name == "" {
+		name, _ = d.Config.Reviewer()
+	}
+	a, ok := d.Config.Agent(name)
+	if !ok || !a.Remote() || !a.Persona.Has("review") {
+		return config.Agent{}, false
+	}
+	return *a, true
+}
+
+// reviews runs review Loops (D179): for each task in review whose reviewer reviews in Loops, a
+// read-only Loop on the delivered branch; its verdict is sent as the reviewer. A failed Loop or
+// one with no verdict is re-run once for the branch, then the task is blocked to the managers.
+func (d *Dispatcher) reviews(loops []coxswain.Loop, tasks []*task.Task, active map[string]int, room func(string, int) bool, started func(int), res *Result) {
+	for _, t := range tasks {
+		if t.State != task.InReview || t.Branch == "" {
+			continue
+		}
+		a, ok := d.reviewer(t)
+		if !ok {
+			continue
+		}
+		// This branch's review Loops, and the highest round of any.
+		var mine []coxswain.Loop
+		n := d.recorded(a.Name, t.ID)
+		for _, l := range loops {
+			if l.Labels[coxswain.AgentLabel] != a.Name || l.Labels[TaskLabel] != t.ID {
+				continue
+			}
+			n = max(n, round(l.Name))
+			if l.Ref == t.Branch {
+				mine = append(mine, l)
+			}
+		}
+		var last *coxswain.Loop
+		for i := range mine {
+			if last == nil || round(mine[i].Name) > round(last.Name) {
+				last = &mine[i]
+			}
+		}
+		switch {
+		case last != nil && !finished(last.Phase):
+			continue // reviewing
+		case last != nil && last.Phase == "Succeeded":
+			if v, ok := parseVerdict(last.CheckOutputs); ok {
+				if err := d.sendVerdict(a, t, *last, v); err != nil {
+					res.Problems[t.ID] = err.Error()
+					continue
+				}
+				res.Moved = append(res.Moved, t.ID+" "+v.Verdict)
+				continue
+			}
+		}
+		if len(mine) >= 2 {
+			why := "its review Loop failed"
+			if last.Phase == "Succeeded" {
+				why = "its review Loop ended with no verdict (" + verdictFile + " missing or not {\"verdict\": \"approved\"|\"changes-requested\", …})"
+			} else if last.FailedReason != "" {
+				why += " (" + last.FailedReason + ": " + strings.TrimSpace(last.FailedMessage+" "+last.Blocked) + ")"
+			}
+			if err := d.block(a, t, fmt.Sprintf("%s can't be reviewed automatically: %s, twice, on branch %s (Loops %s). "+
+				"Review it yourself (aw loop logs %s), or unblock it to review it again.", t.ID, why, t.Branch, mineNames(mine), last.Name)); err != nil {
+				res.Problems[t.ID] = err.Error()
+				continue
+			}
+			res.Moved = append(res.Moved, t.ID+" blocked")
+			continue
+		}
+		if active[a.Name] >= d.Config.Coxswain.MaxLoops || !room(t.ID, 0) {
+			continue
+		}
+		name := strings.ToLower(fmt.Sprintf("%s-%s-%d", a.Name, t.ID, n+1))
+		if err := d.dispatchReview(a, t, name); err != nil {
+			res.Problems[t.ID] = err.Error()
+			continue
+		}
+		active[a.Name]++
+		started(0)
+		res.Dispatched = append(res.Dispatched, t.ID+" "+name+" review")
+	}
+}
+
+func mineNames(ls []coxswain.Loop) string {
+	var out []string
+	for _, l := range ls {
+		out = append(out, l.Name)
+	}
+	return strings.Join(out, ", ")
+}
+
+// sendVerdict sends the review Loop's verdict as the reviewer, to the task's owner, and reads
+// the reviewer's review-requests for the task.
+func (d *Dispatcher) sendVerdict(a config.Agent, t *task.Task, l coxswain.Loop, v Verdict) error {
+	subject := fmt.Sprintf("%s %s (review Loop %s)", t.ID, v.Verdict, l.Name)
+	if _, err := d.Mail.Send(&mail.Message{From: a.Name, To: []string{t.Owner}, Kind: v.Verdict, Task: t.ID,
+		Subject: subject, Body: v.body()}); err != nil {
+		return fmt.Errorf("sending review Loop %s's verdict: %w", l.Name, err)
+	}
+	es, err := d.Mail.List(a.Name, true)
+	if err != nil {
+		return nil
+	}
+	for _, e := range es {
+		if e.Message.Task == t.ID && e.Message.Kind == "review-request" {
+			d.Mail.Read(a.Name, e.Message.ID)
+		}
+	}
+	return nil
+}
+
+// reviewGoal is what a review Loop is told.
+func reviewGoal(t *task.Task, integ string) string {
+	body, checks := splitChecks(t.Body)
+	var b strings.Builder
+	fmt.Fprintf(&b, "Review %s: %s\n\n", t.ID, t.Title)
+	fmt.Fprintf(&b, "You are the reviewer. This is a read-only review: do NOT change, fix or commit any code. "+
+		"You start on the branch a builder delivered for the task below. See what it changed with "+
+		"`git fetch origin %s && git diff origin/%s...HEAD`, and read the code around the changes.\n\n", integ, integ)
+	b.WriteString("Check: does it do what the task asks, fully? Is it correct (edge cases, errors, concurrency)? " +
+		"Are there tests for the new behaviour, and do they test it? Does it break or bypass anything? " +
+		"Request changes only for real problems (P1: wrong or broken; P2: missing tests or a likely bug), not style. " +
+		"P3 findings are notes and don't block approval.\n\n")
+	fmt.Fprintf(&b, "When you're done, write your verdict as JSON to the file %s in the repository root, exactly:\n"+
+		"{\"verdict\": \"approved\" or \"changes-requested\", \"summary\": \"one or two sentences\", "+
+		"\"findings\": [{\"severity\": \"P1|P2|P3\", \"file\": \"path\", \"line\": 0, \"text\": \"what is wrong and what to do\"}]}\n"+
+		"That file is the only thing you write.\n\n", verdictFile)
+	b.WriteString("The task:\n\n" + strings.TrimSpace(body) + "\n")
+	if len(checks) > 0 {
+		b.WriteString("\nIts acceptance checks (the build already passed them):\n")
+		for _, c := range checks {
+			b.WriteString("  " + c + "\n")
+		}
+	}
+	return b.String()
+}
+
+// dispatchReview starts a review Loop: the reviewer's template, the delivered branch, no
+// delivery, no plan approval, and one check that prints the verdict.
+func (d *Dispatcher) dispatchReview(a config.Agent, t *task.Task, name string) error {
+	return d.createLoop(a, t, name, func(m map[string]any) {
+		set(m, strings.TrimSpace(reviewGoal(t, d.Config.Settings.IntegrationBranch)), "spec", "goal")
+		set(m, t.Branch, "spec", "workspace", "ref")
+		set(m, "None", "spec", "delivery", "mode")
+		set(m, "Auto", "spec", "approval", "mode")
+		set(m, []string{"cat " + verdictFile}, "spec", "verify", "acceptanceChecks")
+	})
+}

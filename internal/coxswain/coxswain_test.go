@@ -247,3 +247,17 @@ func TestClassify(t *testing.T) {
 		}
 	}
 }
+
+// D179: a review Loop's verdict comes back in the passing verify's check outputs (coxswain
+// T-73), and the branch it reviewed is its workspace ref.
+func TestDecodeRefAndCheckOutputs(t *testing.T) {
+	raw := `{"items":[{"metadata":{"name":"r-t-1-1"},"spec":{"goal":"g","workspace":{"repo":"x","ref":"aw/b/t-1-1-abc"}},
+		"status":{"phase":"Succeeded","verify":{"checkOutputs":[{"check":"check-0","state":"Complete","output":"{\"verdict\":\"approved\"}\n"}]}}}]}`
+	ls, err := Decode([]byte(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ls[0].Ref != "aw/b/t-1-1-abc" || len(ls[0].CheckOutputs) != 1 || ls[0].CheckOutputs[0] != "{\"verdict\":\"approved\"}\n" {
+		t.Fatalf("%+v", ls[0])
+	}
+}

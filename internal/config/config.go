@@ -129,6 +129,10 @@ type Coxswain struct {
 	// FoldMail folds a remote agent's unread mail into its next Loop's goal (D156); nil = on,
 	// false = D144 only.
 	FoldMail *bool `toml:"fold_mail"`
+	// ReviewLoops makes a remote agent whose persona may review run each review as a read-only
+	// coxswain Loop on the delivered branch, which returns a verdict (D179). Off, a remote
+	// reviewer is a placeholder: a person reads its review-requests.
+	ReviewLoops bool `toml:"review_loops"`
 }
 
 // LoopAlerts are the Loop events the watcher can mail about.
@@ -199,6 +203,24 @@ type Auto struct {
 	AfterAccept     string `toml:"after_accept"`
 }
 
+// Reviewer is the project's default reviewer (D173, D179): its first local agent whose persona
+// may review, or with [coxswain] review_loops its first remote one, which reviews in Loops.
+func (c *Config) Reviewer() (string, bool) {
+	for _, a := range c.Agents {
+		if !a.Remote() && a.Persona.Has("review") {
+			return a.Name, true
+		}
+	}
+	if c.Coxswain != nil && c.Coxswain.ReviewLoops {
+		for _, a := range c.Agents {
+			if a.Remote() && a.Persona.Has("review") {
+				return a.Name, true
+			}
+		}
+	}
+	return "", false
+}
+
 // AutoOn reports whether the project runs in auto mode: the orchestrator approves plans or the
 // watcher merges by rules (D177).
 func (c *Config) AutoOn() bool { return c.Auto.Approve == "orchestrator" || c.Auto.Merge == "rules" }
@@ -210,12 +232,10 @@ func (c *Config) AutoProblem() string {
 	if c.Auto.Merge != "rules" {
 		return ""
 	}
-	for _, a := range c.Agents {
-		if !a.Remote() && a.Persona.Has("review") {
-			return ""
-		}
+	if _, ok := c.Reviewer(); ok {
+		return ""
 	}
-	return "[auto] merge = \"rules\" needs a reviewer, and there is no reviewer: add a local agent with a persona that can review (reviewer = 1 in [team]), or set merge = \"human\""
+	return "[auto] merge = \"rules\" needs a reviewer, and there is no reviewer: add a local agent with a persona that can review (reviewer = 1 in [team]), or a remote one with [coxswain] review_loops = true, or set merge = \"human\""
 }
 
 // DefaultProtect are the paths a plan the orchestrator approves may never mention (D170).

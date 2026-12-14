@@ -330,6 +330,7 @@ func (d *Dispatcher) Pass(loops []coxswain.Loop) Result {
 		return res
 	}
 	Queue(tasks)
+	d.reviews(loops, tasks, active, room, started, &res) // D179
 	for _, t := range tasks {
 		a, ok := d.Config.Agent(t.Owner)
 		if !ok || !a.Remote() {
@@ -891,13 +892,8 @@ func round(name string) int {
 // agent (D117).
 func (d *Dispatcher) delivered(a config.Agent, t *task.Task, l coxswain.Loop) error {
 	reviewer := t.Reviewer
-	if reviewer == "" && d.Config.Auto.Merge == "rules" { // D173: the project's reviewer
-		for _, r := range d.Config.Agents {
-			if !r.Remote() && r.Persona.Has("review") {
-				reviewer = r.Name
-				break
-			}
-		}
+	if reviewer == "" && (d.Config.Auto.Merge == "rules" || d.Config.Coxswain.ReviewLoops) { // D173, D179: the project's reviewer
+		reviewer, _ = d.Config.Reviewer()
 	}
 	if reviewer == "" {
 		return fmt.Errorf("Loop %s delivered %s, but %s has no reviewer: assign one (aw task assign %s %s --reviewer <agent>)", l.Name, l.Branch, t.ID, t.ID, a.Name)
@@ -1173,16 +1169,8 @@ func (d *Dispatcher) dispatchSteps(a config.Agent, t *task.Task, name string, ca
 	if err := coxswain.ValidName(name); err != nil {
 		return err
 	}
-	rel := filepath.Join(".aw", "loops", a.Template+".yaml")
-	raw, err := os.ReadFile(filepath.Join(d.Home, "loops", a.Template+".yaml"))
-	if errors.Is(err, fs.ErrNotExist) {
-		return fmt.Errorf("no Loop template %s: write one (`aw loop template > %s` prints a starter to edit)", rel, rel)
-	} else if err != nil {
+	if _, err := d.template(a); err != nil {
 		return err
-	}
-	m := map[string]any{}
-	if err := yaml.Unmarshal(raw, &m); err != nil {
-		return fmt.Errorf("%s: %w", rel, err)
 	}
 	integ := d.Config.Settings.IntegrationBranch
 	goal, checks := splitChecks(t.Body)
@@ -1221,43 +1209,22 @@ func (d *Dispatcher) dispatchSteps(a config.Agent, t *task.Task, name string, ca
 			return err
 		}
 	}
-	set(m, "coxswain.wattu.com/v1alpha1", "apiVersion")
-	set(m, "Loop", "kind")
-	set(m, name, "metadata", "name")
-	set(m, x.Namespaces[0], "metadata", "namespace")
-	set(m, d.Project, "metadata", "labels", ProjectLabel)
-	set(m, t.ID, "metadata", "labels", TaskLabel)
-	set(m, a.Name, "metadata", "labels", coxswain.AgentLabel)
-	set(m, strings.TrimSpace(t.ID+": "+t.Title+"\n\n"+goal), "spec", "goal")
-	set(m, x.Repo, "spec", "workspace", "repo")
-	set(m, base, "spec", "workspace", "ref")
-	if x.GitSecret != "" {
-		set(m, x.GitSecret, "spec", "workspace", "gitCredentialSecret")
-	}
-	set(m, "PullRequest", "spec", "delivery", "mode")
-	set(m, integ, "spec", "delivery", "baseBranch")
-	set(m, "aw/"+a.Name+"/", "spec", "delivery", "branchPrefix")
-	set(m, "Manual", "spec", "approval", "mode")
-	if len(checks) > 0 {
-		set(m, checks, "spec", "verify", "acceptanceChecks")
-	}
-	if steps > 0 {
-		set(m, steps, "spec", "loop", "maxSteps")
-	}
-	js, err := json.MarshalIndent(m, "", "  ")
+	err := d.createLoop(a, t, name, func(m map[string]any) {
+		set(m, strings.TrimSpace(t.ID+": "+t.Title+"\n\n"+goal), "spec", "goal")
+		set(m, base, "spec", "workspace", "ref")
+		set(m, "PullRequest", "spec", "delivery", "mode")
+		set(m, integ, "spec", "delivery", "baseBranch")
+		set(m, "aw/"+a.Name+"/", "spec", "delivery", "branchPrefix")
+		set(m, "Manual", "spec", "approval", "mode")
+		if len(checks) > 0 {
+			set(m, checks, "spec", "verify", "acceptanceChecks")
+		}
+		if steps > 0 {
+			set(m, steps, "spec", "loop", "maxSteps")
+		}
+	})
 	if err != nil {
-		return err
-	}
-	path := filepath.Join(d.Home, "state", "loops", name+".json")
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return err
-	}
-	if err := os.WriteFile(path, js, 0o644); err != nil {
-		return err
-	}
-	if _, err := d.Client.Create(x.Namespaces[0], path); err != nil {
-		os.Remove(path)                                      // D126: the record says a round ran; this one didn't
-		return fmt.Errorf("creating Loop %s: %w", name, err) // D156: a failed create leaves the mail unread
+		return err // D156: a failed create leaves the mail unread
 	}
 	if len(folded) > 0 { // D156: the Loop is created, so the folded mail is read and remembered
 		var errs []error
@@ -1272,6 +1239,64 @@ func (d *Dispatcher) dispatchSteps(a config.Agent, t *task.Task, name string, ca
 		if err := errors.Join(errs...); err != nil {
 			return fmt.Errorf("Loop %s created, but recording its folded mail: %w", name, err)
 		}
+	}
+	return nil
+}
+
+// template reads the agent's Loop template, .aw/loops/<template>.yaml.
+func (d *Dispatcher) template(a config.Agent) (map[string]any, error) {
+	rel := filepath.Join(".aw", "loops", a.Template+".yaml")
+	raw, err := os.ReadFile(filepath.Join(d.Home, "loops", a.Template+".yaml"))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, fmt.Errorf("no Loop template %s: write one (`aw loop template > %s` prints a starter to edit)", rel, rel)
+	} else if err != nil {
+		return nil, err
+	}
+	m := map[string]any{}
+	if err := yaml.Unmarshal(raw, &m); err != nil {
+		return nil, fmt.Errorf("%s: %w", rel, err)
+	}
+	return m, nil
+}
+
+// createLoop creates Loop name for the agent's task from its template, with the project's
+// metadata, repo and git secret, and what spec sets; it records the manifest in
+// .aw/state/loops, which counts the round (D126).
+func (d *Dispatcher) createLoop(a config.Agent, t *task.Task, name string, spec func(map[string]any)) error {
+	x := d.Config.Coxswain
+	if err := coxswain.ValidName(name); err != nil {
+		return err
+	}
+	m, err := d.template(a)
+	if err != nil {
+		return err
+	}
+	set(m, "coxswain.wattu.com/v1alpha1", "apiVersion")
+	set(m, "Loop", "kind")
+	set(m, name, "metadata", "name")
+	set(m, x.Namespaces[0], "metadata", "namespace")
+	set(m, d.Project, "metadata", "labels", ProjectLabel)
+	set(m, t.ID, "metadata", "labels", TaskLabel)
+	set(m, a.Name, "metadata", "labels", coxswain.AgentLabel)
+	set(m, x.Repo, "spec", "workspace", "repo")
+	if x.GitSecret != "" {
+		set(m, x.GitSecret, "spec", "workspace", "gitCredentialSecret")
+	}
+	spec(m)
+	js, err := json.MarshalIndent(m, "", "  ")
+	if err != nil {
+		return err
+	}
+	path := filepath.Join(d.Home, "state", "loops", name+".json")
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	if err := os.WriteFile(path, js, 0o644); err != nil {
+		return err
+	}
+	if _, err := d.Client.Create(x.Namespaces[0], path); err != nil {
+		os.Remove(path) // D126: the record says a round ran; this one didn't
+		return fmt.Errorf("creating Loop %s: %w", name, err)
 	}
 	return nil
 }

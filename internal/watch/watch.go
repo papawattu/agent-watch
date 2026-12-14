@@ -1767,7 +1767,8 @@ type RemoteResult struct {
 // remoteReads are the mail kinds a remote agent's work takes in, or that need no answer (D144):
 // the task is in the task store, a changes-requested review goes into the next round's goal,
 // approval moves the task, and a merge notice is news only.
-var remoteReads = map[string]bool{"task": true, "changes-requested": true, "approved": true, "merged": true}
+var remoteReads = map[string]bool{"task": true, "changes-requested": true, "approved": true, "merged": true,
+	"review-request": true} // D179: a remote reviewer's review Loop takes it in
 
 // bounce tells the sender of each other unread message to a remote agent how it will reach the
 // agent (D144, amended by D156): a remote agent is a coxswain Loop with no session, so it can't

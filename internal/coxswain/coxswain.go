@@ -27,6 +27,8 @@ type Loop struct {
 	DeliveryFailed                     bool      // the Delivered condition is False with reason DeliveryFailed (D128)
 	DeliveryAt                         time.Time // when the Delivered condition last changed
 	Labels                             map[string]string
+	Ref                                string   // spec.workspace.ref: the branch it started from (D179)
+	CheckOutputs                       []string // what each check printed on the passing verify (coxswain T-73, D179)
 }
 
 // Waiting says what the Loop waits on, if anything: "approval" or "blocked: <reason>".
@@ -57,7 +59,7 @@ type wire struct {
 		}
 		Spec struct {
 			Goal      string
-			Workspace struct{ Repo string }
+			Workspace struct{ Repo, Ref string }
 		}
 		Status *struct {
 			Phase                                  string
@@ -67,6 +69,9 @@ type wire struct {
 			Progress                               struct {
 				LastActivityTime *time.Time
 				BlockedReason    string
+			}
+			Verify struct {
+				CheckOutputs []struct{ Check, State, Output string }
 			}
 			Delivery struct {
 				Branch string
@@ -93,7 +98,7 @@ func Decode(raw []byte) ([]Loop, error) {
 	var out []Loop
 	for _, it := range w.Items {
 		l := Loop{Name: it.Metadata.Name, Namespace: it.Metadata.Namespace, Created: it.Metadata.CreationTimestamp,
-			Labels: it.Metadata.Labels, Goal: it.Spec.Goal, Repo: it.Spec.Workspace.Repo, Phase: "Pending"}
+			Labels: it.Metadata.Labels, Goal: it.Spec.Goal, Repo: it.Spec.Workspace.Repo, Ref: it.Spec.Workspace.Ref, Phase: "Pending"}
 		if s := it.Status; s != nil {
 			if s.Phase != "" {
 				l.Phase = s.Phase
@@ -105,6 +110,9 @@ func Decode(raw []byte) ([]Loop, error) {
 				l.Active = *s.Progress.LastActivityTime
 			}
 			l.Branch, l.PR = s.Delivery.Branch, s.Delivery.PRURL
+			for _, o := range s.Verify.CheckOutputs {
+				l.CheckOutputs = append(l.CheckOutputs, o.Output)
+			}
 			l.Tokens, l.Cost = s.Budget.PromptTokens+s.Budget.CompletionTokens, s.Budget.CostUsd
 			for _, c := range s.Conditions {
 				if c.Type == "Delivered" {

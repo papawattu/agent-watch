@@ -455,6 +455,13 @@ func TestAutoMergeNeedsReviewer(t *testing.T) {
 	if p := parse(t, remote).AutoProblem(); !strings.Contains(p, "no reviewer") {
 		t.Fatalf("a remote reviewer doesn't count: %q", p)
 	}
+	// D179: with review_loops it does: it reviews in Loops.
+	loops := strings.Replace(remote, "git_remote = \"cox\"\n", "git_remote = \"cox\"\nreview_loops = true\n", 1)
+	if c := parse(t, loops); c.AutoProblem() != "" {
+		t.Fatalf("a review-Loop reviewer counts: %q", c.AutoProblem())
+	} else if r, _ := c.Reviewer(); r != "reviewer" {
+		t.Fatalf("reviewer %q", r)
+	}
 	if _, err := Parse([]byte("[team]\norchestrator = 1\n[auto]\nmerge = \"yolo\"\n"), personas(t)); err == nil {
 		t.Fatal("accepted merge = yolo")
 	}

@@ -78,6 +78,11 @@ func (f *fx) Run(argv []string) ([]byte, error) {
 
 func setup(t *testing.T, withTemplate bool) *fx {
 	t.Helper()
+	return setupWith(t, team, withTemplate)
+}
+
+func setupWith(t *testing.T, team string, withTemplate bool) *fx {
+	t.Helper()
 	ps, err := persona.Builtins()
 	if err != nil {
 		t.Fatal(err)
@@ -1866,5 +1871,146 @@ func TestCleanupPausedLoops(t *testing.T) {
 	got, err := f.d.Purge([]coxswain.Loop{f.mine("cox-builder-1-t-1-3", "T-1", "Paused", day)}, true, true)
 	if err != nil || len(got.Loops) != 0 {
 		t.Fatalf("purge --all: %+v %v", got, err)
+	}
+}
+
+// reviewTeam has no local reviewer: cox-reviewer reviews in Loops (D179).
+const reviewTeam = "[settings]\nproject = \"acme\"\n[team]\norchestrator = 1\n" +
+	"[[agent]]\nname = \"cox-builder-1\"\npersona = \"builder\"\nruntime = \"coxswain\"\n" +
+	"[[agent]]\nname = \"cox-reviewer\"\npersona = \"reviewer\"\nruntime = \"coxswain\"\n" +
+	"[coxswain]\ncontext = \"kc\"\nnamespaces = [\"aw-cox\"]\nrepo = \"https://github.com/o/r.git\"\ngit_remote = \"cox\"\ngit_secret = \"git-cred\"\nreview_loops = true\n"
+
+func reviewFx(t *testing.T, reviewer ...string) *fx {
+	f := setupWith(t, reviewTeam, true)
+	os.WriteFile(filepath.Join(f.d.Home, "loops", "reviewer.yaml"),
+		[]byte(strings.NewReplacer("mode: Auto", "mode: Manual", "mode: None", "mode: PullRequest").Replace(template)), 0o644)
+	if _, err := f.d.Tasks.New(task.Human, task.Task{Title: "Add a flag", Body: "Make --x work.\n\n```checks\ngo test ./...\n```\n"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.d.Tasks.Assign(task.Human, "T-1", "cox-builder-1", strings.Join(reviewer, "")); err != nil {
+		t.Fatal(err)
+	}
+	return f
+}
+
+func verdict(l coxswain.Loop, out string) coxswain.Loop {
+	l.Phase, l.CheckOutputs = "Succeeded", []string{out}
+	return l
+}
+
+// D179: with review_loops, a delivered task is reviewed by a read-only Loop of the remote
+// reviewer on the delivered branch. Its verdict, printed by its one check, becomes the
+// reviewer's approved or changes-requested; changes-requested forks the build's next round with
+// the findings; a new round's branch gets a new review.
+func TestReviewLoop(t *testing.T) {
+	f := reviewFx(t)
+	f.d.Pass(nil)
+	const br = "aw/cox-builder-1/cox-builder-1-t-1-1-0123abcd"
+	b1 := f.deliver("cox-builder-1-t-1-1", "T-1", br)
+	if res := f.d.Pass([]coxswain.Loop{b1}); strings.Join(res.Moved, ",") != "T-1 review-request" {
+		t.Fatalf("delivered: %+v", res)
+	}
+	res := f.d.Pass([]coxswain.Loop{b1})
+	if strings.Join(res.Dispatched, ",") != "T-1 cox-reviewer-t-1-1 review" || len(res.Problems) != 0 {
+		t.Fatalf("review Loop: %+v", res)
+	}
+	m := f.manifest("cox-reviewer-t-1-1")
+	goal, _ := dig(m, "spec", "goal").(string)
+	checks, _ := json.Marshal(dig(m, "spec", "verify", "acceptanceChecks"))
+	if dig(m, "spec", "delivery", "mode") != "None" || dig(m, "spec", "approval", "mode") != "Auto" || dig(m, "spec", "workspace", "ref") != br ||
+		dig(m, "metadata", "labels", coxswain.AgentLabel) != "cox-reviewer" || string(checks) != `["cat .aw-review.json"]` ||
+		!strings.Contains(goal, "Make --x work.") || !strings.Contains(goal, "git diff origin/main...HEAD") || !strings.Contains(goal, ".aw-review.json") {
+		t.Fatalf("manifest: %s\n%s", checks, goal)
+	}
+	r1 := active("cox-reviewer-t-1-1", "cox-reviewer", "T-1", "Implementing")
+	r1.Ref = br
+	f.d.Config.Coxswain.MaxLoops = 2 // so only the running review keeps a second one from starting
+	if res := f.d.Pass([]coxswain.Loop{b1, r1}); len(res.Dispatched)+len(res.Moved) != 0 {
+		t.Fatalf("while it reviews: %+v", res)
+	}
+	f.d.Config.Coxswain.MaxLoops = 1
+	r1 = verdict(r1, `{"verdict":"changes-requested","summary":"One bug.","findings":[{"severity":"P1","file":"a.go","line":3,"text":"nil deref"}]}`+"\n")
+	if res := f.d.Pass([]coxswain.Loop{b1, r1}); strings.Join(res.Moved, ",") != "T-1 changes-requested" {
+		t.Fatalf("verdict: %+v", res)
+	}
+	if ms := f.inbox("cox-builder-1", "changes-requested"); len(ms) != 1 || ms[0].From != "cox-reviewer" || !strings.Contains(ms[0].Body, "P1 a.go:3 nil deref") {
+		t.Fatalf("mail: %+v", ms)
+	}
+	if res := f.d.Pass([]coxswain.Loop{b1, r1}); strings.Join(res.Dispatched, ",") != "T-1 cox-builder-1-t-1-2" {
+		t.Fatalf("next build round: %+v", res)
+	}
+	if goal, _ := dig(f.manifest("cox-builder-1-t-1-2"), "spec", "goal").(string); !strings.Contains(goal, "nil deref") {
+		t.Fatalf("the findings reach the build: %s", goal)
+	}
+	const br2 = "aw/cox-builder-1/cox-builder-1-t-1-2-4567cdef"
+	b2 := f.deliver("cox-builder-1-t-1-2", "T-1", br2)
+	f.d.Pass([]coxswain.Loop{b2, r1})
+	if res := f.d.Pass([]coxswain.Loop{b2, r1}); strings.Join(res.Dispatched, ",") != "T-1 cox-reviewer-t-1-2 review" {
+		t.Fatalf("a new branch, a new review: %+v", res)
+	}
+	r2 := active("cox-reviewer-t-1-2", "cox-reviewer", "T-1", "Succeeded")
+	r2.Ref = br2
+	r2 = verdict(r2, "notes...\n{\"verdict\": \"approved\", \"summary\": \"Good.\"}\n")
+	if res := f.d.Pass([]coxswain.Loop{b2, r1, r2}); strings.Join(res.Moved, ",") != "T-1 approved" || f.state("T-1").State != task.Approved {
+		t.Fatalf("approved: %+v %s", res, f.state("T-1").State)
+	}
+	if n := len(f.unread("cox-reviewer")); n != 0 {
+		t.Fatalf("the reviewer's review-requests are read once reviewed: %d unread", n)
+	}
+}
+
+// D179: a review Loop that fails, or ends with no verdict, is re-run once for the branch; a
+// second one blocks the task to the managers.
+func TestReviewLoopNoVerdict(t *testing.T) {
+	f := reviewFx(t)
+	f.d.Pass(nil)
+	const br = "aw/cox-builder-1/cox-builder-1-t-1-1-0123abcd"
+	b1 := f.deliver("cox-builder-1-t-1-1", "T-1", br)
+	f.d.Pass([]coxswain.Loop{b1})
+	f.d.Pass([]coxswain.Loop{b1})
+	r1 := active("cox-reviewer-t-1-1", "cox-reviewer", "T-1", "Failed")
+	r1.Ref, r1.FailedReason = br, "PhaseBlocked"
+	if res := f.d.Pass([]coxswain.Loop{b1, r1}); strings.Join(res.Dispatched, ",") != "T-1 cox-reviewer-t-1-2 review" {
+		t.Fatalf("re-run: %+v", res)
+	}
+	r2 := verdict(active("cox-reviewer-t-1-2", "cox-reviewer", "T-1", ""), "I looked and it seems fine\n")
+	r2.Ref = br
+	res := f.d.Pass([]coxswain.Loop{b1, r1, r2})
+	if strings.Join(res.Moved, ",") != "T-1 blocked" || f.state("T-1").State != task.Blocked {
+		t.Fatalf("blocked: %+v", res)
+	}
+	if ms := f.inbox("orchestrator", "blocked"); len(ms) != 1 || !strings.Contains(ms[0].Body, "no verdict") {
+		t.Fatalf("mail: %+v", ms)
+	}
+}
+
+// D179: a review Loop waits for the cluster's limits like any Loop, and none starts without
+// review_loops.
+func TestReviewLoopGated(t *testing.T) {
+	f := reviewFx(t, "cox-reviewer")
+	f.d.Pass(nil)
+	b1 := f.deliver("cox-builder-1-t-1-1", "T-1", "aw/cox-builder-1/cox-builder-1-t-1-1-0123abcd")
+	f.d.Pass([]coxswain.Loop{b1})
+	f.d.MaxActive = 1
+	other := active("theirs", "x", "T-9", "Implementing")
+	f.d.AllLoops = func() ([]coxswain.Loop, error) { return []coxswain.Loop{b1, other}, nil }
+	if res := f.d.Pass([]coxswain.Loop{b1}); len(res.Dispatched) != 0 || res.Waiting["T-1"] != "1/1 Loops active" {
+		t.Fatalf("max_active: %+v", res)
+	}
+	f.d.MaxActive, f.d.AllLoops = 0, nil
+	f.d.Config.Coxswain.ReviewLoops = false
+	if res := f.d.Pass([]coxswain.Loop{b1}); len(res.Dispatched) != 0 {
+		t.Fatalf("without review_loops: %+v", res)
+	}
+}
+
+// D179: the verdict is the last JSON object with a known verdict; other JSON isn't one.
+func TestParseVerdict(t *testing.T) {
+	if _, ok := parseVerdict([]string{`{"findings": []}`, `{"verdict": "maybe"}`}); ok {
+		t.Fatal("no known verdict")
+	}
+	v, ok := parseVerdict([]string{"text {\"verdict\": \"Approved\", \"findings\": [{\"severity\": \"P3\"}]} more"})
+	if !ok || v.Verdict != "approved" || len(v.Findings) != 1 {
+		t.Fatalf("%+v %v", v, ok)
 	}
 }

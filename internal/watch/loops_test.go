@@ -267,7 +267,7 @@ func TestRemoteDispatchReport(t *testing.T) {
 
 // D144 (as it was before D156): with fold_mail off, a remote agent's unread mail gets one reply
 // and is then marked read, so it is answered once. Mail its work takes in (task, changes-requested,
-// approved, merged) is left alone.
+// approved, merged, and review-request since D179) is left alone.
 func TestRemoteMailBounced(t *testing.T) {
 	fx := setup(t, "[team]\norchestrator = 1\n[[agent]]\nname = \"cox-builder-1\"\npersona = \"builder\"\nruntime = \"coxswain\"\n"+
 		"[coxswain]\ncontext = \"kc\"\nrepo = \"http://gitea/x.git\"\ngit_remote = \"cox\"\nnamespaces = [\"aw\"]\n")
@@ -287,6 +287,7 @@ func TestRemoteMailBounced(t *testing.T) {
 	send("changes-requested", "T-64 review: CHANGES")
 	send("approved", "T-64 OK")
 	send("merged", "T-64 merged into main")
+	send("review-request", "Review T-64") // D179: a remote reviewer reviews it in a Loop
 	r := fx.tick()
 	fx.tick()
 	if len(r.Bounced) != 2 {
@@ -315,7 +316,7 @@ func TestRemoteMailBounced(t *testing.T) {
 	for _, e := range unread {
 		kinds = append(kinds, e.Message.Kind)
 	}
-	if strings.Join(kinds, ",") != "task,changes-requested,approved,merged" {
+	if strings.Join(kinds, ",") != "task,changes-requested,approved,merged,review-request" {
 		t.Fatalf("the mail its work takes in stays unread, got %v", kinds)
 	}
 	if len(fx.sent("cox-builder-1")) != 0 {
