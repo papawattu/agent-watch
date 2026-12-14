@@ -190,6 +190,28 @@ type Auto struct {
 	Protect      []string `toml:"protect"`
 	MaxPlanBytes int      `toml:"max_plan_bytes"` // default 8 KiB
 	ApproveWait  Duration `toml:"approve_wait"`   // before the plan goes to the human; default 30m
+	// Merge is who merges a remote agent's approved task: "human" (the default: devops or the
+	// human runs aw merge) or "rules", the watcher, when aw's rules pass (A5, D174).
+	Merge string `toml:"merge"`
+	// AfterMergeCheck runs after the watcher merges, e.g. "aw run -- go test ./..."; a failure
+	// reverts the merge (D175). AfterAccept runs after a task is accepted, e.g. "make install".
+	AfterMergeCheck string `toml:"after_merge_check"`
+	AfterAccept     string `toml:"after_accept"`
+}
+
+// AutoProblem is why the project can't run in auto mode as configured, or "" (D173): merging by
+// rules needs a real reviewer, a local agent whose persona may review. A remote placeholder
+// (such as agent-watch's) doesn't count until review Loops exist.
+func (c *Config) AutoProblem() string {
+	if c.Auto.Merge != "rules" {
+		return ""
+	}
+	for _, a := range c.Agents {
+		if !a.Remote() && a.Persona.Has("review") {
+			return ""
+		}
+	}
+	return "[auto] merge = \"rules\" needs a reviewer, and there is no reviewer: add a local agent with a persona that can review (reviewer = 1 in [team]), or set merge = \"human\""
 }
 
 // DefaultProtect are the paths a plan the orchestrator approves may never mention (D170).
@@ -309,6 +331,13 @@ func Parse(data []byte, personas map[string]*persona.Persona) (*Config, error) {
 	case "human", "orchestrator":
 	default:
 		return nil, fmt.Errorf("auto: approve must be human or orchestrator, got %q", f.Auto.Approve)
+	}
+	switch f.Auto.Merge { // D173
+	case "":
+		f.Auto.Merge = "human"
+	case "human", "rules":
+	default:
+		return nil, fmt.Errorf("auto: merge must be human or rules, got %q", f.Auto.Merge)
 	}
 	if f.Auto.MaxPlanBytes < 0 {
 		return nil, fmt.Errorf("auto: max_plan_bytes must not be negative")

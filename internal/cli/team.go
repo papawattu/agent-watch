@@ -28,6 +28,9 @@ func upCmd(d Deps) *cobra.Command {
 			if err != nil {
 				return err
 			}
+			if why := p.Config.AutoProblem(); why != "" { // D173
+				return fmt.Errorf("aw up: %s", why)
+			}
 			d.remember(p.Home) // D134: the TUI's :projects offers it
 			out := cmd.OutOrStdout()
 			if err := startAgents(out, p, args); err != nil {

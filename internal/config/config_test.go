@@ -435,3 +435,27 @@ func TestAutoApprove(t *testing.T) {
 		}
 	}
 }
+
+// D173 (auto-loops A4, A5): [auto] merge, with the check after merging and the accept hook; auto
+// merging needs a real reviewer: a local agent whose persona may review.
+func TestAutoMergeNeedsReviewer(t *testing.T) {
+	c := parse(t, "[team]\norchestrator = 1\nreviewer = 1\n")
+	if c.Auto.Merge != "human" || c.AutoProblem() != "" {
+		t.Fatalf("default: %q %q", c.Auto.Merge, c.AutoProblem())
+	}
+	c = parse(t, "[team]\norchestrator = 1\nreviewer = 1\n[auto]\nmerge = \"rules\"\nafter_merge_check = \"go test ./...\"\nafter_accept = \"make install\"\n")
+	if c.Auto.Merge != "rules" || c.Auto.AfterMergeCheck != "go test ./..." || c.Auto.AfterAccept != "make install" || c.AutoProblem() != "" {
+		t.Fatalf("set: %+v %q", c.Auto, c.AutoProblem())
+	}
+	if p := parse(t, "[team]\norchestrator = 1\n[auto]\nmerge = \"rules\"\n").AutoProblem(); !strings.Contains(p, "no reviewer") {
+		t.Fatalf("no reviewer: %q", p)
+	}
+	remote := "[team]\norchestrator = 1\n[[agent]]\nname = \"reviewer\"\npersona = \"reviewer\"\nruntime = \"coxswain\"\n" +
+		"[coxswain]\ncontext = \"kc\"\nnamespaces = [\"aw\"]\nrepo = \"https://x/y.git\"\ngit_remote = \"cox\"\n[auto]\nmerge = \"rules\"\n"
+	if p := parse(t, remote).AutoProblem(); !strings.Contains(p, "no reviewer") {
+		t.Fatalf("a remote reviewer doesn't count: %q", p)
+	}
+	if _, err := Parse([]byte("[team]\norchestrator = 1\n[auto]\nmerge = \"yolo\"\n"), personas(t)); err == nil {
+		t.Fatal("accepted merge = yolo")
+	}
+}

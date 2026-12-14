@@ -1766,3 +1766,30 @@ func TestMaxStepsBumpOnlySteps(t *testing.T) {
 		t.Fatalf("doubled from the template: %v", got)
 	}
 }
+
+// D173 (auto-loops A4): merging by rules, a delivered task with no reviewer goes to the project's
+// reviewer; without auto mode it's a problem, as before.
+func TestDeliveredDefaultReviewer(t *testing.T) {
+	for _, auto := range []bool{false, true} {
+		f := setup(t, true)
+		if auto {
+			f.d.Config.Auto.Merge = "rules"
+		}
+		k, _ := f.d.Tasks.New(task.Human, task.Task{Title: "Add a flag"})
+		if _, err := f.d.Tasks.Assign(task.Human, k.ID, "cox-builder-1", ""); err != nil {
+			t.Fatal(err)
+		}
+		f.d.Pass(nil)
+		l := f.deliver("cox-builder-1-t-1-1", "T-1", "aw/cox-builder-1/cox-builder-1-t-1-1-0123abcd")
+		res := f.d.Pass([]coxswain.Loop{l})
+		if !auto {
+			if !strings.Contains(res.Problems["T-1"], "no reviewer") {
+				t.Fatalf("without auto mode: %+v", res)
+			}
+			continue
+		}
+		if strings.Join(res.Moved, ",") != "T-1 review-request" || len(f.inbox("reviewer", "review-request")) != 1 {
+			t.Fatalf("to the project's reviewer: %+v", res)
+		}
+	}
+}

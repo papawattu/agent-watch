@@ -45,6 +45,9 @@ func (p *project) problems(d Deps) []string {
 	for _, f := range doctor.Check(in) {
 		out = append(out, f.Text)
 	}
+	if why := p.Config.AutoProblem(); why != "" { // D173
+		out = append(out, why)
+	}
 	return out
 }
 
@@ -77,6 +80,9 @@ func doctorCmd(d Deps) *cobra.Command {
 				return err
 			}
 			fs := doctor.Check(in)
+			if why := p.Config.AutoProblem(); why != "" { // D173
+				fs = append(fs, doctor.Finding{Kind: "auto", Text: why})
+			}
 			out := cmd.OutOrStdout()
 			if len(fs) == 0 {
 				fmt.Fprintln(out, "no problems found")

@@ -857,7 +857,16 @@ func round(name string) int {
 // delivered fetches the Loop's branch, records it on the task and asks for review as the
 // agent (D117).
 func (d *Dispatcher) delivered(a config.Agent, t *task.Task, l coxswain.Loop) error {
-	if t.Reviewer == "" {
+	reviewer := t.Reviewer
+	if reviewer == "" && d.Config.Auto.Merge == "rules" { // D173: the project's reviewer
+		for _, r := range d.Config.Agents {
+			if !r.Remote() && r.Persona.Has("review") {
+				reviewer = r.Name
+				break
+			}
+		}
+	}
+	if reviewer == "" {
 		return fmt.Errorf("Loop %s delivered %s, but %s has no reviewer: assign one (aw task assign %s %s --reviewer <agent>)", l.Name, l.Branch, t.ID, t.ID, a.Name)
 	}
 	if l.Branch == "" {
@@ -877,7 +886,7 @@ func (d *Dispatcher) delivered(a config.Agent, t *task.Task, l coxswain.Loop) er
 		body += "\nThe Loop's judge said:\n\n" + l.Judge + "\n"
 	}
 	body += "\nCheck it out with: aw review checkout " + t.ID + "\n"
-	_, err := d.Mail.Send(&mail.Message{From: a.Name, To: []string{t.Reviewer}, Kind: "review-request", Task: t.ID,
+	_, err := d.Mail.Send(&mail.Message{From: a.Name, To: []string{reviewer}, Kind: "review-request", Task: t.ID,
 		Subject: "Review " + t.ID + ": " + t.Title, Body: body})
 	return err
 }

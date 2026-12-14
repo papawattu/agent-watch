@@ -136,3 +136,22 @@ func TestTUIStateDamaged(t *testing.T) {
 		}
 	}
 }
+
+// D173 (auto-loops A4): with [auto] merge = "rules" and no real reviewer, aw up refuses to start
+// the team and aw doctor reports it.
+func TestAutoMergeNeedsReviewerCLI(t *testing.T) {
+	e := gitProject(t)
+	os.WriteFile(filepath.Join(e.root, ".aw", "aw.toml"), []byte("[team]\norchestrator = 1\nbuilder = 1\n[auto]\nmerge = \"rules\"\n"), 0o644)
+	e.fails("", "no reviewer", "up", "--no-watch")
+	e.fails("", "1 problem(s) found", "doctor")
+	d := e.deps("", &bytes.Buffer{}, &bytes.Buffer{}, "")
+	p, err := d.load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(p.problems(d), "\n"); !strings.Contains(got, "no reviewer") {
+		t.Fatalf("aw who and the TUI show it too: %q", got)
+	}
+	os.WriteFile(filepath.Join(e.root, ".aw", "aw.toml"), []byte("[team]\norchestrator = 1\nbuilder = 1\nreviewer = 1\n[auto]\nmerge = \"rules\"\n"), 0o644)
+	e.run("", "up", "--no-watch")
+}

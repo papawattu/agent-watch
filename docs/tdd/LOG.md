@@ -3564,3 +3564,14 @@ The gap: when a remote task's Loop fails, D118 blocks the task. When the human u
 - TestMaxStepsBump (remote): round 1 keeps the template's steps; out of steps → round 2 with 50, after max_loops frees; out of steps again → blocked, "too big for one Loop" to the orchestrator.
 - TestMaxStepsBumpOnlySteps: another PhaseBlocked isn't bumped; the template's 120 doubles to 240; "maxSteps reached" in the blocked reason counts.
 - **Mutants caught:** bumping forever; not doubled; any PhaseBlocked bumped; the template ignored; not gated.
+
+## Cycle 73: auto merging needs a real reviewer (auto-loops A4, D173)
+
+- **Why.** Merging by rules (A5) trusts the reviewer's approval of the latest round. A project with no real reviewer, or with agent-watch's remote placeholder, would have no review at all.
+- **D173.** `[auto] merge = "human" | "rules"` (default human), with `after_merge_check` and `after_accept` (used from D174 and D175). `Config.AutoProblem` reports when merge = rules and no local agent's persona can review. A remote placeholder reviewer doesn't count until review Loops exist (all-loop §4). `aw up` refuses with that reason; `aw doctor` lists it as a problem, and so do `aw who` and the TUI.
+- **Who reviews:** merging by rules, a delivered remote task with no reviewer goes to the project's first local reviewer instead of stopping with "has no reviewer". Without auto mode, nothing changes (AC 9).
+
+### Tests
+- TestAutoMergeNeedsReviewer (config: defaults, set, no reviewer, a remote reviewer doesn't count, a bad value).
+- TestAutoMergeNeedsReviewerCLI (cli: up refused, doctor fails, the problem shown, up with a reviewer); TestDeliveredDefaultReviewer (remote).
+- **Mutants caught:** a remote reviewer counting; up starting anyway; doctor silent; the default reviewer outside auto mode; review-request to nobody.
