@@ -144,3 +144,21 @@ func TestNudgeClusterEndpointSlots(t *testing.T) {
 		t.Fatalf("held: %+v", r.Held)
 	}
 }
+
+// D162 (auto-loops A1): other projects' busy local agents count on the same endpoints, so a
+// nudge waits while another team fills the shared hardware.
+func TestNudgeHeldByOtherProjects(t *testing.T) {
+	fx := setup(t, oneSlot)
+	other := map[string]int{"anthropic": 1}
+	fx.w.OtherBusy = func() map[string]int { return other }
+	fx.spawn("architect")
+	fx.ready("architect")
+	fx.mail("product-owner", "architect", "Design T-1")
+	if r := fx.tick(); len(fx.sent("architect")) != 0 || r.Held["architect"] != "anthropic is full (1 of 1 slots busy)" {
+		t.Fatalf("another project fills the slot: sent %q, held %+v", fx.sent("architect"), r.Held)
+	}
+	other = map[string]int{}
+	if fx.tick(); len(fx.sent("architect")) != 1 {
+		t.Fatalf("the other project went idle: %q", fx.sent("architect"))
+	}
+}

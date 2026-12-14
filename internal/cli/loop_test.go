@@ -716,7 +716,7 @@ func TestWatcherClusterSettings(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if w := p.watcher(d); w.LoopEndpoint != "" || w.AllLoops != nil || len(w.Groups) != 0 || len(w.EndpointSlots) != 0 {
+	if w := p.watcher(d); w.LoopEndpoint != "" || w.AllLoops != nil || len(w.Groups) != 0 || len(w.EndpointSlots) != 0 || w.OtherBusy != nil {
 		t.Fatalf("no cluster file: %+v %+v", w.Groups, w.EndpointSlots)
 	}
 	os.WriteFile(cluster, []byte("[loops]\nendpoint = \"vllm\"\n[endpoints.vllm]\nslots = 2\n[endpoints.anthropic]\n"+
@@ -725,7 +725,7 @@ func TestWatcherClusterSettings(t *testing.T) {
 		t.Fatal(err)
 	}
 	w := p.watcher(d)
-	if w.LoopEndpoint != "vllm" || w.Groups["gpus"].Slots != 2 || w.EndpointSlots["vllm"] != 2 {
+	if w.LoopEndpoint != "vllm" || w.Groups["gpus"].Slots != 2 || w.EndpointSlots["vllm"] != 2 || w.OtherBusy == nil {
 		t.Fatalf("settings: %q %+v %+v", w.LoopEndpoint, w.Groups, w.EndpointSlots)
 	}
 	if _, set := w.EndpointSlots["anthropic"]; set {

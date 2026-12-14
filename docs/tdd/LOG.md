@@ -3425,3 +3425,13 @@ The gap: when a remote task's Loop fails, D118 blocks the task. When the human u
 - TestLedgerGroups, TestLedgerLoops, TestLedgerNoGroups (capacity); TestParseCluster/Rejects with group slots (config).
 - TestNudgeHeldWhileGroupFull (a Loop fills a one-slot group and holds a local nudge, which goes out once the Loop is Verifying), TestNudgeClusterEndpointSlots (watch); TestWatcherClusterSettings (cli).
 - **Mutants caught:** Loops not counted; cluster slots ignored; Verifying counted; the group limit ignored; an endpoint's own slots ignored.
+
+## Cycle 62: other projects' busy agents share the capacity (auto-loops A1, D162)
+
+- **Why.** coxswain, pixme and agent-watch run local agents on the same vllm GPUs, but each watcher counted only its own agents, so three teams could each fill the "two" slots at once.
+- **D162.** When cluster.toml sets `[endpoints]` or `[groups]`, the watcher also counts every other project's running, busy local agents on their endpoints, using the D134 projects list: remembered projects plus those with aw processes running. Each project is loaded the way the TUI's switcher loads it, at most every 10s. A project that can't be read counts nothing. Without those tables, behaviour is unchanged.
+- This finishes A1: Loops are limited cluster-wide (D159), and endpoints, hardware groups, Loops and every project's agents share one count (D161, D162). The dispatcher's model and budget gates come with the queue in A2.
+
+### Tests
+- TestNudgeHeldByOtherProjects (watch); TestOtherProjectsBusy (another project's busy agent counts, its idle one doesn't, and a project doesn't count its own as others'), TestWatcherClusterSettings, which now also checks OtherBusy is on only with the tables (cli).
+- **Mutants caught:** others ignored; own counted; idle counted; not wired.

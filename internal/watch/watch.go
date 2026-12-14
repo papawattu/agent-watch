@@ -89,7 +89,9 @@ type Watcher struct {
 	Groups        map[string]config.Group
 	LoopEndpoint  string
 	AllLoops      func() ([]coxswain.Loop, error)
-	loopsBusy     int // Loops using the model at the last poll
+	// OtherBusy counts the other projects' busy local agents per endpoint (D162); nil = none.
+	OtherBusy func() map[string]int
+	loopsBusy int // Loops using the model at the last poll
 
 	// SyncQA fast-forwards qa worktrees (D90); nil = off.
 	SyncQA func() ([]agent.Sync, error)
@@ -675,6 +677,11 @@ func (w *Watcher) capacity(statuses []agent.Status) {
 	for _, s := range statuses {
 		if ep, ok := w.eps[s.Agent]; ok && s.State == agent.Running && w.Manager.HookStatus(s.Agent) == "busy" {
 			w.ledger.Add(ep.Name, 1)
+		}
+	}
+	if w.OtherBusy != nil { // D162
+		for ep, n := range w.OtherBusy() {
+			w.ledger.Add(ep, n)
 		}
 	}
 	if w.LoopEndpoint != "" {

@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 
 	"agent-watch/internal/agent"
 	"agent-watch/internal/fsutil"
@@ -119,3 +120,46 @@ func (d Deps) projectRows(current string) []ui.ProjectRow {
 	sort.SliceStable(rows, func(i, j int) bool { return rows[i].Name < rows[j].Name })
 	return rows
 }
+
+// otherBusy counts, per endpoint, the busy local agents of every project on this machine but
+// the one at home (D162), so a watcher's capacity is shared with the other teams' agents. A
+// project that can't be read counts nothing. It reads at most every otherEvery.
+func (d Deps) otherBusy(home string) func() map[string]int {
+	var at time.Time
+	var last map[string]int
+	return func() map[string]int {
+		now := time.Now()
+		if last != nil && now.Sub(at) < otherEvery {
+			return last
+		}
+		at = now
+		out := map[string]int{}
+		for _, h := range d.projectHomes(home) {
+			if h == home {
+				continue
+			}
+			p, err := d.loadHome(h)
+			if err != nil {
+				continue
+			}
+			sts, err := p.Manager.Status()
+			if err != nil {
+				continue
+			}
+			eps, err := p.Manager.Endpoints()
+			if err != nil {
+				continue
+			}
+			for _, s := range sts {
+				if ep, ok := eps[s.Agent]; ok && s.State == agent.Running && p.Manager.HookStatus(s.Agent) == "busy" {
+					out[ep.Name]++
+				}
+			}
+		}
+		last = out
+		return out
+	}
+}
+
+// otherEvery: reading the other projects loads each one, so the watcher does it at most this often.
+const otherEvery = 10 * time.Second

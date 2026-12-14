@@ -58,6 +58,9 @@ func (p *project) watcher(d Deps) *watch.Watcher {
 		}
 	}
 	w.Groups, w.LoopEndpoint = p.Cluster.Groups, p.Cluster.Loops.Endpoint // D161
+	if len(p.Cluster.Groups) > 0 || len(p.Cluster.Endpoints) > 0 {        // D162: capacity is shared
+		w.OtherBusy = d.otherBusy(p.Home)
+	}
 	for name, ep := range p.Cluster.Endpoints {
 		if ep.Slots != nil {
 			if w.EndpointSlots == nil {

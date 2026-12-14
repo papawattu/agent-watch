@@ -106,3 +106,22 @@ func TestProjectsSwitchBackend(t *testing.T) {
 		t.Fatalf("a failed switch changed the project to %q", s.Project)
 	}
 }
+
+// D162: every other project's running, busy local agents are counted on their endpoints, for the
+// watcher's shared capacity; this project's own agents and idle ones aren't.
+func TestOtherProjectsBusy(t *testing.T) {
+	e := newEnv(t)
+	e.vars["XDG_STATE_HOME"] = t.TempDir()
+	e.run("", "init")
+	e.run("", "up", "--no-watch", "orchestrator", "architect")
+	e.run("orchestrator", "status", "busy")
+	e.run("architect", "status", "idle")
+	other := projectIn(t, e, "other")
+	d := e.deps("", &bytes.Buffer{}, &bytes.Buffer{}, "")
+	if got := d.otherBusy(other)(); got["anthropic"] != 1 || len(got) != 1 {
+		t.Fatalf("from the other project: %+v", got)
+	}
+	if got := d.otherBusy(filepath.Join(e.root, homeDir))(); len(got) != 0 {
+		t.Fatalf("its own agents aren't others': %+v", got)
+	}
+}
