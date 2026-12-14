@@ -304,7 +304,7 @@ func (d *Dispatcher) Pass(loops []coxswain.Loop) Result {
 		}
 		if ledger != nil {
 			ledger.DropLoops(d.ModelEndpoint, freed)
-			why, full := ledger.Full(d.ModelEndpoint)
+			why, full := ledger.FullFor(d.ModelEndpoint, capacity.Loop) // D180: urgent waiters first
 			ledger.DropLoops(d.ModelEndpoint, -freed)
 			if full {
 				res.Waiting[id] = why
@@ -321,7 +321,8 @@ func (d *Dispatcher) Pass(loops []coxswain.Loop) Result {
 	started := func(freed int) {
 		busy += 1 - freed
 		if ledger != nil {
-			ledger.DropLoops(d.ModelEndpoint, freed-1)
+			ledger.DropLoops(d.ModelEndpoint, freed)
+			ledger.StartLoop(d.ModelEndpoint) // D180: against the group's burst
 		}
 	}
 	tasks, err := d.Tasks.List()

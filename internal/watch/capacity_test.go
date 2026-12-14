@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"agent-watch/internal/capacity"
 	"agent-watch/internal/config"
 	"agent-watch/internal/coxswain"
 	"agent-watch/internal/mail"
@@ -160,5 +161,47 @@ func TestNudgeHeldByOtherProjects(t *testing.T) {
 	other = map[string]int{}
 	if fx.tick(); len(fx.sent("architect")) != 1 {
 		t.Fatalf("the other project went idle: %q", fx.sent("architect"))
+	}
+}
+
+// D180: an idle agent with unread mail that moves a task along (merged, a review request or
+// verdict, a QA result) reserves capacity: it's nudged, and new work waits behind it.
+func TestUrgentMailFirst(t *testing.T) {
+	fx := setup(t, oneSlot)
+	fx.spawn("architect", "orchestrator")
+	fx.ready("architect", "orchestrator")
+	fx.mail("product-owner", "architect", "an idea") // new work, and first in the team
+	if _, err := fx.store.Send(&mail.Message{From: "product-owner", To: []string{"orchestrator"}, Kind: "qa-passed", Subject: "T-1 passed", Body: "b\n"}); err != nil {
+		t.Fatal(err)
+	}
+	r := fx.tick()
+	if len(fx.sent("orchestrator")) != 1 || len(fx.sent("architect")) != 0 || !strings.Contains(r.Held["architect"], "anthropic") {
+		t.Fatalf("urgent first: orchestrator %q, architect %q, held %+v", fx.sent("orchestrator"), fx.sent("architect"), r.Held)
+	}
+}
+
+// D180: with a live gate the group is judged on its servers' load, not on busy agents: a busy
+// agent's long turn doesn't hold others back while vLLM has room; a queue in vLLM does.
+func TestLoadGate(t *testing.T) {
+	fx := setup(t, "[team]\narchitect = 1\norchestrator = 1\nproduct-owner = 1\n")
+	g := config.Group{Endpoints: []string{"anthropic"}, Slots: 1, Metrics: []string{"m"}, MaxKV: 0.9, Burst: 9, Window: config.Duration{D: 30 * time.Second}}
+	fx.w.Groups = map[string]config.Group{"gpus": g}
+	page := "vllm:num_requests_running 1\nvllm:num_requests_waiting 0\nvllm:kv_cache_usage_perc 0.3\n"
+	gate := capacity.NewGate("gpus", g)
+	gate.Get, gate.Now = func(string) (string, error) { return page, nil }, fx.w.Now
+	fx.w.Gates = map[string]*capacity.Gate{"gpus": gate}
+	fx.spawn("architect", "orchestrator")
+	fx.ready("architect", "orchestrator")
+	fx.status("orchestrator", "busy") // would fill the one slot
+	fx.mail("product-owner", "architect", "Design T-1")
+	if r := fx.tick(); len(fx.sent("architect")) != 1 {
+		t.Fatalf("vLLM has room: %q held %+v", fx.sent("architect"), r.Held)
+	}
+	page = "vllm:num_requests_running 4\nvllm:num_requests_waiting 2\nvllm:kv_cache_usage_perc 0.5\n"
+	fx.clk.Add(time.Minute)
+	fx.mail("product-owner", "architect", "And T-2")
+	fx.status("architect", "idle")
+	if r := fx.tick(); len(fx.sent("architect")) != 1 || !strings.Contains(r.Held["architect"], "2 requests waiting") {
+		t.Fatalf("a queue in vLLM holds it: %q held %+v", fx.sent("architect"), r.Held)
 	}
 }

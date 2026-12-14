@@ -20,6 +20,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"agent-watch/internal/agent"
+	"agent-watch/internal/capacity"
 	"agent-watch/internal/config"
 	"agent-watch/internal/mail"
 	"agent-watch/internal/persona"
@@ -91,6 +92,7 @@ type project struct {
 	Cluster    *config.Cluster             // ~/.config/aw/cluster.toml: limits every project shares (D159)
 	others     func() map[string]int       // the other projects' busy local agents per endpoint (D162)
 	stateDir   string                      // aw's per-user state dir, shared by every project; "" = none
+	gateMap    map[string]*capacity.Gate   // groups' load-aware gates (D180), made once
 }
 
 // findHome returns $AW_HOME, or the nearest .aw/ with an aw.toml walking up from cwd.

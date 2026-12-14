@@ -8,7 +8,9 @@ import (
 	"time"
 
 	"agent-watch/internal/agent"
+	"agent-watch/internal/capacity"
 	"agent-watch/internal/fsutil"
+	"agent-watch/internal/mail"
 	"agent-watch/internal/tmux"
 	"agent-watch/internal/ui"
 )
@@ -174,6 +176,51 @@ func (p *project) busy() map[string]int {
 	for _, s := range sts {
 		if ep, ok := eps[s.Agent]; ok && s.State == agent.Running && p.Manager.HookStatus(s.Agent) == "busy" {
 			out[ep.Name]++
+		}
+	}
+	return out
+}
+
+// gates are the load-aware gates of cluster.toml's groups with metrics (D180), made once per
+// project so their record of recent starts lasts as long as the watcher.
+func (p *project) gates() map[string]*capacity.Gate {
+	if p.gateMap == nil {
+		p.gateMap = map[string]*capacity.Gate{}
+		for name, g := range p.Cluster.Groups {
+			if len(g.Metrics) > 0 {
+				p.gateMap[name] = capacity.NewGate(name, g)
+			}
+		}
+	}
+	return p.gateMap
+}
+
+// urgent is this project's idle agents with unread mail that moves a task along, per endpoint
+// (D180): Loops wait for them.
+func (p *project) urgent() map[string]int {
+	out := map[string]int{}
+	sts, err := p.Manager.Status()
+	if err != nil {
+		return out
+	}
+	eps, err := p.Manager.Endpoints()
+	if err != nil {
+		return out
+	}
+	for _, s := range sts {
+		ep, ok := eps[s.Agent]
+		if !ok || s.State != agent.Running || p.Manager.HookStatus(s.Agent) == "busy" {
+			continue
+		}
+		es, err := p.Store.List(s.Agent, true)
+		if err != nil {
+			continue
+		}
+		for _, e := range es {
+			if capacity.UrgentKinds[e.Message.Kind] && e.Message.From != mail.Human {
+				out[ep.Name]++
+				break
+			}
 		}
 	}
 	return out

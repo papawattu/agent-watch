@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/BurntSushi/toml"
 )
@@ -28,6 +29,15 @@ type Cluster struct {
 type Group struct {
 	Endpoints []string `toml:"endpoints"`
 	Slots     int      `toml:"slots"` // the hardware's capacity; 0 = no group limit
+	// Metrics are the group's vLLM servers' /metrics URLs (D180). When aw can read them, it
+	// gates on the servers' real load, not on busy agents: the group is full while vLLM has
+	// more than MaxWaiting requests queued, a server's KV cache is at MaxKV (0-1) or more, or
+	// Burst new turns started in the last Window. Unreadable, aw counts slots as before.
+	Metrics    []string `toml:"metrics"`
+	MaxWaiting int      `toml:"max_waiting"` // default 0
+	MaxKV      float64  `toml:"max_kv"`      // default 0.9
+	Burst      int      `toml:"burst"`       // default 2
+	Window     Duration `toml:"window"`      // default 30s
 }
 
 // ClusterLoops limits the coxswain Loops of every project together.
@@ -92,9 +102,23 @@ func ParseCluster(data []byte) (*Cluster, error) {
 	sort.Strings(names)
 	in := map[string]string{}
 	for _, g := range names {
-		if c.Groups[g].Slots < 0 {
+		gr := c.Groups[g]
+		if gr.Slots < 0 {
 			return nil, fmt.Errorf("groups.%s.slots must not be negative", g)
 		}
+		if gr.MaxWaiting < 0 || gr.Burst < 0 || gr.MaxKV < 0 || gr.MaxKV > 1 || gr.Window.D < 0 { // D180
+			return nil, fmt.Errorf("groups.%s: max_waiting, burst and window must not be negative, and max_kv is 0 to 1", g)
+		}
+		if gr.MaxKV == 0 {
+			gr.MaxKV = 0.9
+		}
+		if gr.Burst == 0 {
+			gr.Burst = 2
+		}
+		if gr.Window.D == 0 {
+			gr.Window.D = 30 * time.Second
+		}
+		c.Groups[g] = gr
 		for _, e := range c.Groups[g].Endpoints {
 			if prev, ok := in[e]; ok {
 				return nil, fmt.Errorf("endpoint %q is in groups %s and %s: an endpoint shares hardware with one group", e, prev, g)

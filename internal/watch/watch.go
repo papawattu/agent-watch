@@ -115,6 +115,8 @@ type Watcher struct {
 	// LoopMailTo, if set, gets the Loop event mail the human would get (D177, auto mode); a plan
 	// stopped by a rule still goes to the human.
 	LoopMailTo []string
+	// Gates gate groups with vLLM metrics on their servers' real load (D180), by group name.
+	Gates map[string]*capacity.Gate
 	// AfterAccept runs [auto] after_accept (D176); nil = off. Its output goes in a failure mail.
 	AfterAccept func() (string, error)
 	CheckPlan   func(l coxswain.Loop) (string, error)
@@ -753,7 +755,7 @@ func (w *Watcher) keep(name string, as *agentState, tasks []*task.Task, now time
 			if err := w.Tmux.SendText(tmux.SessionName(name), oneLine(line, maxLine)); err != nil {
 				return err
 			}
-			w.took(name)
+			w.took(name, capacity.Normal)
 			wk := "kickoff"
 			if kind == "restart" {
 				wk = "restart"
@@ -803,9 +805,16 @@ func (w *Watcher) capacity(statuses []agent.Status) {
 		slots[name] = n
 	}
 	w.ledger = capacity.New(slots, w.Groups)
+	w.ledger.Gates = w.Gates
 	for _, s := range statuses {
-		if ep, ok := w.eps[s.Agent]; ok && s.State == agent.Running && w.Manager.HookStatus(s.Agent) == "busy" {
+		ep, ok := w.eps[s.Agent]
+		if !ok || s.State != agent.Running {
+			continue
+		}
+		if w.Manager.HookStatus(s.Agent) == "busy" {
 			w.ledger.Add(ep.Name, 1)
+		} else if w.urgentWaiting(s.Agent) { // D180: reserve for it ahead of Loops and new work
+			w.ledger.Reserve(ep.Name, 1)
 		}
 	}
 	if w.OtherBusy != nil { // D162
@@ -820,21 +829,46 @@ func (w *Watcher) capacity(statuses []agent.Status) {
 	}
 }
 
-// full says why an agent's endpoint, or the hardware it shares, can take no more requests now,
-// if it can't (D151, D161).
-func (w *Watcher) full(name string) (string, bool) {
+// urgentWaiting says whether an agent has unread mail that moves a task along, from someone other
+// than the human, whose mail always goes out (D180).
+func (w *Watcher) urgentWaiting(name string) bool {
+	es, err := w.Store.List(name, true)
+	if err != nil {
+		return false
+	}
+	for _, e := range es {
+		if capacity.UrgentKinds[e.Message.Kind] && e.Message.From != mail.Human {
+			return true
+		}
+	}
+	return false
+}
+
+// full says why an agent's endpoint, or the hardware it shares, can take no new turn at
+// priority p now, if it can't (D151, D161, D180).
+func (w *Watcher) full(name string, p capacity.Priority) (string, bool) {
 	ep, ok := w.eps[name]
 	if !ok || w.ledger == nil {
 		return "", false
 	}
-	return w.ledger.Full(ep.Name)
+	return w.ledger.FullFor(ep.Name, p)
+}
+
+// priority is the priority of nudging an agent about pending mail (D180).
+func priority(pending []*mail.Message) capacity.Priority {
+	for _, m := range pending {
+		if capacity.UrgentKinds[m.Kind] {
+			return capacity.Urgent
+		}
+	}
+	return capacity.Normal
 }
 
 // took counts a line typed into an agent's pane as a request on its endpoint (D151): it will be
 // busy before its hook says so.
-func (w *Watcher) took(name string) {
+func (w *Watcher) took(name string, p capacity.Priority) {
 	if ep, ok := w.eps[name]; ok && w.ledger != nil {
-		w.ledger.Add(ep.Name, 1)
+		w.ledger.Start(ep.Name, p) // D180: against the group's burst
 	}
 }
 
@@ -1192,14 +1226,14 @@ func (w *Watcher) work(name string, as *agentState, tasks []*task.Task, now time
 	if first.State == task.New || first.State == task.Blocked { // D171
 		line += fmt.Sprintf(`. If it waits for something outside the team: aw task wait %s --until "..."`, first.ID)
 	}
-	if why, full := w.full(name); full { // D151: the reminder isn't counted while held
+	if why, full := w.full(name, capacity.Normal); full { // D151: the reminder isn't counted while held
 		as.Held = why
 		return nil
 	}
 	if err := w.Tmux.SendText(tmux.SessionName(name), oneLine(line, maxLine)); err != nil {
 		return err
 	}
-	w.took(name)
+	w.took(name, capacity.Normal)
 	w.logWake(r, name, "work", first.State, first.ID)
 	for _, k := range due {
 		rec := as.Work[k]
@@ -1372,14 +1406,15 @@ func (w *Watcher) nudge(name string, as *agentState, r *Report) (bool, error) {
 	if len(pending) == 0 || !w.mayNudge(name) {
 		return false, nil
 	}
-	if why, full := w.full(name); full && !fromHuman(pending) { // D151: the human's mail always goes out
+	prio := priority(pending)
+	if why, full := w.full(name, prio); full && !fromHuman(pending) { // D151: the human's mail always goes out
 		as.Held = why
 		return false, nil
 	}
 	if err := w.Tmux.SendText(tmux.SessionName(name), NudgeLine(pending)); err != nil {
 		return false, err
 	}
-	w.took(name)
+	w.took(name, prio)
 	kinds, tasks := map[string]bool{}, map[string]bool{}
 	for _, m := range pending {
 		k := m.Kind

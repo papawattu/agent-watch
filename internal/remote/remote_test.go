@@ -2014,3 +2014,24 @@ func TestParseVerdict(t *testing.T) {
 		t.Fatalf("%+v %v", v, ok)
 	}
 }
+
+// D180: a Loop waits behind an urgent waiter, a local agent with merged, review or QA mail.
+func TestLoopWaitsForUrgent(t *testing.T) {
+	f := setup(t, true)
+	f.task("Add a flag", "", "cox-builder-1")
+	f.d.ModelEndpoint = "vllm"
+	reserve := 1
+	f.d.Model = func() *capacity.Ledger {
+		l := capacity.New(nil, map[string]config.Group{"gpus": {Endpoints: []string{"vllm"}, Slots: 2}})
+		l.Add("vllm", 1)
+		l.Reserve("vllm", reserve)
+		return l
+	}
+	if res := f.d.Pass(nil); len(res.Dispatched) != 0 || !strings.Contains(res.Waiting["T-1"], "gpus is full") {
+		t.Fatalf("waits: %+v", res)
+	}
+	reserve = 0
+	if res := f.d.Pass(nil); len(res.Dispatched) != 1 {
+		t.Fatalf("starts: %+v", res)
+	}
+}

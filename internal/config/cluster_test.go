@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // D159 (auto-loops A1): ~/.config/aw/cluster.toml holds the limits every project shares.
@@ -85,5 +86,30 @@ func TestClusterPath(t *testing.T) {
 	env["AW_CLUSTER_CONFIG"] = "/c.toml"
 	if p := ClusterPath(get); p != "/c.toml" {
 		t.Fatalf("override: %s", p)
+	}
+}
+
+// D180: a group can name its servers' vLLM metrics, which turn on the load-aware gate, with
+// defaults for the limits.
+func TestClusterLoadGate(t *testing.T) {
+	c, err := ParseCluster([]byte("[groups.q]\nendpoints = [\"vllm\"]\nslots = 4\nmetrics = [\"http://a:8000/metrics\", \"http://b:8000/metrics\"]\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := c.Groups["q"]
+	if len(g.Metrics) != 2 || g.MaxWaiting != 0 || g.MaxKV != 0.9 || g.Burst != 2 || g.Window.D != 30*time.Second {
+		t.Fatalf("defaults: %+v", g)
+	}
+	c, err = ParseCluster([]byte("[groups.q]\nendpoints = [\"vllm\"]\nmetrics = [\"http://a/metrics\"]\nmax_waiting = 1\nmax_kv = 0.8\nburst = 3\nwindow = \"1m\"\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if g = c.Groups["q"]; g.MaxWaiting != 1 || g.MaxKV != 0.8 || g.Burst != 3 || g.Window.D != time.Minute {
+		t.Fatalf("set: %+v", g)
+	}
+	for _, bad := range []string{"max_kv = 1.5", "max_kv = -0.1", "burst = -1", "max_waiting = -1"} {
+		if _, err := ParseCluster([]byte("[groups.q]\nendpoints = [\"vllm\"]\nmetrics = [\"http://a/metrics\"]\n" + bad + "\n")); err == nil {
+			t.Errorf("accepted %s", bad)
+		}
 	}
 }

@@ -3673,3 +3673,34 @@ The gap: when a remote task's Loop fails, D118 blocks the task. When the human u
   - review-requests left unread;
   - review Loops without the flag;
   - a remote reviewer counting without the flag.
+
+## Cycle 80: a load-aware gate with priority for the GPU group (D180)
+
+- **Why.** The slot gate (D151, D161) counted busy agents, and a busy agent held a slot for its whole turn. pixme's builder-2 spent an hour in one turn that was mostly tool calls, one model request every 30s or so. Meanwhile the gate said "vllm is full (4 of 4)" while pi6 and pi8 had nothing waiting. qa's merged mail sat unread for 20 minutes, and T-221's Loop never started.
+- **D180.** A cluster.toml group can name its servers' vLLM `/metrics` URLs. While aw can read them, it judges the group on the servers' real load, and the slot counts of the group and its endpoints don't apply. The group is full when:
+  - more than `max_waiting` (default 0) requests are queued in vLLM;
+  - a server's KV cache is at `max_kv` (default 0.9);
+  - `burst` (default 2) new turns or Loops started in the last `window` (default 30s), so one quiet reading doesn't start everything at once.
+- **Reading the metrics:** they're read at most every 5s, and summed across servers, except the KV cache, where the fullest server counts. If they can't be read, aw counts slots as before.
+- **Priority:**
+  - An idle agent with unread mail that moves a task along (merged, review-request, approved, changes-requested, qa-passed, qa-failed, not from the human) reserves a start.
+  - Loops and Normal work (work reminders, other mail) wait while starts are reserved; the urgent nudge itself goes ahead. This holds in both modes (slots too).
+  - The human's mail always goes out (D151).
+  - Kickoffs and Loop starts count against the burst.
+- **Where it lives:** each project's watcher holds the gates (`p.gates()`), so the record of recent starts lasts across passes. The burst is per watcher process; three projects means up to three times it.
+- **Waiting reasons** come from the gate: "qwen-gpus busy: 2 requests waiting in vLLM", "KV cache 93%", "2 new turns in the last 30s", "after 1 waiting with merged, review or QA work".
+
+### Tests
+- TestParseMetrics, TestGateLoad, TestGateFull, TestLedgerGate, TestStartLoopCountsBurst (capacity).
+- TestClusterLoadGate (config); TestUrgentMailFirst, TestLoadGate (watch); TestLoopWaitsForUrgent (remote).
+- **Mutants caught:**
+  - the queue or the KV cache ignored;
+  - no burst;
+  - no reservation, in gate and in slot mode;
+  - the last server's KV cache counted instead of the fullest;
+  - no cache;
+  - the gate unused;
+  - the watcher reserving nothing;
+  - a nudge never urgent;
+  - a Loop treated as urgent;
+  - a Loop start not counted.

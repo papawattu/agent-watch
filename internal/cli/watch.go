@@ -59,6 +59,7 @@ func (p *project) watcher(d Deps) *watch.Watcher {
 		}
 	}
 	w.Groups, w.LoopEndpoint = p.Cluster.Groups, p.Cluster.Loops.Endpoint // D161
+	w.Gates = p.gates()                                                   // D180
 	if len(p.Cluster.Groups) > 0 || len(p.Cluster.Endpoints) > 0 {        // D162: capacity is shared
 		w.OtherBusy = p.others
 	}
@@ -423,8 +424,12 @@ func (p *project) modelLedger() func() *capacity.Ledger {
 			}
 		}
 		l := capacity.New(slots, p.Cluster.Groups)
+		l.Gates = p.gates() // D180
 		for ep, n := range p.busy() {
 			l.Add(ep, n)
+		}
+		for ep, n := range p.urgent() {
+			l.Reserve(ep, n)
 		}
 		if p.others != nil {
 			for ep, n := range p.others() {
