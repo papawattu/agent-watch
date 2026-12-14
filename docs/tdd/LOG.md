@@ -3760,3 +3760,9 @@ The gap: when a remote task's Loop fails, D118 blocks the task. When the human u
 - **Why.** pixme's check picks browser specs from `git diff --name-only HEAD^1 HEAD`. With the check in the background (D183), HEAD can move on before that line runs, for example after a commit to fix the check itself, and the check would then test the wrong files.
 - **D189.** The watcher's after_merge_check gets `AW_TASK` and `AW_MERGE_HEAD` in its environment. `runHook` and `afterMergeCheck` take extra environment entries. after_accept is unchanged.
 - **Tests:** TestAutoMergeCheck's passing case checks both variables. **Mutant caught:** no environment.
+
+## Cycle 90: a reverted merge is re-applied, not "merged" as nothing (D190)
+
+- **Why.** After a false revert, T-217 was unblocked and merged again. Its branch's commits were already in main's history, so `git merge` did nothing. aw then ran the check on unchanged main, which passed, sent "T-217 merged" naming a commit without T-217, and moved it to qa. Claude re-applied it by hand (pixme 13fc1c3).
+- **D190.** `mergeBranch` first checks whether the branch is already an ancestor of HEAD. If so and `revertOf` finds aw's revert of the task's merge (`Revert "Merge T-n: …`) that hasn't been re-applied since, it reverts that revert, as a commit named `Reapply T-n: …`, and that commit is what the check judges and the mail names. With no such revert, it refuses: "already in main: there's nothing to merge". `aw merge` gets the same behaviour.
+- **Tests:** TestAutoMergeAfterRevert (a failing check reverts; after an unblock, a passing check re-applies the change as `Reapply T-1:`, and the task goes to qa; a third merge is refused). **Mutants caught:** no ancestor check; re-applies not seen; no refusal; the commit not renamed.

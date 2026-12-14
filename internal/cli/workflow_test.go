@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"agent-watch/internal/mail"
 	"agent-watch/internal/task"
 )
 
@@ -428,5 +429,49 @@ func TestAutoMergeCheckBackground(t *testing.T) {
 				t.Fatalf("others still held: %+v", m)
 			}
 		})
+	}
+}
+
+// D190: after aw reverted a merge, merging the task again re-applies it (a revert of the revert)
+// rather than "merging" nothing; a branch already in main with no revert isn't merged again.
+func TestAutoMergeAfterRevert(t *testing.T) {
+	e := gitProject(t)
+	flag := filepath.Join(t.TempDir(), "pass")
+	check := fmt.Sprintf("test -f %s && test -f feature.go", flag)
+	cfg := filepath.Join(e.root, ".aw", "aw.toml")
+	raw, _ := os.ReadFile(cfg)
+	os.WriteFile(cfg, append(raw, []byte("\n[auto]\nmerge = \"rules\"\nafter_merge_check = \""+strings.ReplaceAll(check, `"`, `\"`)+"\"\n")...), 0o644)
+	e.toReview()
+	e.run("reviewer", "mail", "reply", "latest", "--kind", "approved", "-m", "LGTM")
+	p, err := e.deps("", &bytes.Buffer{}, &bytes.Buffer{}, "").load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	tk, _ := p.Tasks.Get("T-1")
+	if m := p.autoMerge(tk); m.Reverted == "" {
+		t.Fatalf("first merge should fail its check: %+v", m)
+	}
+	if _, err := os.Stat(filepath.Join(e.root, "feature.go")); err == nil {
+		t.Fatal("not reverted")
+	}
+	p.Tasks.Unblock(mail.Human, "T-1")
+	os.WriteFile(flag, nil, 0o644)
+	tk, _ = p.Tasks.Get("T-1")
+	m := p.autoMerge(tk)
+	if m.Merged == "" || m.Err != nil {
+		t.Fatalf("re-merge: %+v", m)
+	}
+	if _, err := os.Stat(filepath.Join(e.root, "feature.go")); err != nil {
+		t.Fatal("the change isn't back on main")
+	}
+	if s := e.git(e.root, "log", "-1", "--format=%s"); !strings.HasPrefix(s, "Reapply T-1:") {
+		t.Fatalf("head: %s", s)
+	}
+	if s := taskState(t, e, "T-1"); s != "in-qa" {
+		t.Fatalf("task: %s", s)
+	}
+	// Already in main, and re-applied since the revert: nothing to merge, and aw says so.
+	if _, err := mergeBranch(p, mail.Watcher, tk); err == nil || !strings.Contains(err.Error(), "nothing to merge") {
+		t.Fatalf("a second time: %v", err)
 	}
 }
