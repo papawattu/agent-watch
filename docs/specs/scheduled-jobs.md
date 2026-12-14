@@ -302,6 +302,7 @@ The evidence S3 is meant to collect. These were found by hand, by Claude watchin
 6. **A shared single slot starves whoever has the least urgent mail.** product-owner and pixme's orchestrator waited behind the 5060's one slot for 20 minutes or more. That's starvation evidence for `lessons` and a decision for the human.
 7. **Show every wait.** `aw queue` hid review and merge waits (D187), so a waiting task looked like a stuck one.
 8. **Builders without a browser write browser tests that don't run.** T-221's Loop changed a spec it couldn't run, and qa or the check caught it after the merge. A lesson for the builder persona: say in the hand-off which checks didn't run.
+9. **Undoing has to be undoable.** After a false revert, merging T-217 again was a no-op in git, since its commits were already in main's history. aw announced a merge that didn't happen, and qa was sent to test code that wasn't there (D190). Every automatic undo needs a tested redo, and a "success" should be checked against what actually changed.
 
 ## Open questions (for the human)
 
