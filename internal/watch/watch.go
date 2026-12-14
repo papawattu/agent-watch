@@ -1622,6 +1622,9 @@ func (w *Watcher) remote(st *state, ls []coxswain.Loop, r *Report) error {
 		if id == "restarts" { // D130
 			subject, body = "couldn't read remote agents' restarts", "The watcher couldn't list the Loops' sandbox pods, so it can't stop a crash-looping agent"
 		}
+		if id == "turns" { // D168
+			subject, body = "couldn't take turns with the other projects", "The watcher couldn't read or write the record projects share to take turns at the Loop limits"
+		}
 		if id == "budget" { // D166
 			subject, body = "no Loop starts: budget", "The watcher starts no Loop for now"
 		}

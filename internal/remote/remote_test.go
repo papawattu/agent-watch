@@ -1671,3 +1671,38 @@ func TestBudgetGate(t *testing.T) {
 		t.Fatalf("under budget: %+v", res)
 	}
 }
+
+// D168 (auto-loops A2): with the shared limits on, a project that could start a Loop waits while
+// another project, waiting too, started its last Loop earlier; it records its own turn each pass.
+func TestFairTurns(t *testing.T) {
+	f := setup(t, true)
+	f.d.MaxActive = 3
+	f.d.AllLoops = func() ([]coxswain.Loop, error) { return nil, nil }
+	tr := &capacity.Turns{Path: filepath.Join(t.TempDir(), "turns.json"), Now: func() time.Time { return f.clk }}
+	f.d.Turns = tr
+	f.d.Now = func() time.Time { return f.clk }
+	mine := active("cox-builder-1-t-9-1", "cox-builder-1", "T-9", "Succeeded")
+	mine.Created = f.clk.Add(-time.Minute)
+	tr.Record("pixme", true, f.clk.Add(-time.Hour))
+	f.task("One", "", "cox-builder-1")
+	if res := f.d.Pass([]coxswain.Loop{mine}); len(res.Dispatched) != 0 || res.Waiting["T-1"] != "after pixme, whose last Loop started earlier" {
+		t.Fatalf("pixme waits and started earlier, so it goes first: %+v", res)
+	}
+	if ahead, _ := tr.Ahead("pixme", time.Time{}); len(ahead) != 0 {
+		t.Fatalf("acme is behind pixme: %v", ahead)
+	}
+	// pixme starts a Loop (now newer than acme's): acme's turn.
+	tr.Record("pixme", true, f.clk.Add(-time.Second))
+	if res := f.d.Pass([]coxswain.Loop{mine}); len(res.Dispatched) != 1 {
+		t.Fatalf("acme's turn: %+v", res)
+	}
+	if ahead, _ := tr.Ahead("acme", time.Time{}); strings.Join(ahead, ",") != "pixme" {
+		t.Fatalf("acme's start this pass was recorded, so pixme is next: %v", ahead)
+	}
+	// Nothing left waiting: acme records that, and holds nobody back.
+	f.d.Pass([]coxswain.Loop{mine})
+	tr.Record("pixme", true, f.clk.Add(time.Hour))
+	if ahead, _ := tr.Ahead("pixme", time.Time{}); len(ahead) != 0 {
+		t.Fatalf("acme isn't waiting: %v", ahead)
+	}
+}

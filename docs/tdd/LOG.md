@@ -3483,3 +3483,13 @@ The gap: when a remote task's Loop fails, D118 blocks the task. When the human u
 - TestBudgetGate (remote): over budget waits with the count and a stable problem; an unknown spend starts nothing; under budget dispatches and clears the problem.
 - TestRemoteWaitingReport (the budget mail), TestPrintRemoteReport, TestDispatcherClusterSettings (tokens_per_day reaches the dispatcher, and the record lands under the state dir) (watch, cli).
 - **Mutants caught:** over budget starts; an unknown spend starts; the count lowered; yesterday's Loops counted; no day reset; the budget mail plain.
+
+## Cycle 68: projects take turns at the shared limits (auto-loops A2, D168)
+
+- **Why.** With max_active, the model gate and the budget shared (D159, D164, D166), whichever watcher polled first after a slot freed took it. A project that polls more often, or simply got lucky, could keep the others waiting.
+- **D168.** Watchers share `$XDG_STATE_HOME/agent-watch/loop-turns.json` (`capacity.Turns`). Each pass, each records whether it has tasks waiting on the shared limits, and when its last Loop started. That is the later of its record and its newest Loop in the cluster, set to now when it started one this pass, and never lowered. Before starting a Loop that every shared limit allows, a project waits if another project is also waiting and started its last Loop earlier (a tie goes by name): "after pixme, whose last Loop started earlier". A record older than 5 minutes counts for nothing, so a stopped watcher holds nobody back. The order is strict, so two projects can't wait on each other. It's on only with a shared limit set; a read or write failure is the problem "turns", mailed once.
+
+### Tests
+- TestTurns (capacity): waiting and older goes first; not waiting, stale or newer doesn't; ties by name; a start seen in the cluster counts but never lowers the record.
+- TestFairTurns (remote): acme waits for pixme; after pixme starts, acme starts and records it, so pixme is next; with nothing left waiting acme holds nobody back. TestDispatcherClusterSettings checks the record's path (cli).
+- **Mutants caught:** no yield; a start not recorded; always recorded as waiting; not wired; stale records counted; no tie-break; the record lowered.

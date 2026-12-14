@@ -146,6 +146,10 @@ func printReport(w io.Writer, r watch.Report) {
 			fmt.Fprintf(w, "couldn't count the cluster's Loops: %s\n", r.NotDispatched[id])
 			continue
 		}
+		if id == "turns" { // D168
+			fmt.Fprintf(w, "couldn't take turns with the other projects: %s\n", r.NotDispatched[id])
+			continue
+		}
 		if id == "budget" { // D166
 			fmt.Fprintf(w, "no Loop starts: %s\n", r.NotDispatched[id])
 			continue
@@ -346,7 +350,20 @@ func (p *project) dispatcher(cx *coxswain.Client, now func() time.Time) *remote.
 		MaxRestarts: p.Config.Coxswain.MaxRestarts, FoldMail: p.foldMail(), Now: now,
 		MaxActive: p.Cluster.Loops.MaxActive, AllLoops: allLoops(p.Cluster, cx),
 		Model: p.modelLedger(), ModelEndpoint: p.Cluster.Loops.Endpoint,
-		TokensPerDay: p.Cluster.Loops.TokensPerDay, Spent: p.spent(now)}
+		TokensPerDay: p.Cluster.Loops.TokensPerDay, Spent: p.spent(now), Turns: p.loopTurns(now)}
+}
+
+// loopTurns is the record every project shares to take turns at the shared limits (D168); nil
+// without any shared limit, or with nowhere to keep it.
+func (p *project) loopTurns(now func() time.Time) *capacity.Turns {
+	l := p.Cluster.Loops
+	if l.MaxActive <= 0 && l.Endpoint == "" && l.TokensPerDay <= 0 || p.stateDir == "" {
+		return nil
+	}
+	if now == nil {
+		now = time.Now
+	}
+	return &capacity.Turns{Path: filepath.Join(p.stateDir, "loop-turns.json"), Now: now}
 }
 
 // spent records and sums today's Loop tokens in a file every project shares, under the state

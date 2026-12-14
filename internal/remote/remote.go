@@ -57,12 +57,15 @@ type Dispatcher struct {
 	// and sums today's from every project's Loops.
 	TokensPerDay int64
 	Spent        func(all []coxswain.Loop) (int64, error)
-	Now          func() time.Time     // nil = time.Now
-	deleted      map[string]bool      // Loops already deleted, which coxswain may still list
-	progress     map[string]progress  // by Loop: when it last moved (D127)
-	missing      map[string]int       // by agent/task: passes in a row its Loop wasn't listed (D127)
-	redelivered  map[string]time.Time // by Loop: when aw re-ran its delivery (D128)
-	swept        time.Time            // when finished tasks' branches were last looked for (D129)
+	// Turns is the record every project shares to take turns at the shared limits (D168); nil =
+	// first come, first served.
+	Turns       *capacity.Turns
+	Now         func() time.Time     // nil = time.Now
+	deleted     map[string]bool      // Loops already deleted, which coxswain may still list
+	progress    map[string]progress  // by Loop: when it last moved (D127)
+	missing     map[string]int       // by agent/task: passes in a row its Loop wasn't listed (D127)
+	redelivered map[string]time.Time // by Loop: when aw re-ran its delivery (D128)
+	swept       time.Time            // when finished tasks' branches were last looked for (D129)
 }
 
 // Purged is what Purge deleted, or with dryRun would delete.
@@ -205,6 +208,29 @@ func (d *Dispatcher) Pass(loops []coxswain.Loop) Result {
 			}
 		}
 	}
+	// D168: projects take turns. One that waits too, and whose last Loop started earlier, goes first.
+	project := d.Config.Settings.Project
+	var ahead []string
+	if gated && d.Turns != nil {
+		var newest time.Time
+		for _, l := range loops {
+			if l.Created.After(newest) {
+				newest = l.Created
+			}
+		}
+		var err error
+		if ahead, err = d.Turns.Ahead(project, newest); err != nil {
+			res.Problems["turns"] = err.Error()
+		}
+		defer func() {
+			if len(res.Dispatched) > 0 || len(res.Retried) > 0 || len(res.Resumed) > 0 {
+				newest = now
+			}
+			if err := d.Turns.Record(project, len(res.Waiting) > 0, newest); err != nil {
+				res.Problems["turns"] = err.Error()
+			}
+		}()
+	}
 	// room says whether a Loop may start for task id, freed: Loops this start deletes first.
 	room := func(id string, freed int) bool {
 		switch {
@@ -231,6 +257,10 @@ func (d *Dispatcher) Pass(loops []coxswain.Loop) Result {
 				res.Waiting[id] = why
 				return false
 			}
+		}
+		if len(ahead) > 0 {
+			res.Waiting[id] = "after " + strings.Join(ahead, ", ") + ", whose last Loop started earlier"
+			return false
 		}
 		return true
 	}

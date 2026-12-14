@@ -662,7 +662,8 @@ func TestDispatcherClusterSettings(t *testing.T) {
 		t.Fatal(err)
 	}
 	disp = p.dispatcher(cx, d.Now)
-	if disp.TokensPerDay != 1000 || disp.Spent == nil || disp.AllLoops == nil {
+	if disp.TokensPerDay != 1000 || disp.Spent == nil || disp.AllLoops == nil || disp.Turns == nil ||
+		disp.Turns.Path != filepath.Join(e.vars["XDG_STATE_HOME"], "agent-watch", "loop-turns.json") {
 		t.Fatalf("budget: %d", disp.TokensPerDay)
 	}
 	if n, err := disp.Spent([]coxswain.Loop{{Name: "x-1", Namespace: "aw-cox", Created: d.Now(), Tokens: 7}}); err != nil || n != 7 {
