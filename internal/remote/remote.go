@@ -106,9 +106,9 @@ func autoRetried(t *task.Task) (time.Time, bool) {
 	return time.Time{}, false
 }
 
-// queue orders tasks the way the dispatcher takes them (D165): by priority, then the oldest
+// Queue orders tasks the way the dispatcher takes them (D165): by priority, then the oldest
 // assignment (the last move to assigned; a task never assigned goes last), then ID.
-func queue(tasks []*task.Task) {
+func Queue(tasks []*task.Task) {
 	assigned := func(t *task.Task) time.Time {
 		for i := len(t.History) - 1; i >= 0; i-- {
 			if t.History[i].To == task.Assigned {
@@ -226,7 +226,7 @@ func (d *Dispatcher) Pass(loops []coxswain.Loop) Result {
 		res.Problems["tasks"] = err.Error()
 		return res
 	}
-	queue(tasks)
+	Queue(tasks)
 	for _, t := range tasks {
 		a, ok := d.Config.Agent(t.Owner)
 		if !ok || !a.Remote() {
