@@ -180,6 +180,33 @@ func TestUrgentMailFirst(t *testing.T) {
 	}
 }
 
+// D193: an agent's own reservation doesn't hold it back. The orchestrator was nudged about urgent
+// mail it hasn't read yet, so the watcher reserves the slot for it; its work reminder, at Normal
+// priority, must still go out rather than wait for itself with no one busy.
+func TestOwnReservationDoesNotHold(t *testing.T) {
+	fx := setup(t, oneSlot)
+	fx.spawn("architect", "orchestrator")
+	fx.ready("architect", "orchestrator")
+	if _, err := fx.store.Send(&mail.Message{From: "product-owner", To: []string{"orchestrator"}, Kind: "qa-passed", Subject: "T-2 passed", Body: "b\n"}); err != nil {
+		t.Fatal(err)
+	}
+	if fx.tick(); len(fx.sent("orchestrator")) != 1 {
+		t.Fatalf("urgent mail not nudged: %q", fx.sent("orchestrator"))
+	}
+	fx.setTasks(fx.task("T-1", task.New, "", time.Hour)) // a new task is the orchestrator's move
+	fx.clk.Add(4 * time.Minute)
+	r := fx.tick()
+	if len(fx.sent("orchestrator")) != 2 || r.Worked["orchestrator"] != "T-1" {
+		t.Fatalf("held by its own reservation: sent %q, held %+v", fx.sent("orchestrator"), r.Held)
+	}
+	// Another agent still waits behind the reservation (D180), and behind the turn just taken.
+	fx.mail("product-owner", "architect", "an idea")
+	fx.clk.Add(time.Second)
+	if r = fx.tick(); len(fx.sent("architect")) != 0 || !strings.Contains(r.Held["architect"], "anthropic") {
+		t.Fatalf("architect went ahead: %q, held %+v", fx.sent("architect"), r.Held)
+	}
+}
+
 // D180: with a live gate the group is judged on its servers' load, not on busy agents: a busy
 // agent's long turn doesn't hold others back while vLLM has room; a queue in vLLM does.
 func TestLoadGate(t *testing.T) {

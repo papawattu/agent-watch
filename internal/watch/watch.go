@@ -81,6 +81,9 @@ type Watcher struct {
 	// reporting busy, plus each line typed this pass, plus running Loops (D161).
 	eps    map[string]agent.Endpoint
 	ledger *capacity.Ledger
+	// reserved are the agents the ledger holds a start for this pass (D180): their own turns
+	// use it, at Urgent, rather than wait behind it (D193).
+	reserved map[string]bool
 
 	// D161 (cluster.toml): slot counts that override each endpoint's own, groups of endpoints
 	// sharing hardware, the endpoint the Loops' model counts against, and every project's Loops
@@ -806,6 +809,7 @@ func (w *Watcher) capacity(statuses []agent.Status) {
 	}
 	w.ledger = capacity.New(slots, w.Groups)
 	w.ledger.Gates = w.Gates
+	w.reserved = map[string]bool{}
 	for _, s := range statuses {
 		ep, ok := w.eps[s.Agent]
 		if !ok || s.State != agent.Running {
@@ -815,6 +819,7 @@ func (w *Watcher) capacity(statuses []agent.Status) {
 			w.ledger.Add(ep.Name, 1)
 		} else if w.urgentWaiting(s.Agent) { // D180: reserve for it ahead of Loops and new work
 			w.ledger.Reserve(ep.Name, 1)
+			w.reserved[s.Agent] = true
 		}
 	}
 	if w.OtherBusy != nil { // D162
@@ -851,7 +856,16 @@ func (w *Watcher) full(name string, p capacity.Priority) (string, bool) {
 	if !ok || w.ledger == nil {
 		return "", false
 	}
-	return w.ledger.FullFor(ep.Name, p)
+	return w.ledger.FullFor(ep.Name, w.own(name, p))
+}
+
+// own raises p to Urgent for an agent the ledger has reserved a start for (D193): the
+// reservation is its own, so any turn it takes uses it instead of waiting behind it.
+func (w *Watcher) own(name string, p capacity.Priority) capacity.Priority {
+	if w.reserved[name] && p < capacity.Urgent {
+		return capacity.Urgent
+	}
+	return p
 }
 
 // priority is the priority of nudging an agent about pending mail (D180).
@@ -868,7 +882,8 @@ func priority(pending []*mail.Message) capacity.Priority {
 // busy before its hook says so.
 func (w *Watcher) took(name string, p capacity.Priority) {
 	if ep, ok := w.eps[name]; ok && w.ledger != nil {
-		w.ledger.Start(ep.Name, p) // D180: against the group's burst
+		w.ledger.Start(ep.Name, w.own(name, p)) // D180: against the group's burst
+		delete(w.reserved, name)                // D193: its reservation is used
 	}
 }
 
