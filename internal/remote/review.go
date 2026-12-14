@@ -15,6 +15,15 @@ import (
 // keeps the output of a passing verify's checks in status (T-73).
 const verdictFile = ".aw-review.json"
 
+// verdictCheck prints the verdict file and then its verdict again on a last line: coxswain keeps
+// only the tail of a long check output (the kubelet's 4 KiB termination log), so the JSON's
+// leading "verdict" can be cut off (D185). A missing file still fails the check.
+const verdictCheck = "cat " + verdictFile + ` && echo && grep -o '"verdict"[[:space:]]*:[[:space:]]*"[A-Za-z-]*"' ` + verdictFile +
+	` | head -1 | sed 's/.*"\([A-Za-z-]*\)"$/` + verdictLine + `\1/'`
+
+// verdictLine starts verdictCheck's last line.
+const verdictLine = "AW-VERDICT "
+
 // Verdict is what a review Loop decides (D179).
 type Verdict struct {
 	Verdict  string    `json:"verdict"` // approved | changes-requested
@@ -33,6 +42,30 @@ type Finding struct {
 // parseVerdict finds the verdict in what the Loop's checks printed: the last JSON object, from
 // the end, that has a known verdict (D179).
 func parseVerdict(outs []string) (Verdict, bool) {
+	if v, ok := wholeVerdict(outs); ok {
+		return v, true
+	}
+	// D185: the JSON was cut short; verdictCheck's last line has the verdict, and what's left of
+	// the output (its end, with the findings) is the review.
+	for i := len(outs) - 1; i >= 0; i-- {
+		at := strings.LastIndex(outs[i], verdictLine)
+		if at < 0 {
+			continue
+		}
+		v := strings.ToLower(strings.TrimSpace(strings.SplitN(outs[i][at+len(verdictLine):], "\n", 2)[0]))
+		if v != "approved" && v != "changes-requested" {
+			continue
+		}
+		rest := outs[i][:at]
+		if j := strings.Index(rest, "\n"); strings.HasPrefix(rest, "# TRUNCATED") && j >= 0 {
+			rest = rest[j+1:]
+		}
+		return Verdict{Verdict: v, Summary: "(The review's output was cut short; its end:)\n…" + strings.TrimSpace(rest)}, true
+	}
+	return Verdict{}, false
+}
+
+func wholeVerdict(outs []string) (Verdict, bool) {
 	for i := len(outs) - 1; i >= 0; i-- {
 		s := outs[i]
 		for at := strings.LastIndex(s, "{"); at >= 0; at = strings.LastIndex(s[:at], "{") {
@@ -202,6 +235,7 @@ func reviewGoal(t *task.Task, integ string) string {
 	fmt.Fprintf(&b, "When you're done, write your verdict as JSON to the file %s in the repository root, exactly:\n"+
 		"{\"verdict\": \"approved\" or \"changes-requested\", \"summary\": \"one or two sentences\", "+
 		"\"findings\": [{\"severity\": \"P1|P2|P3\", \"file\": \"path\", \"line\": 0, \"text\": \"what is wrong and what to do\"}]}\n"+
+		"Keep it short, under 1 KB: a one- or two-sentence summary and one line per finding. "+
 		"That file is the only thing you write.\n\n", verdictFile)
 	b.WriteString("The task:\n\n" + strings.TrimSpace(body) + "\n")
 	if len(checks) > 0 {
@@ -221,6 +255,6 @@ func (d *Dispatcher) dispatchReview(a config.Agent, t *task.Task, name string) e
 		set(m, t.Branch, "spec", "workspace", "ref")
 		set(m, "None", "spec", "delivery", "mode")
 		set(m, "Auto", "spec", "approval", "mode")
-		set(m, []string{"cat " + verdictFile}, "spec", "verify", "acceptanceChecks")
+		set(m, []string{verdictCheck}, "spec", "verify", "acceptanceChecks")
 	})
 }

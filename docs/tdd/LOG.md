@@ -3729,3 +3729,10 @@ The gap: when a remote task's Loop fails, D118 blocks the task. When the human u
 - **Why.** The user got the warning "a new version of the binary is there" for an `aw run`, a baseline browser run that was going while aw was reinstalled, and there's no way to restart an `aw run`.
 - **D184.** The doctor's stale-binary finding (also shown by `aw up` and the TUI) lists only `aw watch`, `aw tui` and bare `aw`, which run until stopped. Every other command, `aw run` included, ends by itself and uses the new binary next time. The doctor's own process is still named.
 - **Tests:** TestDoctorStale gained an `aw run` (not named) and a bare `aw` (named). **Mutants caught:** every command counted; the bare `aw` not counted; argument handling with no subcommand.
+
+## Cycle 85: a review verdict survives a cut-short output (D185)
+
+- **Why.** pixme's second review Loop (reviewer-t-217-1) approved T-217, but aw read no verdict and started the Loop again. The kubelet keeps only 4 KiB of a pod's termination log, so coxswain records only the tail of a long check output (T-73). The verdict JSON starts with "verdict", which was cut off. T-221's short verdict had fit whole.
+- **D185.** The review check is now `cat .aw-review.json && echo && grep … | sed …`. It prints the first `"verdict"` value again on a last line, `AW-VERDICT <verdict>`, and still fails with no file. `parseVerdict` prefers a whole JSON verdict. If there isn't one, it takes the last line's verdict, with what's left of the output (its end, where the findings are) as the review text, without coxswain's TRUNCATED marker. The goal also asks for a verdict file under 1 KB.
+- **Tests:** TestParseVerdict (the whole JSON wins; a cut-short output; an unknown verdict on the last line) and TestVerdictCheck (runs the check with sh: no file fails; the first verdict is printed last even when a finding has its own "verdict" key).
+- **Mutants caught:** a missing file passing; no whole-JSON preference; any verdict on the last line; the marker kept; the last `"verdict"` taken instead of the first (caught only once the finding had its own key); the old check.

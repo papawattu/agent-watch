@@ -1918,7 +1918,7 @@ func TestReviewLoop(t *testing.T) {
 	goal, _ := dig(m, "spec", "goal").(string)
 	checks, _ := json.Marshal(dig(m, "spec", "verify", "acceptanceChecks"))
 	if dig(m, "spec", "delivery", "mode") != "None" || dig(m, "spec", "approval", "mode") != "Auto" || dig(m, "spec", "workspace", "ref") != br ||
-		dig(m, "metadata", "labels", coxswain.AgentLabel) != "cox-reviewer" || string(checks) != `["cat .aw-review.json"]` ||
+		dig(m, "metadata", "labels", coxswain.AgentLabel) != "cox-reviewer" || !strings.HasPrefix(string(checks), `["cat .aw-review.json \u0026\u0026 echo \u0026\u0026 grep`) ||
 		!strings.Contains(goal, "Make --x work.") || !strings.Contains(goal, "git diff origin/main...HEAD") || !strings.Contains(goal, ".aw-review.json") {
 		t.Fatalf("manifest: %s\n%s", checks, goal)
 	}
@@ -2009,9 +2009,38 @@ func TestParseVerdict(t *testing.T) {
 	if _, ok := parseVerdict([]string{`{"findings": []}`, `{"verdict": "maybe"}`}); ok {
 		t.Fatal("no known verdict")
 	}
-	v, ok := parseVerdict([]string{"text {\"verdict\": \"Approved\", \"findings\": [{\"severity\": \"P3\"}]} more"})
+	v, ok := parseVerdict([]string{"text {\"verdict\": \"Approved\", \"findings\": [{\"severity\": \"P3\"}]} more\nAW-VERDICT changes-requested\n"})
 	if !ok || v.Verdict != "approved" || len(v.Findings) != 1 {
-		t.Fatalf("%+v %v", v, ok)
+		t.Fatalf("the whole JSON wins: %+v %v", v, ok)
+	}
+	// D185: coxswain kept only the tail, so the JSON lost its "verdict"; the last line has it.
+	cut := "# TRUNCATED:60 showing the last 60 bytes of output\nly.\", \"findings\": [{\"severity\": \"P1\", \"text\": \"nil map\"}]}\n\nAW-VERDICT changes-requested\n"
+	v, ok = parseVerdict([]string{cut})
+	if !ok || v.Verdict != "changes-requested" || !strings.Contains(v.Summary, "nil map") || !strings.Contains(v.Summary, "cut short") ||
+		strings.Contains(v.Summary, "TRUNCATED") || strings.Contains(v.Summary, "AW-VERDICT") {
+		t.Fatalf("cut short: %+v %v", v, ok)
+	}
+	if _, ok := parseVerdict([]string{"…}\nAW-VERDICT maybe\n"}); ok {
+		t.Fatal("an unknown verdict on the last line")
+	}
+}
+
+// D185: the review check really prints the verdict last, and fails with no verdict file.
+func TestVerdictCheck(t *testing.T) {
+	dir := t.TempDir()
+	run := func() (string, error) {
+		c := exec.Command("sh", "-c", verdictCheck)
+		c.Dir = dir
+		out, err := c.CombinedOutput()
+		return string(out), err
+	}
+	if _, err := run(); err == nil {
+		t.Fatal("passed with no verdict file")
+	}
+	os.WriteFile(filepath.Join(dir, verdictFile), []byte(`{"verdict" : "changes-requested", "summary": "x", "findings": [{"text": "x", "verdict": "approved"}]}`), 0o644)
+	out, err := run()
+	if err != nil || !strings.HasSuffix(out, "\nAW-VERDICT changes-requested\n") {
+		t.Fatalf("%v: %q", err, out)
 	}
 }
 
