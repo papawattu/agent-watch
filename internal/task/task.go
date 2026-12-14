@@ -211,6 +211,9 @@ func Allowed(t *Task, by, kind string, can func(capability string) bool) error {
 	if by == "watcher" && (kind == "merged" || kind == "changes-requested" && t.State == Approved) {
 		return nil // D174: merging by rules with no merge holder
 	}
+	if by == "watcher" && (kind == "qa-passed" && t.State == InQA || kind == "accepted" && t.State == QAPassed) {
+		return nil // D175: merged by rules, with no qa agent
+	}
 	need := func(capability string) error {
 		if can(capability) {
 			return nil

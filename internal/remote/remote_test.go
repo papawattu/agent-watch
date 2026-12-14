@@ -1828,6 +1828,10 @@ func TestAutoMergeDispatch(t *testing.T) {
 	if res = f.d.Pass([]coxswain.Loop{l}); !strings.Contains(res.Problems["merge T-1"], ".github") {
 		t.Fatalf("refused: %+v", res)
 	}
+	answer = MergeResult{Reverted: "T-2"} // D175
+	if res = f.d.Pass([]coxswain.Loop{l}); strings.Join(res.Moved, ",") != "T-1 reverted, T-2 filed" {
+		t.Fatalf("reverted: %+v", res)
+	}
 	f.d.Config.Auto.Merge = "human"
 	asked = nil
 	if f.d.Pass([]coxswain.Loop{l}); len(asked) != 0 {

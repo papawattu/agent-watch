@@ -112,7 +112,7 @@ func mergeCmd(d Deps) *cobra.Command {
 			if t.Branch == "" {
 				return fmt.Errorf("%s has no branch to merge", t.ID)
 			}
-			head, told, notes, err := mergeTask(p, me, t)
+			head, told, notes, err := mergeTask(p, me, t, nil)
 			if err != nil {
 				return err
 			}
@@ -127,6 +127,11 @@ func mergeCmd(d Deps) *cobra.Command {
 // errConflict is a merge that conflicted; mergeTask has sent the task back as changes-requested.
 type errConflict struct{ files []string }
 
+// errCheck is a merge whose check after merging failed (D175); nobody has been told.
+type errCheck struct{ err error }
+
+func (e errCheck) Error() string { return e.err.Error() }
+
 func (e errConflict) Error() string {
 	return fmt.Sprintf("not merged: conflict in %s. Sent back to its owner as changes-requested", strings.Join(e.files, ", "))
 }
@@ -134,7 +139,9 @@ func (e errConflict) Error() string {
 // mergeTask merges an approved task's branch into the integration branch in the main checkout,
 // as me, and tells the managers and qa (D12, D90). It's aw merge's work, and the watcher's when
 // it merges by rules (D174). A conflict sends the task back to its owner and returns errConflict.
-func mergeTask(p *project, me string, t *task.Task) (head string, told []string, notes string, err error) {
+// check, if set, runs after the merge commit and before anyone is told (D175); its error comes
+// back as errCheck with the merge still in place, for the caller to revert.
+func mergeTask(p *project, me string, t *task.Task, check func() error) (head string, told []string, notes string, err error) {
 	integ := p.Config.Settings.IntegrationBranch
 	if br, err := workspace.Branch(p.Root); err != nil {
 		return "", nil, "", err
@@ -159,6 +166,11 @@ func mergeTask(p *project, me string, t *task.Task) (head string, told []string,
 		return "", nil, "", errConflict{conflicts}
 	}
 	head, _ = workspace.Head(p.Root, "HEAD")
+	if check != nil {
+		if err := check(); err != nil {
+			return head, nil, "", errCheck{err}
+		}
+	}
 	notes = syncNotes(p, integ) // D90
 	to := append(p.holders("task.manage"), p.holders("qa")...)
 	if len(to) == 0 {

@@ -3592,3 +3592,19 @@ The gap: when a remote task's Loop fails, D118 blocks the task. When the human u
 - TestAutoMerge (cli, real git): protected path refused; dirty checkout waits; main untouched; the merge moves the task to in-qa with mail from devops.
 - TestWatcherMayMerge (task), plus the watch and loop report checks.
 - **Mutants caught:** a stale branch merged; merge = human merging; protect ignored; a dirty checkout merged; always sending as the watcher; the watcher sending anything; a plain problem mail.
+
+## Cycle 75: the check after merging, with revert and bug (auto-loops A5, D175)
+
+- **Why.** A merge by rules trusts verify and review, but the integration branch can still break: two branches that each pass alone can fail together.
+- **D175.** `[auto] after_merge_check` (for example `aw run -- go test ./...`) runs with sh in the main checkout right after the watcher's merge commit, before anyone is told. `mergeTask` gained a `check` argument; `aw merge` passes nil. The watcher waits for it, up to 30 minutes.
+- **It fails:**
+  - `git revert -m 1` the merge;
+  - file an urgent bug (`Board.Report`, parent the task, the check's output's last 4000 bytes in the body);
+  - block the task ("after_merge_check failed; merge reverted; T-n filed");
+  - mail the human, cc the managers ("T-1 merged and reverted… (T-2 filed)").
+  - qa never gets a merged mail for it. The watch line says "T-1 reverted, T-2 filed". If the revert itself fails, the problem says the integration branch is broken until someone reverts it by hand.
+- **It passes:** the merged mail goes out as before. With no qa agent, the watcher sends qa-passed and then accepted to the managers. `task.Allowed` lets the watcher send these only from in-qa and qa-passed.
+
+### Tests
+- TestAutoMergeCheck (cli, real git: fails, passes, no qa); TestWatcherMayAccept (task); the dispatcher's reverted move.
+- **Mutants caught:** check ignored; check skipped; no revert; the bug not urgent; the task not blocked; no-qa stuck in in-qa; qa skipped when there is a qa agent; the watcher failing QA.

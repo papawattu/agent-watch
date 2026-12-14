@@ -273,3 +273,70 @@ func TestAutoMerge(t *testing.T) {
 		t.Fatalf("merged mail from the merge holder:\n%s", got)
 	}
 }
+
+// D175 (auto-loops A5): after merging by rules, [auto] after_merge_check runs in the main
+// checkout before anyone is told. A failure reverts the merge, files an urgent bug with the
+// output, blocks the task and tells the human; qa never gets a merged mail. A pass goes on as
+// before; with no qa agent the watcher passes QA and accepts.
+func TestAutoMergeCheck(t *testing.T) {
+	for _, tc := range []struct {
+		name, check, team string
+	}{
+		{"fails", "echo broke the build; exit 3", ""},
+		{"passes", "test -f feature.go", ""},
+		{"no qa", "true", "[team]\norchestrator = 1\nbuilder = 2\nreviewer = 1\ndevops = 1\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := gitProject(t)
+			cfg := filepath.Join(e.root, ".aw", "aw.toml")
+			raw, _ := os.ReadFile(cfg)
+			if tc.team != "" {
+				raw = []byte(tc.team)
+			}
+			os.WriteFile(cfg, append(raw, []byte("\n[auto]\nmerge = \"rules\"\nafter_merge_check = \""+strings.ReplaceAll(tc.check, `"`, `\"`)+"\"\n")...), 0o644)
+			e.toReview()
+			e.run("reviewer", "mail", "reply", "latest", "--kind", "approved", "-m", "LGTM")
+			d := e.deps("", &bytes.Buffer{}, &bytes.Buffer{}, "")
+			p, err := d.load()
+			if err != nil {
+				t.Fatal(err)
+			}
+			tk, _ := p.Tasks.Get("T-1")
+			head0 := e.git(e.root, "rev-parse", "HEAD")
+			m := p.autoMerge(tk)
+			switch tc.name {
+			case "fails":
+				if m.Reverted == "" || m.Merged != "" || m.Err != nil {
+					t.Fatalf("result: %+v", m)
+				}
+				if _, err := os.Stat(filepath.Join(e.root, "feature.go")); err == nil {
+					t.Fatal("the merge wasn't reverted")
+				}
+				if e.git(e.root, "rev-parse", "HEAD~2") != head0 || !strings.Contains(e.git(e.root, "log", "-1", "--format=%s"), "Revert") {
+					t.Fatalf("history: %s", e.git(e.root, "log", "--oneline", "-3"))
+				}
+				if s := taskState(t, e, "T-1"); s != "blocked" {
+					t.Fatalf("task: %s", s)
+				}
+				bug, err := p.Tasks.Get(m.Reverted)
+				if err != nil || bug.Type != "bug" || bug.Parent != "T-1" || bug.Priority != "urgent" || !strings.Contains(bug.Body, "broke the build") {
+					t.Fatalf("bug: %+v %v", bug, err)
+				}
+				if got := e.run("", "mail", "read", "latest"); !strings.Contains(got, "reverted") || !strings.Contains(got, m.Reverted) || !strings.Contains(got, "broke the build") {
+					t.Fatalf("human:\n%s", got)
+				}
+				if n := countFiles(filepath.Join(e.root, ".aw", "mail", "qa", "new")); n != 0 {
+					t.Fatalf("qa was told about a reverted merge (%d)", n)
+				}
+			case "passes":
+				if m.Merged == "" || taskState(t, e, "T-1") != "in-qa" || !strings.Contains(e.latest("qa"), "Kind: merged") {
+					t.Fatalf("result: %+v %s", m, taskState(t, e, "T-1"))
+				}
+			case "no qa":
+				if m.Merged == "" || taskState(t, e, "T-1") != "accepted" {
+					t.Fatalf("result: %+v %s", m, taskState(t, e, "T-1"))
+				}
+			}
+		})
+	}
+}

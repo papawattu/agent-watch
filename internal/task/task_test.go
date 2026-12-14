@@ -885,3 +885,15 @@ func TestWatcherMayMerge(t *testing.T) {
 		t.Fatal("only an approved task's merge conflict")
 	}
 }
+
+// D175: with no qa agent, the watcher passes QA and accepts a task it merged; only from in-qa
+// and qa-passed.
+func TestWatcherMayAccept(t *testing.T) {
+	none := func(string) bool { return false }
+	if Allowed(&Task{State: InQA}, "watcher", "qa-passed", none) != nil || Allowed(&Task{State: QAPassed}, "watcher", "accepted", none) != nil {
+		t.Fatal("refused")
+	}
+	if Allowed(&Task{State: InQA}, "watcher", "qa-failed", none) == nil || Allowed(&Task{State: QAPassed}, "watcher", "rejected", none) == nil {
+		t.Fatal("the watcher only passes")
+	}
+}
