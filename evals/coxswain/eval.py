@@ -27,7 +27,14 @@ RUNS = HERE / "runs"
 PROFILES = HERE / "profiles"
 REPOS = {
     "coxswain": {"path": Path.home() / "projects/coxswain", "url": "https://github.com/papawattu/coxswain"},
-    "pixme": {"path": Path.home() / "projects/pixme", "url": "https://github.com/papawattu/pixme"},
+    # pixme is a PRIVATE GitHub repo: an anonymous clone dies with
+    # "could not read Username" (T-87, run 1212-baseline: every pixme case stuck
+    # in WorkspaceCloneFailed). The Loop must therefore reference the namespace
+    # git-cred kubernetes.io/basic-auth Secret, which the operator mounts into
+    # the clone pod only (ADR-0006); the Secret must carry
+    # coxswain.io/usable=true (the D76/D102 opt-in gate).
+    "pixme": {"path": Path.home() / "projects/pixme", "url": "https://github.com/papawattu/pixme",
+              "gitCredentialSecret": "git-cred"},
 }
 CTX = os.environ.get("EVAL_KUBE_CONTEXT", "default")
 NS = os.environ.get("EVAL_NAMESPACE", "aw-coxswain")
@@ -232,7 +239,10 @@ def loop_manifest(case, profile, run):
     spec = (yaml.safe_load(tmpl_path.read_text()) or {}).get("spec", {})
     deep_merge(spec, profile.get("spec", {}))
     spec["goal"] = (case["dir"] / "goal.md").read_text()
-    spec["workspace"] = {"repo": REPOS[case["repo"]]["url"] + ".git", "ref": case["base"]}
+    ws = {"repo": REPOS[case["repo"]]["url"] + ".git", "ref": case["base"]}
+    if "gitCredentialSecret" in REPOS[case["repo"]]:
+        ws["gitCredentialSecret"] = REPOS[case["repo"]]["gitCredentialSecret"]
+    spec["workspace"] = ws
     spec["delivery"] = {"mode": "None"}
     spec["approval"] = {"mode": "Auto"}
     name = f"eval-{run}-{case['id']}".lower()[:63].rstrip("-")
