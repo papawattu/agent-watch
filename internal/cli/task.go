@@ -79,7 +79,7 @@ func managed(d Deps, use, short string, run func(p *project, me string, args []s
 }
 
 func taskNewCmd(d Deps) *cobra.Command {
-	var title, msg, spec string
+	var title, msg, spec, priority string
 	c := &cobra.Command{
 		Use: "new", Short: "Create a task (task.manage)", Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -90,7 +90,7 @@ func taskNewCmd(d Deps) *cobra.Command {
 			if err := require(p, me, "task.manage"); err != nil {
 				return err
 			}
-			t, err := p.Tasks.New(me, task.Task{Title: title, Spec: spec, Body: msg})
+			t, err := p.Tasks.New(me, task.Task{Title: title, Spec: spec, Priority: priority, Body: msg})
 			if err != nil {
 				return err
 			}
@@ -101,6 +101,7 @@ func taskNewCmd(d Deps) *cobra.Command {
 	c.Flags().StringVarP(&title, "subject", "s", "", "title (one line)")
 	c.Flags().StringVarP(&msg, "message", "m", "", "description and acceptance criteria")
 	c.Flags().StringVar(&spec, "spec", "", "path to the spec")
+	c.Flags().StringVar(&priority, "priority", "", "urgent, normal (the default) or low")
 	return c
 }
 
@@ -144,8 +145,45 @@ func taskAssignCmd(d Deps) *cobra.Command {
 	return c
 }
 
+// Remote is the owner that aw task assign resolves to one of the project's remote agents (D163).
+const Remote = "@remote"
+
+// pickRemote is the remote agent (runtime = "coxswain") owning the fewest open tasks, ties going
+// to config order. Task id itself isn't counted, so reassigning it doesn't weigh against its owner.
+func pickRemote(p *project, id string) (string, error) {
+	all, err := p.Tasks.List()
+	if err != nil {
+		return "", err
+	}
+	open := map[string]int{}
+	for _, t := range all {
+		if t.Open() && t.ID != id {
+			open[t.Owner]++
+		}
+	}
+	best := ""
+	for _, a := range p.Config.Agents {
+		if a.Remote() && (best == "" || open[a.Name] < open[best]) {
+			best = a.Name
+		}
+	}
+	if best == "" {
+		return "", fmt.Errorf("no remote agents: add one with runtime = \"coxswain\"")
+	}
+	return best, nil
+}
+
 // assignTask assigns a task and mails its new owner. aw task assign and the TUI's a share it (D37).
+// An owner of @remote is resolved to a remote agent first (D163).
 func assignTask(p *project, me, id, owner, reviewer string) (string, error) {
+	via := ""
+	if owner == Remote {
+		picked, err := pickRemote(p, id)
+		if err != nil {
+			return "", err
+		}
+		owner, via = picked, " (@remote)"
+	}
 	for _, who := range []string{owner, reviewer} {
 		if _, ok := p.Config.Agent(who); who != "" && !ok {
 			return "", fmt.Errorf("%q is not an agent in this project", who)
@@ -160,7 +198,7 @@ func assignTask(p *project, me, id, owner, reviewer string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("assigned %s to %s, but the mail to them failed: %w", t.ID, owner, err)
 	}
-	return fmt.Sprintf("assigned %s to %s (%s), and mailed them", t.ID, owner, t.State), nil
+	return fmt.Sprintf("assigned %s to %s%s (%s), and mailed them", t.ID, owner, via, t.State), nil
 }
 
 func taskStartCmd(d Deps) *cobra.Command {
@@ -212,14 +250,26 @@ func taskUnblockCmd(d Deps) *cobra.Command {
 
 // taskAmendCmd appends to an open task's description and tells its owner (D145).
 func taskAmendCmd(d Deps) *cobra.Command {
-	var text string
-	c := managed(d, "amend <id>", "Add to an open task's description, and tell its owner (task.manage)",
+	var text, priority string
+	c := managed(d, "amend <id>", "Add to an open task's description or change its priority, and tell its owner (task.manage)",
 		func(p *project, me string, args []string) (string, error) {
+			var pri string
+			if priority != "" {
+				t, err := p.Tasks.SetPriority(me, args[0], priority)
+				if err != nil {
+					return "", err
+				}
+				pri = t.ID + " is now " + priority
+				if text == "" { // a priority change alone tells no one: it orders the queue
+					return pri, nil
+				}
+				pri += "; "
+			}
 			t, err := p.Tasks.Amend(me, args[0], text)
 			if err != nil {
 				return "", err
 			}
-			out := t.ID + " amended"
+			out := pri + t.ID + " amended"
 			if t.Owner == "" || t.Owner == me {
 				return out, nil
 			}
@@ -235,6 +285,7 @@ func taskAmendCmd(d Deps) *cobra.Command {
 			return out + ", and " + t.Owner + " told", nil
 		})
 	c.Flags().StringVarP(&text, "message", "m", "", "the text to add")
+	c.Flags().StringVar(&priority, "priority", "", "set the priority: urgent, normal or low")
 	return c
 }
 
@@ -259,6 +310,7 @@ type taskRow struct {
 	State    string    `json:"state"`
 	Owner    string    `json:"owner"`
 	Reviewer string    `json:"reviewer"`
+	Priority string    `json:"priority,omitempty"`
 	Parent   string    `json:"parent,omitempty"`
 	Bugs     []string  `json:"bugs,omitempty"`
 	Updated  time.Time `json:"updated"`
@@ -268,7 +320,7 @@ func printTasks(w io.Writer, d Deps, p *project, ts []*task.Task, asJSON bool) e
 	rows := []taskRow{}
 	for _, t := range ts {
 		rows = append(rows, taskRow{ID: t.ID, Title: t.Title, Type: t.Type, State: t.State, Owner: t.Owner,
-			Reviewer: t.Reviewer, Parent: t.Parent, Bugs: t.Bugs, Updated: t.Updated})
+			Reviewer: t.Reviewer, Priority: t.Priority, Parent: t.Parent, Bugs: t.Bugs, Updated: t.Updated})
 	}
 	if asJSON {
 		return json.NewEncoder(w).Encode(rows)
@@ -280,11 +332,14 @@ func printTasks(w io.Writer, d Deps, p *project, ts []*task.Task, asJSON bool) e
 	tw := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
 	fmt.Fprintln(tw, "ID\tTITLE\tTYPE\tSTATE\tOWNER\tREVIEWER\tAGE")
 	for _, r := range rows {
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", r.ID, r.Title, r.Type, r.State,
+		fmt.Fprintf(tw, "%s%s\t%s\t%s\t%s\t%s\t%s\t%s\n", r.ID, priorityMark[r.Priority], r.Title, r.Type, r.State,
 			who(p, r.Owner), who(p, r.Reviewer), age(d.Now(), r.Updated))
 	}
 	return tw.Flush()
 }
+
+// priorityMark follows a task's ID in aw task list: urgent and low are marked, normal isn't (D163).
+var priorityMark = map[string]string{task.Urgent: "!", task.Low: "↓"}
 
 // who shows an agent name, marking names that are no longer in the config.
 func who(p *project, name string) string {
@@ -388,6 +443,9 @@ func taskShowCmd(d Deps) *cobra.Command {
 func showTask(w io.Writer, p *project, t *task.Task) {
 	fmt.Fprintf(w, "ID: %s\nTitle: %s\nType: %s\nState: %s\nOwner: %s\nReviewer: %s\n",
 		t.ID, t.Title, t.Type, t.State, who(p, t.Owner), who(p, t.Reviewer))
+	if t.Priority != "" {
+		fmt.Fprintf(w, "Priority: %s\n", t.Priority)
+	}
 	if t.Spec != "" {
 		fmt.Fprintf(w, "Spec: %s\n", t.Spec)
 	}

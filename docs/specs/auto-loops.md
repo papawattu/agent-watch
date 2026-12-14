@@ -57,7 +57,7 @@ slots     = 2                # the hardware's real capacity: pi6 + pi8
 
 ### A2. The queue
 
-- **What's queued:** a task is queued for remote work when it's assigned to `@remote` (any agent with `runtime = "coxswain"` in the project) or to a named remote agent. `aw task assign T-n @remote` is new. A named owner still pins the task to that agent.
+- **What's queued:** a task is queued for remote work when it's assigned to `@remote` (any agent with `runtime = "coxswain"` in the project) or to a named remote agent. `aw task assign T-n @remote` is new. A named owner still pins the task to that agent. (Built 2026-12-14: `@remote` resolves at assign time to the remote agent with the fewest open tasks, so mail and history name a real agent.)
 - **Order:** priority (`urgent`, `normal`, `low`; a new `--priority` on `aw task new` and `amend`), then the oldest assignment first.
 - **When it runs:** whenever capacity allows. Each pass, the dispatcher takes queued tasks in order while every gate is open:
   1. **cluster:** active Loops < `max_active`;

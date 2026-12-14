@@ -67,14 +67,54 @@ type Task struct {
 	Owner       string    `yaml:"owner,omitempty"`
 	Reviewer    string    `yaml:"reviewer,omitempty"`
 	Spec        string    `yaml:"spec,omitempty"`
-	Branch      string    `yaml:"branch,omitempty"` // set by Start for owners with a worktree
-	Parent      string    `yaml:"parent,omitempty"` // bugs: the task that failed QA
+	Priority    string    `yaml:"priority,omitempty"` // urgent | normal | low; empty is normal (D163)
+	Branch      string    `yaml:"branch,omitempty"`   // set by Start for owners with a worktree
+	Parent      string    `yaml:"parent,omitempty"`   // bugs: the task that failed QA
 	Bugs        []string  `yaml:"bugs,omitempty"`
 	BlockedFrom string    `yaml:"blocked_from,omitempty"`
 	Created     time.Time `yaml:"created"`
 	Updated     time.Time `yaml:"updated"`
 	History     []Event   `yaml:"history"`
 	Body        string    `yaml:"-"`
+}
+
+// Priorities (D163). Empty means Normal, and normal is stored as empty.
+const (
+	Urgent = "urgent"
+	Normal = "normal"
+	Low    = "low"
+)
+
+// ValidPriority checks a priority: urgent, normal, low, or empty (normal).
+func ValidPriority(p string) error {
+	switch p {
+	case "", Urgent, Normal, Low:
+		return nil
+	}
+	return fmt.Errorf("unknown priority %q (priorities: urgent, normal, low)", p)
+}
+
+// Rank is a priority's sort key, lowest first: urgent 0, normal (or empty) 1, low 2. An unknown
+// value ranks as normal. The dispatcher's queue orders by it (auto-loops A2).
+func Rank(priority string) int {
+	switch priority {
+	case Urgent:
+		return 0
+	case Low:
+		return 2
+	}
+	return 1
+}
+
+// Rank is the task's priority sort key (see Rank).
+func (t *Task) Rank() int { return Rank(t.Priority) }
+
+// stored is how a priority is written: normal is left out.
+func stored(priority string) string {
+	if priority == Normal {
+		return ""
+	}
+	return priority
 }
 
 // Human is the operator, who may act on any task.
@@ -377,11 +417,14 @@ func (b *Board) create(by string, t Task) (*Task, error) {
 	if err := ValidTitle(t.Title); err != nil {
 		return nil, err
 	}
+	if err := ValidPriority(t.Priority); err != nil {
+		return nil, err
+	}
 	id, err := b.nextID()
 	if err != nil {
 		return nil, err
 	}
-	k := Task{ID: id, Title: t.Title, Type: "task", Spec: t.Spec, Body: t.Body, Created: b.now()}
+	k := Task{ID: id, Title: t.Title, Type: "task", Spec: t.Spec, Priority: stored(t.Priority), Body: t.Body, Created: b.now()}
 	k.Updated = k.Created
 	k.History = []Event{{At: k.Created, By: by, To: New}}
 	k.State = New
@@ -596,6 +639,29 @@ func (b *Board) SetBranch(by, id, branch string) error {
 		return nil
 	}, nil)
 	return err
+}
+
+// SetPriority changes an open task's priority, with a history event; the state doesn't move.
+// The same priority again records nothing (D163).
+func (b *Board) SetPriority(by, id, priority string) (*Task, error) {
+	if err := ValidPriority(priority); err != nil {
+		return nil, err
+	}
+	return b.update(id, func(t *Task) error {
+		if err := open(t); err != nil {
+			return err
+		}
+		if t.Priority == stored(priority) {
+			return nil
+		}
+		t.Priority = stored(priority)
+		note := priority
+		if note == "" {
+			note = Normal
+		}
+		b.record(t, by, t.State, "priority "+note)
+		return nil
+	}, nil)
 }
 
 // Block moves a task to blocked, remembering where it was.
