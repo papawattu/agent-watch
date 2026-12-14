@@ -3541,3 +3541,15 @@ The gap: when a remote task's Loop fails, D118 blocks the task. When the human u
 - TestAutoApproveRouting (watch: unreadable plan retried; clean plan to the orchestrator only; stopped plan to the human naming the rule; handed over after approve_wait, once; a re-plan back to the orchestrator).
 - TestLoopApproveRules (an agent refused, approve never run; reject allowed; the human not checked; a clean plan approved), TestWatcherAutoApprove (cli).
 - **Mutants caught:** `**` without depth; `*` across directories; prefix matching; budget ignored; size ignored; a peek error mailed; the human mailed too; escalated twice; escalated early; no re-check; the reason ignored; no default protect list.
+
+## Cycle 71: aw task wait, so deliberate waits aren't nudged or escalated (D171)
+
+- **Why.** The watcher treats every new or blocked task as the orchestrator's move. It nudged the orchestrator about tasks it had looked at and rightly left waiting: pixme's T-217 (built on T-218, still in test), T-219 (after T-217), and coxswain's T-86 (the next release cut) and T-78 (the human's ghcr change). After 3 nudges each it mailed the human. About 31 of those "orchestrator hasn't moved T-n" mails sat unread on 2026-12-14, and the orchestrators' panes showed them correctly waiting every time.
+- **D171 `aw task wait T-n --until "what"`** (task.manage): a new or blocked task is marked as waiting for something outside the team. It's a history note (`waiting: what`), and it lasts until anything else happens to the task: a move, an amendment or a priority change. A waiting task is nobody's move, so it gets no nudge and no escalation. `aw task show` prints "Waiting for: …".
+- **How the orchestrator learns it:** the work nudge about a new or blocked task ends with the hint `aw task wait T-n --until "..."`, so an orchestrator with a project-local persona learns it too. The escalation mail names it, and the built-in orchestrator persona has a line about it. A truly stuck task, with nobody marking a wait, still reaches the human as before.
+
+### Tests
+- TestWait (task): new and blocked can wait, assigned can't; a reason is required; an amendment, a move or a priority change ends the wait.
+- TestWorkNudgeSkipsWaiting (watch): the waiting task gets no nudge or escalation; the other blocked task's nudge carries the hint.
+- TestTaskWaitCLI (cli): wait, show, task.manage only, a reason required, an amendment ends it.
+- **Mutants caught:** waiting tasks nudged; no hint; any state may wait; a wait that never ends; show silent.

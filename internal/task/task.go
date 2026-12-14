@@ -664,6 +664,37 @@ func (b *Board) SetPriority(by, id, priority string) (*Task, error) {
 	}, nil)
 }
 
+// waitNote starts the history note of a wait (D171).
+const waitNote = "waiting: "
+
+// Wait records that a new or blocked task waits for something outside the team (D171), such as
+// a release cut or another task merging, so the watcher stops nudging and escalating about it.
+// The wait lasts until anything else happens to the task.
+func (b *Board) Wait(by, id, until string) (*Task, error) {
+	until = strings.TrimSpace(until)
+	if until == "" {
+		return nil, errors.New("say what the task waits for")
+	}
+	return b.update(id, func(t *Task) error {
+		if t.State != New && t.State != Blocked {
+			return fmt.Errorf("only a new or blocked task can wait (it is %s)", t.State)
+		}
+		b.record(t, by, t.State, waitNote+until)
+		return nil
+	}, nil)
+}
+
+// Waiting is what the task waits for (D171), or "": a wait is the task's last event.
+func (t *Task) Waiting() string {
+	if len(t.History) == 0 {
+		return ""
+	}
+	if w, ok := strings.CutPrefix(t.History[len(t.History)-1].Note, waitNote); ok {
+		return w
+	}
+	return ""
+}
+
 // Block moves a task to blocked, remembering where it was.
 func (b *Board) Block(by, id, note string) (*Task, error) {
 	return b.update(id, func(t *Task) error { return b.apply(t, by, "blocked", note) }, nil)

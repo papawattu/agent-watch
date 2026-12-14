@@ -975,6 +975,9 @@ func (w *Watcher) notesChanged(name string) time.Time {
 
 // movers are the agents whose move a task is (D51).
 func (w *Watcher) movers(t *task.Task) []string {
+	if t.Waiting() != "" { // D171: it waits for something outside the team
+		return nil
+	}
 	switch t.State {
 	case task.Assigned, task.InProgress, task.ChangesRequested:
 		if t.Owner != "" {
@@ -1088,6 +1091,9 @@ func (w *Watcher) work(name string, as *agentState, tasks []*task.Task, now time
 		}
 		line += " (also " + strings.Join(also, ", ") + ")"
 	}
+	if first.State == task.New || first.State == task.Blocked { // D171
+		line += fmt.Sprintf(`. If it waits for something outside the team: aw task wait %s --until "..."`, first.ID)
+	}
 	if why, full := w.full(name); full { // D151: the reminder isn't counted while held
 		as.Held = why
 		return nil
@@ -1114,8 +1120,8 @@ func (w *Watcher) escalate(name string, t *task.Task, rec *workRec, now time.Tim
 	_, err := w.Store.Send(&mail.Message{From: mail.Watcher, To: w.managers(name), Kind: "status", Task: t.ID,
 		Subject: fmt.Sprintf("%s hasn't moved %s after %d nudges", name, t.ID, rec.Count),
 		Body: fmt.Sprintf("%s (%s) has been %s for %s and is %s's move. The watcher nudged %s %d times while it was idle, and it didn't move the task.\n"+
-			"Look at it with `aw peek %s`, then reassign, unblock or ask.\n",
-			t.ID, oneLine(t.Title, maxSubject), t.State, ago(now.Sub(t.Updated)), name, name, rec.Count, name)})
+			"Look at it with `aw peek %s`, then reassign, unblock or ask. If it waits for something outside the team, `aw task wait %s --until \"...\"` stops these.\n",
+			t.ID, oneLine(t.Title, maxSubject), t.State, ago(now.Sub(t.Updated)), name, name, rec.Count, name, t.ID)})
 	return err
 }
 

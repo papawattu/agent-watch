@@ -30,7 +30,7 @@ func taskGuard(b *task.Board) func(*mail.Message, func() error) error {
 func taskCmd(d Deps) *cobra.Command {
 	c := &cobra.Command{Use: "task", Short: "Create, assign and track tasks"}
 	c.AddCommand(taskNewCmd(d), taskReportCmd(d), taskListCmd(d), taskMineCmd(d), taskShowCmd(d),
-		taskAssignCmd(d), taskStartCmd(d), taskBlockCmd(d), taskUnblockCmd(d), taskCloseCmd(d), taskAmendCmd(d))
+		taskAssignCmd(d), taskStartCmd(d), taskBlockCmd(d), taskUnblockCmd(d), taskCloseCmd(d), taskAmendCmd(d), taskWaitCmd(d))
 	return c
 }
 
@@ -303,6 +303,25 @@ func taskCloseCmd(d Deps) *cobra.Command {
 	return c
 }
 
+// taskWaitCmd marks a new or blocked task as waiting for something outside the team, so the
+// watcher stops nudging and escalating about it until anything else happens to it (D171).
+func taskWaitCmd(d Deps) *cobra.Command {
+	var until string
+	c := managed(d, "wait <id>", "Mark a new or blocked task as waiting for something outside the team (task.manage)",
+		func(p *project, me string, args []string) (string, error) {
+			if strings.TrimSpace(until) == "" {
+				return "", fmt.Errorf("say what the task waits for: --until \"...\"")
+			}
+			t, err := p.Tasks.Wait(me, args[0], until)
+			if err != nil {
+				return "", err
+			}
+			return fmt.Sprintf("%s waits for %s; the watcher won't nudge about it until anything else happens to it", t.ID, t.Waiting()), nil
+		})
+	c.Flags().StringVar(&until, "until", "", "what it waits for, e.g. \"the next release cut\" or \"T-216 merged\"")
+	return c
+}
+
 type taskRow struct {
 	ID       string    `json:"id"`
 	Title    string    `json:"title"`
@@ -445,6 +464,9 @@ func showTask(w io.Writer, p *project, t *task.Task) {
 		t.ID, t.Title, t.Type, t.State, who(p, t.Owner), who(p, t.Reviewer))
 	if t.Priority != "" {
 		fmt.Fprintf(w, "Priority: %s\n", t.Priority)
+	}
+	if wf := t.Waiting(); wf != "" { // D171
+		fmt.Fprintf(w, "Waiting for: %s\n", wf)
 	}
 	if t.Spec != "" {
 		fmt.Fprintf(w, "Spec: %s\n", t.Spec)

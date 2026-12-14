@@ -827,3 +827,40 @@ func TestSetPriority(t *testing.T) {
 	_, err = b.SetPriority("orchestrator", k.ID, Urgent)
 	wantErr(t, err, "closed")
 }
+
+// D171: a new or blocked task can be put to wait for something outside the team. The wait lasts
+// until anything else happens to the task: a move, an amendment, a priority change.
+func TestWait(t *testing.T) {
+	b := newBoard(t)
+	k := mustNew(t, b, "x")
+	got, err := b.Wait("orchestrator", k.ID, "the next release cut")
+	if err != nil || got.Waiting() != "the next release cut" || got.State != New {
+		t.Fatalf("wait: %q %s %v", got.Waiting(), got.State, err)
+	}
+	if again, _ := b.Get(k.ID); again.Waiting() != "the next release cut" {
+		t.Fatal("not saved")
+	}
+	if _, err := b.Wait("orchestrator", k.ID, "  "); err == nil {
+		t.Fatal("a wait needs a reason")
+	}
+	got, _ = b.Amend("orchestrator", k.ID, "more detail")
+	if got.Waiting() != "" {
+		t.Fatal("an amendment ends the wait")
+	}
+	b.Wait("orchestrator", k.ID, "T-216 merged")
+	got, _ = b.Block("orchestrator", k.ID, "needs T-216")
+	if got.Waiting() != "" {
+		t.Fatal("a move ends the wait")
+	}
+	if got, _ = b.Wait("orchestrator", k.ID, "T-216 merged"); got.Waiting() != "T-216 merged" {
+		t.Fatal("a blocked task can wait")
+	}
+	if got, _ = b.SetPriority("orchestrator", k.ID, Urgent); got.Waiting() != "" {
+		t.Fatal("a priority change ends the wait")
+	}
+	b.Unblock("orchestrator", k.ID)
+	b.Assign("orchestrator", k.ID, "builder-1", "")
+	if _, err := b.Wait("orchestrator", k.ID, "x"); err == nil {
+		t.Fatal("an assigned task is its owner's to move, not to wait")
+	}
+}

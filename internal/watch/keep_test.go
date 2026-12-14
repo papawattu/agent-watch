@@ -546,3 +546,31 @@ func TestWatchSyncReport(t *testing.T) {
 		t.Fatalf("a reason after a move is new again: %+v", r.Synced)
 	}
 }
+
+// D171: a task waiting for something outside the team (aw task wait) is nobody's move: no nudge,
+// no escalation. The nudge about a new or blocked task says how to mark such a wait.
+func TestWorkNudgeSkipsWaiting(t *testing.T) {
+	fx := setup(t, twoAgents)
+	fx.w.ReportTo = []string{"orchestrator"}
+	zero := 0
+	fx.w.MaxReminders = &zero
+	fx.spawn("orchestrator")
+	fx.ready("orchestrator")
+	waiting := fx.task("T-9", task.Blocked, "", time.Hour)
+	waiting.History = []task.Event{{At: fx.clk.Now(), By: "orchestrator", From: task.Blocked, To: task.Blocked, Note: "waiting: the next release cut"}}
+	blocked := fx.task("T-8", task.Blocked, "", time.Hour)
+	fx.setTasks(waiting, blocked)
+	fx.clk.Add(3 * time.Minute)
+	fx.tick()
+	sent := fx.sent("orchestrator")
+	if len(sent) != 1 || !strings.Contains(sent[0], "T-8") || strings.Contains(sent[0], "T-9") || !strings.Contains(sent[0], "aw task wait T-8") {
+		t.Fatalf("one nudge about T-8 only, with the wait hint: %q", sent)
+	}
+	fx.clk.Add(15 * time.Minute)
+	fx.tick()
+	for _, m := range fx.inbox(mail.Human) {
+		if m.Task == "T-9" {
+			t.Fatalf("a waiting task was escalated: %+v", m)
+		}
+	}
+}

@@ -337,3 +337,22 @@ func TestAssignRemote(t *testing.T) {
 	assign("T-5", "cox-builder-1") // 1, 1
 	assign("T-5", "cox-builder-1") // reassigning: T-5 itself isn't counted, so 1, 1 (not 2, 1)
 }
+
+// D171: aw task wait marks a new or blocked task as waiting for something outside the team
+// (task.manage); show says so, until anything else happens to the task.
+func TestTaskWaitCLI(t *testing.T) {
+	e := initialised(t)
+	e.run("orchestrator", "task", "new", "-s", "Cut notice")
+	if out := e.run("orchestrator", "task", "wait", "T-1", "--until", "the next release cut"); !strings.Contains(out, "T-1 waits for the next release cut") {
+		t.Fatalf("wait: %q", out)
+	}
+	if out := e.run("", "task", "show", "T-1"); !strings.Contains(out, "Waiting for: the next release cut") {
+		t.Fatalf("show: %q", out)
+	}
+	e.fails("builder-1", "task.manage", "task", "wait", "T-1", "--until", "x")
+	e.fails("orchestrator", "what the task waits for", "task", "wait", "T-1")
+	e.run("orchestrator", "task", "amend", "T-1", "-m", "release is v0.4.0")
+	if out := e.run("", "task", "show", "T-1"); strings.Contains(out, "Waiting for") {
+		t.Fatalf("an amendment ends the wait: %q", out)
+	}
+}
