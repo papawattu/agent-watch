@@ -3553,3 +3553,14 @@ The gap: when a remote task's Loop fails, D118 blocks the task. When the human u
 - TestWorkNudgeSkipsWaiting (watch): the waiting task gets no nudge or escalation; the other blocked task's nudge carries the hint.
 - TestTaskWaitCLI (cli): wait, show, task.manage only, a reason required, an amendment ends it.
 - **Mutants caught:** waiting tasks nudged; no hint; any state may wait; a wait that never ends; show silent.
+
+## Cycle 72: a Loop out of steps gets one round with twice the steps (auto-loops A6, D172)
+
+- **Why.** When a Loop's agent uses up `maxSteps` without a final answer, coxswain holds it in PhaseBlocked and, after 3 attempts, fails it (`Failed:PhaseBlocked`, "maxSteps reached without a final answer"). aw blocked the task to a person every time, though the usual fix is simply more steps. With no one watching in auto mode, that's a stall.
+- **D172.** A Loop that failed PhaseBlocked with "maxSteps reached" (in its failure message or blocked reason) runs the next round with `spec.loop.maxSteps` doubled. That's the template's value, or the runner's 25 when the template sets none, and it's an override for that round only. It happens once per task (history note `auto-steps: …`) and waits for max_loops and every cluster gate like any start. The watcher prints it with the retries ("T-1 cox-builder-1-t-1-2 maxSteps 50"). If it runs out of steps again, the task is blocked to the task managers, normally the orchestrator, which owns splitting: "too big for one Loop … Split it into smaller tasks … or amend it smaller and unblock it." Any other PhaseBlocked is blocked as before.
+- The other A6 bullets need nothing new. D150's single infrastructure retry and D127's stuck-Loop handling stay, their blocked mail already goes to the orchestrator (`ReportTo`), and running out of rounds still goes to it with the history.
+
+### Tests
+- TestMaxStepsBump (remote): round 1 keeps the template's steps; out of steps → round 2 with 50, after max_loops frees; out of steps again → blocked, "too big for one Loop" to the orchestrator.
+- TestMaxStepsBumpOnlySteps: another PhaseBlocked isn't bumped; the template's 120 doubles to 240; "maxSteps reached" in the blocked reason counts.
+- **Mutants caught:** bumping forever; not doubled; any PhaseBlocked bumped; the template ignored; not gated.

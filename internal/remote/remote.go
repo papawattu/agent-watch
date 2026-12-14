@@ -95,6 +95,47 @@ type Result struct {
 	Problems    map[string]string
 }
 
+// autoSteps starts the history note of a round aw re-ran with maxSteps doubled (D172).
+const autoSteps = "auto-steps"
+
+// runnerSteps is the runner's maxSteps when the Loop template sets none.
+const runnerSteps = 25
+
+// outOfSteps reports whether a Loop failed because its agent used up maxSteps without a final
+// answer: PhaseBlocked, with the runner's "maxSteps reached" (D172).
+func outOfSteps(l coxswain.Loop) bool {
+	return l.FailedReason == "PhaseBlocked" && strings.Contains(l.FailedMessage+" "+l.Blocked, "maxSteps reached")
+}
+
+// stepsBumped reports whether aw already re-ran one of the task's rounds with more steps (D172).
+func stepsBumped(t *task.Task) bool {
+	for _, e := range t.History {
+		if strings.HasPrefix(e.Note, autoSteps) {
+			return true
+		}
+	}
+	return false
+}
+
+// templateSteps is the agent's Loop template's spec.loop.maxSteps, or the runner's default.
+func (d *Dispatcher) templateSteps(a config.Agent) int {
+	raw, err := os.ReadFile(filepath.Join(d.Home, "loops", a.Template+".yaml"))
+	if err != nil {
+		return runnerSteps
+	}
+	var m struct {
+		Spec struct {
+			Loop struct {
+				MaxSteps int `yaml:"maxSteps"`
+			} `yaml:"loop"`
+		} `yaml:"spec"`
+	}
+	if yaml.Unmarshal(raw, &m) != nil || m.Spec.Loop.MaxSteps <= 0 {
+		return runnerSteps
+	}
+	return m.Spec.Loop.MaxSteps
+}
+
 // autoRetry starts the history note of aw's own retry of a round (D150).
 const autoRetry = "auto-retry"
 
@@ -331,6 +372,26 @@ func (d *Dispatcher) Pass(loops []coxswain.Loop) Result {
 			c := coxswain.Classify(l.FailedReason)
 			at, retried := autoRetried(t)
 			switch {
+			case outOfSteps(l) && stepsBumped(t):
+				// D172: it ran out of steps with twice the steps too: a person splits it.
+				kind, err = "blocked", d.block(*a, t, fmt.Sprintf("%s is too big for one Loop: Loop %s ran out of steps (%s) even with maxSteps doubled. "+
+					"Split it into smaller tasks (aw task new …, each one Loop's work) and close %s, or amend it smaller and unblock it.", t.ID, l.Name, strings.TrimSpace(l.FailedMessage+" "+l.Blocked), t.ID))
+			case outOfSteps(l):
+				// D172: the next round runs with maxSteps doubled, once per task.
+				if active[a.Name] >= x.MaxLoops || !room(t.ID, 0) {
+					continue
+				}
+				steps := 2 * d.templateSteps(*a)
+				run := strings.ToLower(fmt.Sprintf("%s-%s-%d", a.Name, t.ID, n+1))
+				note := fmt.Sprintf("%s: maxSteps %d after Loop %s ran out of steps", autoSteps, steps, l.Name)
+				if _, err := d.Tasks.RetryAs(a.Name, t.ID, note, func(t *task.Task) error { return d.dispatchSteps(*a, t, run, false, steps) }); err != nil {
+					res.Problems[t.ID] = fmt.Sprintf("re-running Loop %s with more steps: %v", l.Name, err)
+					continue
+				}
+				active[a.Name]++
+				started(0)
+				res.Retried = append(res.Retried, fmt.Sprintf("%s %s maxSteps %d", t.ID, run, steps))
+				continue
 			case c.Retry && !retried:
 				// D150: an infrastructure failure is re-run once, by aw: in place when coxswain
 				// can retry it (SandboxFailed), otherwise as the next round.
@@ -1061,6 +1122,11 @@ func (d *Dispatcher) rememberFolded(id string, newIDs []string) error {
 // dispatch creates a task's Loop. carry: the task comes from a local harness, and its Loop
 // starts from the local branch its work is on (D137).
 func (d *Dispatcher) dispatch(a config.Agent, t *task.Task, name string, carry bool) error {
+	return d.dispatchSteps(a, t, name, carry, 0)
+}
+
+// dispatchSteps is dispatch with spec.loop.maxSteps set to steps (D172); 0 keeps the template's.
+func (d *Dispatcher) dispatchSteps(a config.Agent, t *task.Task, name string, carry bool, steps int) error {
 	x := d.Config.Coxswain
 	if err := coxswain.ValidName(name); err != nil {
 		return err
@@ -1132,6 +1198,9 @@ func (d *Dispatcher) dispatch(a config.Agent, t *task.Task, name string, carry b
 	set(m, "Manual", "spec", "approval", "mode")
 	if len(checks) > 0 {
 		set(m, checks, "spec", "verify", "acceptanceChecks")
+	}
+	if steps > 0 {
+		set(m, steps, "spec", "loop", "maxSteps")
 	}
 	js, err := json.MarshalIndent(m, "", "  ")
 	if err != nil {

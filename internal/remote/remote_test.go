@@ -1706,3 +1706,63 @@ func TestFairTurns(t *testing.T) {
 		t.Fatalf("acme isn't waiting: %v", ahead)
 	}
 }
+
+// D172 (auto-loops A6): a Loop that ran out of steps runs the next round with maxSteps doubled,
+// once per task; the same failure again blocks the task to the orchestrator to split.
+func TestMaxStepsBump(t *testing.T) {
+	f := setup(t, true)
+	f.d.Now = func() time.Time { return f.clk }
+	f.task("Add a flag", "", "cox-builder-1")
+	f.d.Pass(nil)
+	if dig(f.manifest("cox-builder-1-t-1-1"), "spec", "loop", "maxSteps") != nil {
+		t.Fatal("round 1 keeps the template's steps")
+	}
+	l1 := active("cox-builder-1-t-1-1", "cox-builder-1", "T-1", "Failed")
+	l1.FailedReason, l1.FailedMessage, l1.FailedAt = "PhaseBlocked", "implement: maxSteps reached without a final answer (3 of 3)", f.clk
+	busy := active("cox-builder-1-t-9-1", "cox-builder-1", "T-9", "Implementing")
+	if res := f.d.Pass([]coxswain.Loop{l1, busy}); len(res.Retried)+len(res.Moved) != 0 {
+		t.Fatalf("the bump waits for max_loops: %+v", res)
+	}
+	f.clk = f.clk.Add(time.Minute)
+	res := f.d.Pass([]coxswain.Loop{l1})
+	if strings.Join(res.Retried, ",") != "T-1 cox-builder-1-t-1-2 maxSteps 50" || len(res.Moved) != 0 {
+		t.Fatalf("bump: %+v", res)
+	}
+	if got := dig(f.manifest("cox-builder-1-t-1-2"), "spec", "loop", "maxSteps"); got != float64(50) {
+		t.Fatalf("round 2 maxSteps = %v, want 50 (the runner's 25, doubled)", got)
+	}
+	l2 := active("cox-builder-1-t-1-2", "cox-builder-1", "T-1", "Failed")
+	l2.FailedReason, l2.FailedMessage, l2.FailedAt = "PhaseBlocked", "implement: maxSteps reached without a final answer", f.clk
+	f.clk = f.clk.Add(time.Minute)
+	if res = f.d.Pass([]coxswain.Loop{l1, l2}); strings.Join(res.Moved, ",") != "T-1 blocked" || len(res.Retried)+len(res.Dispatched) != 0 {
+		t.Fatalf("second time: %+v", res)
+	}
+	if ms := f.inbox("orchestrator", "blocked"); len(ms) != 1 || !strings.Contains(ms[0].Body, "too big for one Loop") || !strings.Contains(ms[0].Body, "Split it into smaller tasks") {
+		t.Fatalf("mail: %d %q", len(ms), ms[0].Body)
+	}
+}
+
+// D172: another PhaseBlocked (not out of steps) isn't bumped, and the template's own maxSteps is
+// what's doubled.
+func TestMaxStepsBumpOnlySteps(t *testing.T) {
+	f := setup(t, true)
+	tpl := filepath.Join(f.d.Home, "loops", "builder.yaml")
+	raw, _ := os.ReadFile(tpl)
+	os.WriteFile(tpl, []byte(strings.Replace(string(raw), "spec:\n", "spec:\n  loop:\n    maxSteps: 120\n", 1)), 0o644)
+	f.d.Now = func() time.Time { return f.clk }
+	f.task("One", "", "cox-builder-1")
+	f.d.Pass(nil)
+	l1 := active("cox-builder-1-t-1-1", "cox-builder-1", "T-1", "Failed")
+	l1.FailedReason, l1.FailedMessage, l1.FailedAt = "PhaseBlocked", "implement: blocked: needs a credential", f.clk
+	if res := f.d.Pass([]coxswain.Loop{l1}); strings.Join(res.Moved, ",") != "T-1 blocked" {
+		t.Fatalf("not a steps failure: %+v", res)
+	}
+	f.task("Two", "", "cox-builder-1")
+	f.d.Pass(nil)
+	l2 := active("cox-builder-1-t-2-1", "cox-builder-1", "T-2", "Failed")
+	l2.FailedReason, l2.Blocked, l2.FailedAt = "PhaseBlocked", "maxSteps reached without a final answer", f.clk
+	f.d.Pass([]coxswain.Loop{l1, l2})
+	if got := dig(f.manifest("cox-builder-1-t-2-2"), "spec", "loop", "maxSteps"); got != float64(240) {
+		t.Fatalf("doubled from the template: %v", got)
+	}
+}
