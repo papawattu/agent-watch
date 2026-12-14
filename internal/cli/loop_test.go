@@ -794,7 +794,7 @@ func TestLoopApproveRules(t *testing.T) {
 		}
 	}
 	e.run("orchestrator", "loop", "reject", "awaiting", "--reason", "don't touch CI") // rejecting is always allowed
-	e.run("", "loop", "approve", "awaiting")                                               // the human decides for themselves
+	e.run("", "loop", "approve", "awaiting")                                          // the human decides for themselves
 	if got := strings.Join(e.ran[len(e.ran)-1], " "); got != "kubectl-cox --context kc -n samples approve awaiting" {
 		t.Fatalf("the human's approve: %s", got)
 	}
