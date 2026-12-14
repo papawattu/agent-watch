@@ -633,6 +633,26 @@ func TestDispatcherClusterSettings(t *testing.T) {
 	if _, err := disp.AllLoops(); err != nil || len(argvs) != 1 || strings.Contains(argvs[0], " -l ") || cx.Selector == "" {
 		t.Fatalf("counting lists every project's Loops, leaving the project's client alone: %q, %v", argvs, err)
 	}
+	if disp := p.dispatcher(cx, d.Now); disp.Model != nil {
+		t.Fatal("no Loop endpoint, no model gate")
+	}
+	// D164: with a Loop endpoint the model gate is on, with cluster.toml's groups.
+	os.WriteFile(cluster, []byte("[loops]\nendpoint = \"vllm\"\n[groups.gpus]\nendpoints = [\"vllm\", \"vllm-pi6\"]\nslots = 1\n"), 0o644)
+	if p, err = d.load(); err != nil {
+		t.Fatal(err)
+	}
+	disp = p.dispatcher(cx, d.Now)
+	if disp.Model == nil || disp.ModelEndpoint != "vllm" || disp.AllLoops == nil {
+		t.Fatalf("model gate: %q", disp.ModelEndpoint)
+	}
+	l := disp.Model()
+	if _, full := l.Full("vllm"); full {
+		t.Fatal("nothing busy yet")
+	}
+	l.AddLoop("vllm-pi6")
+	if why, full := l.Full("vllm"); !full || !strings.HasPrefix(why, "gpus is full") {
+		t.Fatalf("the group: %q", why)
+	}
 	os.WriteFile(cluster, []byte("[loops\n"), 0o644)
 	if _, err := d.load(); err == nil || !strings.Contains(err.Error(), cluster) {
 		t.Fatalf("a broken cluster file: %v", err)

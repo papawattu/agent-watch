@@ -3435,3 +3435,14 @@ The gap: when a remote task's Loop fails, D118 blocks the task. When the human u
 ### Tests
 - TestNudgeHeldByOtherProjects (watch); TestOtherProjectsBusy (another project's busy agent counts, its idle one doesn't, and a project doesn't count its own as others'), TestWatcherClusterSettings, which now also checks OtherBusy is on only with the tables (cli).
 - **Mutants caught:** others ignored; own counted; idle counted; not wired.
+
+## Cycle 64: the model gate, a Loop waits while its GPUs are full (auto-loops A2, D164)
+
+- **Why.** D161 and D162 hold local nudges while Loops fill the shared GPUs, but nothing stopped a new Loop from starting while local agents or other Loops already filled them. Auto mode starts Loops on its own, so it needs the second gate in A2's list: model.
+- **D164.** With `[loops] endpoint` in cluster.toml, the dispatcher builds a capacity ledger before starting anything (`Dispatcher.Model`). It counts every project's busy local agents on their endpoints (this project's own plus D162's others), with the project's and cluster.toml's slot counts and cluster.toml's groups. It adds every project's Loops in Pending, Planning or Implementing on the Loop endpoint; Pending counts because a just-started Loop plans next, so it isn't counted twice on the next pass. A Loop starts only while the endpoint and its group have room, and each start takes a slot for the rest of the pass. A stuck Loop the start replaces frees its slot first. The task waits with the ledger's reason, e.g. "qwen-gpus is full (2 of 2 slots busy, 1 by Loops)". With the model gate on, every project's Loops are listed even without max_active.
+- `capacity.Ledger.DropLoops` takes Loops back off, for a replaced Loop.
+
+### Tests
+- TestModelGate (a busy local agent fills the group; another project's planning Loop fills it; once it's Verifying one task starts, and that start fills the group for the second), TestModelGateOff (remote).
+- TestDispatcherClusterSettings (the Loop endpoint and groups reach the dispatcher, and every project's Loops are listed), TestOtherProjectsBusy (the model ledger counts the project's own busy agents and the other projects') (cli).
+- **Mutants caught:** a start not counted; Verifying counted; the model gate off; listing with no gate; own busy agents ignored; others ignored. Not tested: freeing a replaced stuck Loop's model slot (it mirrors D159's freed, which is tested).

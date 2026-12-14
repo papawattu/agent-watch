@@ -38,6 +38,13 @@ func (l *Ledger) AddLoop(ep string) {
 	l.loops[ep]++
 }
 
+// DropLoops takes n running Loops off ep (n < 0 adds them), for a Loop that's about to be
+// replaced.
+func (l *Ledger) DropLoops(ep string, n int) {
+	l.busy[ep] -= n
+	l.loops[ep] -= n
+}
+
 // Busy is the requests on an endpoint, or on all of a group's endpoints.
 func (l *Ledger) Busy(name string) int {
 	if gr, ok := l.groups[name]; ok {

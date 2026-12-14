@@ -12,6 +12,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"agent-watch/internal/capacity"
 	"agent-watch/internal/config"
 	"agent-watch/internal/coxswain"
 	"agent-watch/internal/mail"
@@ -1555,5 +1556,50 @@ func TestClusterMaxActiveResume(t *testing.T) {
 	all = []coxswain.Loop{l}
 	if res := f.d.Pass([]coxswain.Loop{l}); strings.Join(res.Resumed, ",") != "T-1 cox-builder-1-t-1-1" {
 		t.Fatalf("resume once there's room: %+v", res)
+	}
+}
+
+// D164 (auto-loops A2): a Loop starts only while the Loops' endpoint, and the hardware group it
+// shares, has a free slot. Local agents (every project's, counted by Model) and every project's
+// Loops on the model (Pending, Planning, Implementing) fill it; a Loop started this pass counts.
+func TestModelGate(t *testing.T) {
+	f := setup(t, true)
+	f.d.Config.Coxswain.MaxLoops = 3
+	local := 1
+	f.d.ModelEndpoint = "vllm"
+	f.d.Model = func() *capacity.Ledger {
+		l := capacity.New(map[string]int{"vllm": 2, "vllm-pi6": 1},
+			map[string]config.Group{"gpus": {Endpoints: []string{"vllm", "vllm-pi6"}, Slots: 1}})
+		l.Add("vllm-pi6", local)
+		return l
+	}
+	other := coxswain.Loop{Name: "builder-2-t-7-1", Namespace: "aw-cox", Phase: "Planning"}
+	var all []coxswain.Loop
+	f.d.AllLoops = func() ([]coxswain.Loop, error) { return all, nil }
+	f.task("One", "", "cox-builder-1")
+	f.task("Two", "", "cox-builder-1")
+	if res := f.d.Pass(nil); len(res.Dispatched) != 0 || res.Waiting["T-1"] != "gpus is full (1 of 1 slots busy)" {
+		t.Fatalf("a busy local agent fills the group: %+v", res)
+	}
+	local, all = 0, []coxswain.Loop{other}
+	if res := f.d.Pass(nil); len(res.Dispatched) != 0 || res.Waiting["T-2"] != "gpus is full (1 of 1 slots busy, 1 by Loops)" {
+		t.Fatalf("another project's planning Loop fills it: %+v", res)
+	}
+	other.Phase = "Verifying"
+	all = []coxswain.Loop{other}
+	res := f.d.Pass(nil)
+	if strings.Join(res.Dispatched, ",") != "T-1 cox-builder-1-t-1-1" || res.Waiting["T-2"] != "gpus is full (1 of 1 slots busy, 1 by Loops)" {
+		t.Fatalf("one slot, one start, and the start counts: %+v", res)
+	}
+}
+
+// D164: no Model, no model gate, and nothing listed for it.
+func TestModelGateOff(t *testing.T) {
+	f := setup(t, true)
+	f.d.ModelEndpoint = "vllm"
+	f.d.AllLoops = func() ([]coxswain.Loop, error) { t.Fatal("listed with no gate on"); return nil, nil }
+	f.task("One", "", "cox-builder-1")
+	if res := f.d.Pass(nil); len(res.Dispatched) != 1 {
+		t.Fatalf("pass: %+v", res)
 	}
 }

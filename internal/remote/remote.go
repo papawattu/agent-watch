@@ -19,6 +19,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"agent-watch/internal/capacity"
 	"agent-watch/internal/config"
 	"agent-watch/internal/coxswain"
 	"agent-watch/internal/mail"
@@ -46,13 +47,18 @@ type Dispatcher struct {
 	MaxActive           int           // Loops running at once across every project in the namespaces (D159); 0 = no limit
 	// AllLoops lists every Loop in the namespaces, whatever its project, to count against MaxActive
 	// (D159); nil = only the project's own Loops. It's never used to act on a Loop (D158).
-	AllLoops    func() ([]coxswain.Loop, error)
-	Now         func() time.Time     // nil = time.Now
-	deleted     map[string]bool      // Loops already deleted, which coxswain may still list
-	progress    map[string]progress  // by Loop: when it last moved (D127)
-	missing     map[string]int       // by agent/task: passes in a row its Loop wasn't listed (D127)
-	redelivered map[string]time.Time // by Loop: when aw re-ran its delivery (D128)
-	swept       time.Time            // when finished tasks' branches were last looked for (D129)
+	AllLoops func() ([]coxswain.Loop, error)
+	// Model is a ledger of the local agents busy on each endpoint, every project's (D164); nil =
+	// no model gate. The dispatcher adds every project's Loops on ModelEndpoint, the endpoint the
+	// Loops' model counts against, and starts a Loop only while that endpoint and its group have room.
+	Model         func() *capacity.Ledger
+	ModelEndpoint string
+	Now           func() time.Time     // nil = time.Now
+	deleted       map[string]bool      // Loops already deleted, which coxswain may still list
+	progress      map[string]progress  // by Loop: when it last moved (D127)
+	missing       map[string]int       // by agent/task: passes in a row its Loop wasn't listed (D127)
+	redelivered   map[string]time.Time // by Loop: when aw re-ran its delivery (D128)
+	swept         time.Time            // when finished tasks' branches were last looked for (D129)
 }
 
 // Purged is what Purge deleted, or with dryRun would delete.
@@ -136,9 +142,15 @@ func (d *Dispatcher) Pass(loops []coxswain.Loop) Result {
 		}
 	}
 	// D159: every project's running Loops count against max_active, so a task that would start
-	// one more waits. An unknown count starts nothing.
+	// one more waits. D164: every project's Loops on the model, and every project's busy local
+	// agents, fill the Loops' endpoint and its group. An unknown count starts nothing.
+	var ledger *capacity.Ledger
+	if d.Model != nil && d.ModelEndpoint != "" {
+		ledger = d.Model()
+	}
+	gated := d.MaxActive > 0 || ledger != nil
 	busy, clusterErr := 0, error(nil)
-	if d.MaxActive > 0 {
+	if gated {
 		all := loops
 		if d.AllLoops != nil {
 			all, clusterErr = d.AllLoops()
@@ -150,21 +162,40 @@ func (d *Dispatcher) Pass(loops []coxswain.Loop) Result {
 			if running(l.Phase) {
 				busy++
 			}
+			if ledger != nil && stallPhases[l.Phase] { // Pending too: a Loop just started plans next
+				ledger.AddLoop(d.ModelEndpoint)
+			}
 		}
 	}
 	// room says whether a Loop may start for task id, freed: Loops this start deletes first.
 	room := func(id string, freed int) bool {
 		switch {
-		case d.MaxActive <= 0:
+		case !gated:
 			return true
 		case clusterErr != nil:
 			res.Waiting[id] = "cluster Loops unknown: " + clusterErr.Error()
 			return false
-		case busy-freed >= d.MaxActive:
+		case d.MaxActive > 0 && busy-freed >= d.MaxActive:
 			res.Waiting[id] = fmt.Sprintf("%d/%d Loops active", busy-freed, d.MaxActive)
 			return false
 		}
+		if ledger != nil {
+			ledger.DropLoops(d.ModelEndpoint, freed)
+			why, full := ledger.Full(d.ModelEndpoint)
+			ledger.DropLoops(d.ModelEndpoint, -freed)
+			if full {
+				res.Waiting[id] = why
+				return false
+			}
+		}
 		return true
+	}
+	// started counts a Loop just started, after deleting freed Loops, on both limits.
+	started := func(freed int) {
+		busy += 1 - freed
+		if ledger != nil {
+			ledger.DropLoops(d.ModelEndpoint, freed-1)
+		}
 	}
 	tasks, err := d.Tasks.List()
 	if err != nil {
@@ -218,7 +249,7 @@ func (d *Dispatcher) Pass(loops []coxswain.Loop) Result {
 			}
 			delete(d.missing, key)
 			active[a.Name]++
-			busy += 1 - freed
+			started(freed)
 			res.Dispatched = append(res.Dispatched, t.ID+" "+name)
 			continue
 		case t.State == task.InProgress && has && l.Phase == "Failed":
@@ -248,7 +279,7 @@ func (d *Dispatcher) Pass(loops []coxswain.Loop) Result {
 				if run != l.Name {
 					active[a.Name]++
 				}
-				busy++
+				started(0)
 				res.Retried = append(res.Retried, t.ID+" "+run+" "+l.FailedReason)
 				continue
 			case retried && !l.FailedAt.After(at):
@@ -273,7 +304,7 @@ func (d *Dispatcher) Pass(loops []coxswain.Loop) Result {
 				res.Problems[t.ID] = fmt.Sprintf("resuming Loop %s: %v", l.Name, err)
 				continue
 			}
-			busy++
+			started(0)
 			res.Resumed = append(res.Resumed, t.ID+" "+l.Name)
 			continue
 		case t.State == task.InProgress && has && stallPhases[l.Phase] && d.MaxRestarts > 0 && restarts[l.Name].Count >= d.MaxRestarts:
@@ -346,7 +377,7 @@ func (d *Dispatcher) Pass(loops []coxswain.Loop) Result {
 				continue
 			}
 			active[a.Name]++
-			busy++
+			started(0)
 			res.Dispatched = append(res.Dispatched, t.ID+" "+name)
 			continue
 		case (t.State == task.Assigned || t.State == task.ChangesRequested && prevDone) && active[a.Name] < x.MaxLoops:
@@ -359,7 +390,7 @@ func (d *Dispatcher) Pass(loops []coxswain.Loop) Result {
 				continue
 			}
 			active[a.Name]++
-			busy++
+			started(0)
 			res.Dispatched = append(res.Dispatched, t.ID+" "+name)
 			continue
 		default:

@@ -142,23 +142,33 @@ func (d Deps) otherBusy(home string) func() map[string]int {
 			if err != nil {
 				continue
 			}
-			sts, err := p.Manager.Status()
-			if err != nil {
-				continue
-			}
-			eps, err := p.Manager.Endpoints()
-			if err != nil {
-				continue
-			}
-			for _, s := range sts {
-				if ep, ok := eps[s.Agent]; ok && s.State == agent.Running && p.Manager.HookStatus(s.Agent) == "busy" {
-					out[ep.Name]++
-				}
+			for ep, n := range p.busy() {
+				out[ep] += n
 			}
 		}
 		last = out
 		return out
 	}
+}
+
+// busy counts the project's running, busy local agents per endpoint (D151, D162). Agents it
+// can't read count nothing.
+func (p *project) busy() map[string]int {
+	out := map[string]int{}
+	sts, err := p.Manager.Status()
+	if err != nil {
+		return out
+	}
+	eps, err := p.Manager.Endpoints()
+	if err != nil {
+		return out
+	}
+	for _, s := range sts {
+		if ep, ok := eps[s.Agent]; ok && s.State == agent.Running && p.Manager.HookStatus(s.Agent) == "busy" {
+			out[ep.Name]++
+		}
+	}
+	return out
 }
 
 // otherEvery: reading the other projects loads each one, so the watcher does it at most this often.

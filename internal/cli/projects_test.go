@@ -124,4 +124,18 @@ func TestOtherProjectsBusy(t *testing.T) {
 	if got := d.otherBusy(filepath.Join(e.root, homeDir))(); len(got) != 0 {
 		t.Fatalf("its own agents aren't others': %+v", got)
 	}
+	// D164: the dispatcher's model ledger counts the project's own busy agents and the others'.
+	cluster := filepath.Join(t.TempDir(), "cluster.toml")
+	os.WriteFile(cluster, []byte("[loops]\nendpoint = \"vllm\"\n"), 0o644)
+	e.vars["AW_CLUSTER_CONFIG"] = cluster
+	d = e.deps("", &bytes.Buffer{}, &bytes.Buffer{}, "")
+	for _, h := range []string{filepath.Join(e.root, homeDir), other} {
+		p, err := d.loadHome(h)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n := p.modelLedger()().Busy("anthropic"); n != 1 {
+			t.Fatalf("%s: model ledger counts %d busy on anthropic", h, n)
+		}
+	}
 }

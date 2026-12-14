@@ -13,6 +13,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"agent-watch/internal/agent"
+	"agent-watch/internal/capacity"
 	"agent-watch/internal/config"
 	"agent-watch/internal/coxswain"
 	"agent-watch/internal/remote"
@@ -59,7 +60,7 @@ func (p *project) watcher(d Deps) *watch.Watcher {
 	}
 	w.Groups, w.LoopEndpoint = p.Cluster.Groups, p.Cluster.Loops.Endpoint // D161
 	if len(p.Cluster.Groups) > 0 || len(p.Cluster.Endpoints) > 0 {        // D162: capacity is shared
-		w.OtherBusy = d.otherBusy(p.Home)
+		w.OtherBusy = p.others
 	}
 	for name, ep := range p.Cluster.Endpoints {
 		if ep.Slots != nil {
@@ -339,13 +340,51 @@ func (p *project) dispatcher(cx *coxswain.Client, now func() time.Time) *remote.
 		Tasks: p.Tasks, Mail: p.Store, ReportTo: p.holders("task.manage"), Client: cx,
 		Keep: p.Config.Coxswain.LoopRetention.D, Stall: p.Config.Coxswain.LoopStall.D,
 		MaxRestarts: p.Config.Coxswain.MaxRestarts, FoldMail: p.foldMail(), Now: now,
-		MaxActive: p.Cluster.Loops.MaxActive, AllLoops: allLoops(p.Cluster, cx)}
+		MaxActive: p.Cluster.Loops.MaxActive, AllLoops: allLoops(p.Cluster, cx),
+		Model: p.modelLedger(), ModelEndpoint: p.Cluster.Loops.Endpoint}
+}
+
+// modelLedger counts every project's busy local agents on their endpoints, with the slots and
+// groups this project knows, for the dispatcher's model gate (D164); nil without a Loop endpoint.
+func (p *project) modelLedger() func() *capacity.Ledger {
+	if p.Cluster.Loops.Endpoint == "" {
+		return nil
+	}
+	return func() *capacity.Ledger {
+		slots := map[string]int{}
+		if eps, err := p.Manager.Endpoints(); err == nil {
+			for _, ep := range eps {
+				slots[ep.Name] = ep.Slots
+			}
+		}
+		for name, ep := range p.Config.Endpoints {
+			if ep.Slots != nil {
+				slots[name] = *ep.Slots
+			}
+		}
+		for name, ep := range p.Cluster.Endpoints {
+			if ep.Slots != nil {
+				slots[name] = *ep.Slots
+			}
+		}
+		l := capacity.New(slots, p.Cluster.Groups)
+		for ep, n := range p.busy() {
+			l.Add(ep, n)
+		}
+		if p.others != nil {
+			for ep, n := range p.others() {
+				l.Add(ep, n)
+			}
+		}
+		return l
+	}
 }
 
 // allLoops lists every Loop in the project's namespaces, whatever its project, for counting
-// against the cluster's max_active (D159); nil when there's no limit or no cluster to ask.
+// against the cluster's max_active (D159) and on the model (D164); nil when there's neither
+// limit or no cluster to ask.
 func allLoops(c *config.Cluster, cx *coxswain.Client) func() ([]coxswain.Loop, error) {
-	if c.Loops.MaxActive <= 0 || cx == nil {
+	if c.Loops.MaxActive <= 0 && c.Loops.Endpoint == "" || cx == nil {
 		return nil
 	}
 	every := *cx
