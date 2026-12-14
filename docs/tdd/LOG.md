@@ -3469,3 +3469,17 @@ The gap: when a remote task's Loop fails, D118 blocks the task. When the human u
 ### Tests
 - TestQueueOrder (remote): four tasks with one slot per pass dispatch urgent first, then the earlier-assigned normal one (assigned before a lower ID), then the other normal, then low.
 - **Mutants caught:** priority ignored; assignment time ignored; no ordering.
+
+## Cycle 66: the daily Loop budget, shared by every project (auto-loops A2, D166)
+
+- **Why.** Auto mode starts Loops whenever capacity allows, so without a cap it could spend tokens all day. The decision was one budget shared across projects.
+- **D166.** With `[loops] tokens_per_day` in cluster.toml, the dispatcher sums today's Loop tokens before starting anything. `capacity.Spend` records every project's Loops created today (UTC) in `$XDG_STATE_HOME/agent-watch/loop-tokens.json`, keeping the most tokens each Loop was seen with, so a Loop deleted later in the day still counts. A new UTC day starts at zero.
+  - **Over budget:** nothing starts (new dispatches, next rounds, retries, resumes). The task waits with "budget 50.1M/50.0M tokens today". The problem "budget" carries one stable text per limit, so the human gets one mail ("no Loop starts: budget") until it clears, about once a day. Running Loops go on.
+  - **Unreadable record:** nothing starts, with "budget unknown: …".
+- **Known gap:** two watchers writing at the same moment can lose one update. A Loop still listed is put back on the next pass; only a Loop deleted in that window could go uncounted.
+
+### Tests
+- TestSpend (capacity): today's Loops only; a Loop gone from the list still counts; growth counts once; never lower; a new day starts at zero.
+- TestBudgetGate (remote): over budget waits with the count and a stable problem; an unknown spend starts nothing; under budget dispatches and clears the problem.
+- TestRemoteWaitingReport (the budget mail), TestPrintRemoteReport, TestDispatcherClusterSettings (tokens_per_day reaches the dispatcher, and the record lands under the state dir) (watch, cli).
+- **Mutants caught:** over budget starts; an unknown spend starts; the count lowered; yesterday's Loops counted; no day reset; the budget mail plain.

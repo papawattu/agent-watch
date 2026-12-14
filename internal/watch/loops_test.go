@@ -501,6 +501,12 @@ func TestRemoteWaitingReport(t *testing.T) {
 		!strings.Contains(ms[0].Body, "max_active") {
 		t.Fatalf("cluster problem mail: %+v", ms)
 	}
+	problems = map[string]string{"budget": "today's Loop tokens reached tokens_per_day (50.0M)"} // D166
+	fx.clk.t = fx.clk.t.Add(time.Minute)
+	fx.tick()
+	if ms := human(fx, "no Loop starts: budget"); len(ms) != 1 || !strings.Contains(ms[0].Body, "50.0M") {
+		t.Fatalf("budget problem mail: %+v", ms)
+	}
 	waiting, problems = map[string]string{"T-1": "2/2 Loops active"}, map[string]string{}
 	fx.clk.t = fx.clk.t.Add(time.Minute)
 	if r := fx.tick(); r.Waiting["T-1"] == "" {

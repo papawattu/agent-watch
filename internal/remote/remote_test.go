@@ -1642,3 +1642,32 @@ func TestQueueOrder(t *testing.T) {
 		t.Fatalf("low last: %+v", res)
 	}
 }
+
+// D166 (auto-loops A2): once today's Loop tokens reach tokens_per_day, nothing starts; the task
+// waits with the count, and the problem (one stable text, so it's mailed once) says why.
+func TestBudgetGate(t *testing.T) {
+	f := setup(t, true)
+	f.d.TokensPerDay = 50_000_000
+	spent, spentErr := int64(50_100_000), error(nil)
+	f.d.Spent = func([]coxswain.Loop) (int64, error) { return spent, spentErr }
+	f.d.AllLoops = func() ([]coxswain.Loop, error) { return nil, nil }
+	f.task("One", "", "cox-builder-1")
+	res := f.d.Pass(nil)
+	if len(res.Dispatched) != 0 || res.Waiting["T-1"] != "budget 50.1M/50.0M tokens today" ||
+		!strings.Contains(res.Problems["budget"], "tokens_per_day") {
+		t.Fatalf("over budget: %+v", res)
+	}
+	first := res.Problems["budget"]
+	spent = 50_200_000
+	if res = f.d.Pass(nil); res.Problems["budget"] != first {
+		t.Fatalf("the problem text is stable while the count grows: %q", res.Problems["budget"])
+	}
+	spentErr = os.ErrPermission
+	if res = f.d.Pass(nil); len(res.Dispatched) != 0 || !strings.Contains(res.Waiting["T-1"], "budget unknown") {
+		t.Fatalf("an unknown spend starts nothing: %+v", res)
+	}
+	spent, spentErr = 49_000_000, nil
+	if res = f.d.Pass(nil); len(res.Dispatched) != 1 || res.Problems["budget"] != "" {
+		t.Fatalf("under budget: %+v", res)
+	}
+}

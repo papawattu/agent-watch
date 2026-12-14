@@ -485,7 +485,7 @@ func TestPrintRemoteReport(t *testing.T) {
 		Held:    map[string]string{"builder-2": "vllm is full (1 of 1 slots busy)"},
 		Waiting: map[string]string{"T-6": "3/3 Loops active"},
 		NotDispatched: map[string]string{"restarts": "pods is forbidden", "branches": "git push: denied", "loop x-1": "forbidden", "T-2": "no template",
-			"cluster": "loops is forbidden"}})
+			"cluster": "loops is forbidden", "budget": "today's Loop tokens reached tokens_per_day (50.0M)"}})
 	for _, want := range []string{
 		"T-4: resumed its paused Loop cox-builder-1-t-4-1",
 		"T-5: retried after an infrastructure failure (VerifyInfraFailed), as Loop cox-builder-1-t-5-2",
@@ -496,6 +496,7 @@ func TestPrintRemoteReport(t *testing.T) {
 		"not dispatched T-2: no template",
 		"T-6 waits for a Loop slot: 3/3 Loops active",
 		"couldn't count the cluster's Loops: loops is forbidden",
+		"no Loop starts: today's Loop tokens reached tokens_per_day (50.0M)",
 	} {
 		if !strings.Contains(b.String(), want) {
 			t.Errorf("no %q in:\n%s", want, b.String())
@@ -652,6 +653,23 @@ func TestDispatcherClusterSettings(t *testing.T) {
 	l.AddLoop("vllm-pi6")
 	if why, full := l.Full("vllm"); !full || !strings.HasPrefix(why, "gpus is full") {
 		t.Fatalf("the group: %q", why)
+	}
+	// D166: tokens_per_day turns on the budget gate, recorded under the state dir.
+	e.vars["XDG_STATE_HOME"] = t.TempDir()
+	os.WriteFile(cluster, []byte("[loops]\ntokens_per_day = 1000\n"), 0o644)
+	d = e.deps("", &bytes.Buffer{}, &bytes.Buffer{}, "")
+	if p, err = d.load(); err != nil {
+		t.Fatal(err)
+	}
+	disp = p.dispatcher(cx, d.Now)
+	if disp.TokensPerDay != 1000 || disp.Spent == nil || disp.AllLoops == nil {
+		t.Fatalf("budget: %d", disp.TokensPerDay)
+	}
+	if n, err := disp.Spent([]coxswain.Loop{{Name: "x-1", Namespace: "aw-cox", Created: d.Now(), Tokens: 7}}); err != nil || n != 7 {
+		t.Fatalf("spent: %d %v", n, err)
+	}
+	if _, err := os.Stat(filepath.Join(e.vars["XDG_STATE_HOME"], "agent-watch", "loop-tokens.json")); err != nil {
+		t.Fatalf("the shared record: %v", err)
 	}
 	os.WriteFile(cluster, []byte("[loops\n"), 0o644)
 	if _, err := d.load(); err == nil || !strings.Contains(err.Error(), cluster) {

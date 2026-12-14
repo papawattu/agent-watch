@@ -90,6 +90,7 @@ type project struct {
 	Personas   map[string]*persona.Persona // every persona the project knows: built-ins and .aw/personas
 	Cluster    *config.Cluster             // ~/.config/aw/cluster.toml: limits every project shares (D159)
 	others     func() map[string]int       // the other projects' busy local agents per endpoint (D162)
+	stateDir   string                      // aw's per-user state dir, shared by every project; "" = none
 }
 
 // findHome returns $AW_HOME, or the nearest .aw/ with an aw.toml walking up from cwd.
@@ -160,6 +161,7 @@ func (d Deps) loadHome(home string) (*project, error) {
 		Tasks:    tasks,
 		Cluster:  cluster,
 		others:   d.otherBusy(home),
+		stateDir: d.stateDir(),
 		Personas: ps,
 	}
 	// D137: harness switches to and from coxswain are part of the config every command reads. An

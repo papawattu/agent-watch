@@ -53,12 +53,16 @@ type Dispatcher struct {
 	// Loops' model counts against, and starts a Loop only while that endpoint and its group have room.
 	Model         func() *capacity.Ledger
 	ModelEndpoint string
-	Now           func() time.Time     // nil = time.Now
-	deleted       map[string]bool      // Loops already deleted, which coxswain may still list
-	progress      map[string]progress  // by Loop: when it last moved (D127)
-	missing       map[string]int       // by agent/task: passes in a row its Loop wasn't listed (D127)
-	redelivered   map[string]time.Time // by Loop: when aw re-ran its delivery (D128)
-	swept         time.Time            // when finished tasks' branches were last looked for (D129)
+	// TokensPerDay is every project's Loop tokens per UTC day (D166); 0 = no limit. Spent records
+	// and sums today's from every project's Loops.
+	TokensPerDay int64
+	Spent        func(all []coxswain.Loop) (int64, error)
+	Now          func() time.Time     // nil = time.Now
+	deleted      map[string]bool      // Loops already deleted, which coxswain may still list
+	progress     map[string]progress  // by Loop: when it last moved (D127)
+	missing      map[string]int       // by agent/task: passes in a row its Loop wasn't listed (D127)
+	redelivered  map[string]time.Time // by Loop: when aw re-ran its delivery (D128)
+	swept        time.Time            // when finished tasks' branches were last looked for (D129)
 }
 
 // Purged is what Purge deleted, or with dryRun would delete.
@@ -172,8 +176,10 @@ func (d *Dispatcher) Pass(loops []coxswain.Loop) Result {
 	if d.Model != nil && d.ModelEndpoint != "" {
 		ledger = d.Model()
 	}
-	gated := d.MaxActive > 0 || ledger != nil
+	budget := d.TokensPerDay > 0 && d.Spent != nil
+	gated := d.MaxActive > 0 || ledger != nil || budget
 	busy, clusterErr := 0, error(nil)
+	spent, spentErr := int64(0), error(nil)
 	if gated {
 		all := loops
 		if d.AllLoops != nil {
@@ -181,6 +187,14 @@ func (d *Dispatcher) Pass(loops []coxswain.Loop) Result {
 		}
 		if clusterErr != nil {
 			res.Problems["cluster"] = clusterErr.Error()
+		}
+		if budget && clusterErr == nil { // D166
+			if spent, spentErr = d.Spent(all); spentErr != nil {
+				res.Problems["budget"] = spentErr.Error()
+			} else if spent >= d.TokensPerDay {
+				res.Problems["budget"] = fmt.Sprintf("today's Loop tokens reached tokens_per_day (%s) in cluster.toml, so no Loop starts until 00:00 UTC. Running Loops go on.",
+					capacity.Tokens(d.TokensPerDay))
+			}
 		}
 		for _, l := range all {
 			if running(l.Phase) {
@@ -198,6 +212,12 @@ func (d *Dispatcher) Pass(loops []coxswain.Loop) Result {
 			return true
 		case clusterErr != nil:
 			res.Waiting[id] = "cluster Loops unknown: " + clusterErr.Error()
+			return false
+		case budget && spentErr != nil:
+			res.Waiting[id] = "budget unknown: " + spentErr.Error()
+			return false
+		case budget && spent >= d.TokensPerDay:
+			res.Waiting[id] = fmt.Sprintf("budget %s/%s tokens today", capacity.Tokens(spent), capacity.Tokens(d.TokensPerDay))
 			return false
 		case d.MaxActive > 0 && busy-freed >= d.MaxActive:
 			res.Waiting[id] = fmt.Sprintf("%d/%d Loops active", busy-freed, d.MaxActive)

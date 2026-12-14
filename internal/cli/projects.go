@@ -26,6 +26,14 @@ func (d Deps) projectsFile() string {
 	return ""
 }
 
+// stateDir is aw's per-user state dir, beside the projects file; "" when there's none.
+func (d Deps) stateDir() string {
+	if f := d.projectsFile(); f != "" {
+		return filepath.Dir(f)
+	}
+	return ""
+}
+
 func (d Deps) rememberedHomes() []string {
 	path := d.projectsFile()
 	if path == "" {

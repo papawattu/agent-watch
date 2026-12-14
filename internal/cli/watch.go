@@ -146,6 +146,10 @@ func printReport(w io.Writer, r watch.Report) {
 			fmt.Fprintf(w, "couldn't count the cluster's Loops: %s\n", r.NotDispatched[id])
 			continue
 		}
+		if id == "budget" { // D166
+			fmt.Fprintf(w, "no Loop starts: %s\n", r.NotDispatched[id])
+			continue
+		}
 		fmt.Fprintf(w, "not dispatched %s: %s\n", id, r.NotDispatched[id])
 	}
 	for _, x := range r.Redelivered {
@@ -341,7 +345,21 @@ func (p *project) dispatcher(cx *coxswain.Client, now func() time.Time) *remote.
 		Keep: p.Config.Coxswain.LoopRetention.D, Stall: p.Config.Coxswain.LoopStall.D,
 		MaxRestarts: p.Config.Coxswain.MaxRestarts, FoldMail: p.foldMail(), Now: now,
 		MaxActive: p.Cluster.Loops.MaxActive, AllLoops: allLoops(p.Cluster, cx),
-		Model: p.modelLedger(), ModelEndpoint: p.Cluster.Loops.Endpoint}
+		Model: p.modelLedger(), ModelEndpoint: p.Cluster.Loops.Endpoint,
+		TokensPerDay: p.Cluster.Loops.TokensPerDay, Spent: p.spent(now)}
+}
+
+// spent records and sums today's Loop tokens in a file every project shares, under the state
+// dir (D166); nil without tokens_per_day, or with nowhere to keep the record.
+func (p *project) spent(now func() time.Time) func([]coxswain.Loop) (int64, error) {
+	if p.Cluster.Loops.TokensPerDay <= 0 || p.stateDir == "" {
+		return nil
+	}
+	if now == nil {
+		now = time.Now
+	}
+	path := filepath.Join(p.stateDir, "loop-tokens.json")
+	return func(all []coxswain.Loop) (int64, error) { return capacity.Spend(path, all, now()) }
 }
 
 // modelLedger counts every project's busy local agents on their endpoints, with the slots and
@@ -384,7 +402,7 @@ func (p *project) modelLedger() func() *capacity.Ledger {
 // against the cluster's max_active (D159) and on the model (D164); nil when there's neither
 // limit or no cluster to ask.
 func allLoops(c *config.Cluster, cx *coxswain.Client) func() ([]coxswain.Loop, error) {
-	if c.Loops.MaxActive <= 0 && c.Loops.Endpoint == "" || cx == nil {
+	if c.Loops.MaxActive <= 0 && c.Loops.Endpoint == "" && c.Loops.TokensPerDay <= 0 || cx == nil {
 		return nil
 	}
 	every := *cx
