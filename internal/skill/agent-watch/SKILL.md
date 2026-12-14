@@ -55,6 +55,7 @@ Read the one you need:
 {{- end}}
 {{- if can "qa"}}
 - [references/qa.md](references/qa.md): testing what was merged, passing or failing it.
+- [references/test-strategy.md](references/test-strategy.md): the test impact map, measuring, making checks faster and safer. Only when you work on the suite itself.
 {{- end}}
 {{- if can "accept"}}
 - [references/accept.md](references/accept.md): accepting or rejecting a task that passed QA.

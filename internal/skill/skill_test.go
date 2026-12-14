@@ -38,7 +38,7 @@ func names(fs map[string][]byte) []string {
 	return out
 }
 
-var linkRE = regexp.MustCompile(`\]\((references/[a-z]+\.md)\)`)
+var linkRE = regexp.MustCompile(`\]\((references/[a-z-]+\.md)\)`)
 
 // S1: each agent's copy holds only the references its capabilities can use, all linked.
 func TestRender(t *testing.T) {
@@ -51,7 +51,7 @@ func TestRender(t *testing.T) {
 			[]string{"references/merge.md", "references/manage.md", "references/review.md", "references/qa.md"}},
 		{"devops", "devops", []string{"merge"}, []string{"references/merge.md"}, []string{"references/manage.md"}},
 		{"orchestrator", "orchestrator", []string{"task.manage", "team.scale"}, []string{"references/manage.md"}, []string{"references/merge.md"}},
-		{"qa", "qa", []string{"task.report", "qa"}, []string{"references/qa.md", "references/bugs.md"}, []string{"references/accept.md"}},
+		{"qa", "qa", []string{"task.report", "qa"}, []string{"references/qa.md", "references/bugs.md", "references/test-strategy.md"}, []string{"references/accept.md"}},
 		{"reviewer", "reviewer", []string{"review"}, []string{"references/review.md"}, []string{"references/bugs.md"}},
 		{"product-owner", "product-owner", []string{"task.report", "accept"}, []string{"references/accept.md", "references/bugs.md"}, []string{"references/qa.md"}},
 	}
@@ -116,6 +116,32 @@ func TestInline(t *testing.T) {
 	}
 	if strings.Contains(text, "name: agent-watch") || strings.Contains(text, "aw task assign") {
 		t.Errorf("inline text has frontmatter or another role's reference:\n%.400s", text)
+	}
+}
+
+// D191: an on-demand reference stays out of the inline text, which names it instead, and
+// Guide prints it for an agent who can use it.
+func TestOnDemand(t *testing.T) {
+	v := persona.Vars{Agent: "qa", Persona: "qa"}
+	text, err := Inline(v, caps("task.report", "qa"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(text, "test impact map: `qa/test-map.json`") || !strings.Contains(text, "`aw guide test-strategy`") {
+		t.Fatalf("inline: the reference should be named, not included:\n%s", text[len(text)-300:])
+	}
+	if !strings.Contains(text, "aw task list --state in-qa") {
+		t.Fatal("inline lost qa.md")
+	}
+	if text, _ := Inline(persona.Vars{Agent: "devops", Persona: "devops"}, caps("merge")); strings.Contains(text, "aw guide") {
+		t.Fatal("named to an agent who can't read it")
+	}
+	g, err := Guide(v, caps("qa"), "test-strategy")
+	if err != nil || !strings.Contains(g, "qa/test-map.json") {
+		t.Fatalf("guide: %v", err)
+	}
+	if _, err := Guide(persona.Vars{Agent: "builder-1", Persona: "builder"}, caps(), "test-strategy"); err == nil || !strings.Contains(err.Error(), "tasks") {
+		t.Fatalf("a builder's guide: %v", err)
 	}
 }
 

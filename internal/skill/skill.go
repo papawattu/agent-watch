@@ -54,8 +54,12 @@ func Render(v persona.Vars, can func(capability string) bool) (map[string][]byte
 // gates are the references that need a capability (D57).
 var gates = map[string]string{
 	"review.md": "review", "merge.md": "merge", "qa.md": "qa", "accept.md": "accept",
-	"manage.md": "task.manage", "bugs.md": "task.report",
+	"manage.md": "task.manage", "bugs.md": "task.report", "test-strategy.md": "qa",
 }
+
+// OnDemand are references too long for every session: Inline leaves them out and names them,
+// and an agent reads one with `aw guide <topic>` when the work calls for it (D191).
+var OnDemand = map[string]bool{"test-strategy.md": true}
 
 // Inline is the rendered skill as one text without frontmatter, for a persona without skills.
 func Inline(v persona.Vars, can func(capability string) bool) (string, error) {
@@ -67,16 +71,48 @@ func Inline(v persona.Vars, can func(capability string) bool) (string, error) {
 	if _, body, ok := strings.Cut(strings.TrimPrefix(main, "---\n"), "\n---\n"); ok {
 		main = body
 	}
-	var refs []string
+	var refs, later []string
 	for n := range fs {
-		if n != "SKILL.md" {
+		switch {
+		case n == "SKILL.md":
+		case OnDemand[path.Base(n)]:
+			later = append(later, "`aw guide "+strings.TrimSuffix(path.Base(n), ".md")+"`")
+		default:
 			refs = append(refs, n)
 		}
 	}
 	sort.Strings(refs)
+	sort.Strings(later)
 	parts := []string{strings.TrimSpace(main)}
 	for _, n := range refs {
 		parts = append(parts, strings.TrimSpace(string(fs[n])))
 	}
+	if len(later) > 0 {
+		parts = append(parts, "More, when the work calls for it: "+strings.Join(later, ", ")+".")
+	}
 	return strings.Join(parts, "\n\n") + "\n", nil
+}
+
+// Guide is one reference by topic ("test-strategy"), rendered for an agent who can use it (D191).
+func Guide(v persona.Vars, can func(capability string) bool, topic string) (string, error) {
+	fs, err := Render(v, can)
+	if err != nil {
+		return "", err
+	}
+	if b, ok := fs["references/"+topic+".md"]; ok {
+		return string(b), nil
+	}
+	return "", fmt.Errorf("no guide %q for you; there are: %s", topic, strings.Join(Topics(fs), ", "))
+}
+
+// Topics are the references in fs, by topic.
+func Topics(fs map[string][]byte) []string {
+	var out []string
+	for n := range fs {
+		if strings.HasPrefix(n, "references/") {
+			out = append(out, strings.TrimSuffix(strings.TrimPrefix(n, "references/"), ".md"))
+		}
+	}
+	sort.Strings(out)
+	return out
 }
