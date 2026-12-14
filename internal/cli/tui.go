@@ -167,6 +167,9 @@ func (b *tuiBackend) Load() (ui.Snapshot, error) {
 	if s.Endpoints, err = endpointRows(p); err != nil {
 		s.Problems = append(s.Problems, "endpoints not shown: "+err.Error())
 	}
+	if s.Queue, err = queueRows(p, tasks); err != nil {
+		s.Problems = append(s.Problems, "queue not shown: "+err.Error())
+	}
 	sts, err := p.Manager.Status()
 	if err != nil {
 		return s, err

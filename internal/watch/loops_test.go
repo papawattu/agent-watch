@@ -507,3 +507,31 @@ func TestRemoteWaitingReport(t *testing.T) {
 		t.Fatalf("waiting again after it stopped is new: %+v", r.Waiting)
 	}
 }
+
+// D167: Waiting reads the latest wait reasons from the state file, for aw queue and :queue. A
+// missing state file means no reasons.
+func TestWaitingFromStateFile(t *testing.T) {
+	fx, _ := loopFixture(t)
+	if got, err := Waiting(fx.w.StateFile + ".missing"); err != nil || len(got) != 0 {
+		t.Fatalf("missing file: %+v %v", got, err)
+	}
+	waiting := map[string]string{"T-1": "1/1 Loops active", "T-2": "qwen-gpus is full (2 of 2 slots busy, 1 by Loops)"}
+	fx.w.Remote = func([]coxswain.Loop) RemoteResult {
+		return RemoteResult{Waiting: waiting, Problems: map[string]string{}}
+	}
+	fx.tick()
+	got, err := Waiting(fx.w.StateFile)
+	if err != nil || len(got) != 2 || got["T-1"] != waiting["T-1"] || got["T-2"] != waiting["T-2"] {
+		t.Fatalf("waiting: %+v %v", got, err)
+	}
+	waiting = map[string]string{}
+	fx.clk.t = fx.clk.t.Add(time.Minute)
+	fx.tick()
+	if got, err = Waiting(fx.w.StateFile); err != nil || len(got) != 0 {
+		t.Fatalf("after the wait: %+v %v", got, err)
+	}
+	os.WriteFile(fx.w.StateFile, []byte("{"), 0o644)
+	if _, err = Waiting(fx.w.StateFile); err == nil {
+		t.Fatal("a damaged state file is an error")
+	}
+}

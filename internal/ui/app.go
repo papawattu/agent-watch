@@ -618,6 +618,7 @@ var cmdList = []struct{ name, alias, help string }{
 	{"backlog", "bl", "open decisions, risks and deferred work"},
 	{"usage", "us", "token use and cost by agent, model or wake"},
 	{"loops", "lo", "coxswain Loops: phase, approval, PR"},
+	{"queue", "qu", "tasks queued for remote agents, in order, and why each waits"},
 	{"projects", "pj", "agent-watch projects on this machine; enter switches"},
 	{"quit", "q", "leave aw tui"},
 }
@@ -862,6 +863,8 @@ func (a *App) run(line string) tea.Cmd {
 		v = newTable(usageRes, "today", "")
 	case "projects", "pj":
 		v = newTable(projectsRes, "", "")
+	case "queue", "qu":
+		v = newTable(queueRes, "", "")
 	default:
 		a.flashError(fmt.Sprintf("unknown command %q", f[0]))
 		return nil

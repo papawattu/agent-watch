@@ -141,6 +141,20 @@ func Held(stateFile string) (map[string]string, error) {
 	return out, nil
 }
 
+// Waiting reads why each remote task is waiting for its Loop, as the watcher last reported it
+// (D159, D164), for aw queue and :queue (D167). A missing state file means no reasons.
+func Waiting(stateFile string) (map[string]string, error) {
+	st, err := (&Watcher{StateFile: stateFile}).load()
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]string{}
+	for id, why := range st.RemoteWaiting {
+		out[id] = why
+	}
+	return out, nil
+}
+
 // Alerts reads the current alert of each agent from the watcher's state file.
 func Alerts(stateFile string) (map[string]Alert, error) {
 	st, err := (&Watcher{StateFile: stateFile}).load()
