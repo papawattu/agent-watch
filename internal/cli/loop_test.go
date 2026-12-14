@@ -697,3 +697,42 @@ func TestLoopApproveRetriesPendingPeek(t *testing.T) {
 		}
 	}
 }
+
+// D161: cluster.toml's endpoint slots, groups and Loop endpoint reach the watcher, and with a Loop
+// endpoint it lists every project's Loops (no selector) to count them on the model.
+func TestWatcherClusterSettings(t *testing.T) {
+	e := gitProject(t)
+	os.WriteFile(filepath.Join(e.root, ".aw", "aw.toml"), []byte("[team]\norchestrator = 1\n"+
+		"[coxswain]\ncontext = \"kc\"\nnamespaces = [\"aw-cox\"]\nselector = \"agent-watch/project=acme\"\n"), 0o644)
+	cluster := filepath.Join(t.TempDir(), "cluster.toml")
+	e.vars["AW_CLUSTER_CONFIG"] = cluster
+	var argvs []string
+	e.respond = func(argv []string) ([]byte, error) {
+		argvs = append(argvs, strings.Join(argv, " "))
+		return []byte(`{"items":[]}`), nil
+	}
+	d := e.deps("", &bytes.Buffer{}, &bytes.Buffer{}, "")
+	p, err := d.load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w := p.watcher(d); w.LoopEndpoint != "" || w.AllLoops != nil || len(w.Groups) != 0 || len(w.EndpointSlots) != 0 {
+		t.Fatalf("no cluster file: %+v %+v", w.Groups, w.EndpointSlots)
+	}
+	os.WriteFile(cluster, []byte("[loops]\nendpoint = \"vllm\"\n[endpoints.vllm]\nslots = 2\n[endpoints.anthropic]\n"+
+		"[groups.gpus]\nendpoints = [\"vllm\", \"vllm-pi6\"]\nslots = 2\n"), 0o644)
+	if p, err = d.load(); err != nil {
+		t.Fatal(err)
+	}
+	w := p.watcher(d)
+	if w.LoopEndpoint != "vllm" || w.Groups["gpus"].Slots != 2 || w.EndpointSlots["vllm"] != 2 {
+		t.Fatalf("settings: %q %+v %+v", w.LoopEndpoint, w.Groups, w.EndpointSlots)
+	}
+	if _, set := w.EndpointSlots["anthropic"]; set {
+		t.Fatalf("an endpoint without slots in cluster.toml keeps the project's: %+v", w.EndpointSlots)
+	}
+	argvs = nil
+	if _, err := w.AllLoops(); err != nil || len(argvs) != 1 || strings.Contains(argvs[0], " -l ") {
+		t.Fatalf("lists every project's Loops: %q %v", argvs, err)
+	}
+}

@@ -45,14 +45,15 @@ slots = 1
 [endpoints.vllm-pi8]
 slots = 1
 
-[groups]                     # endpoints that share hardware: load on one counts on the others
-qwen-gpus = ["vllm", "vllm-pi6", "vllm-pi8"]
+[groups.qwen-gpus]           # endpoints that share hardware: load on one counts on all of them
+endpoints = ["vllm", "vllm-pi6", "vllm-pi8"]
+slots     = 2                # the hardware's real capacity: pi6 + pi8
 ```
 
 - **Missing file:** each project keeps today's behaviour (its own `[endpoints]`, no Loop limits).
 - **Counting Loops:** every aw-labelled Loop (`agent-watch/project` set) in `[coxswain] namespaces` that's active counts, whatever its project. The dispatcher lists them without the project selector, read-only, for counting only. D158 still limits *acting* to the project's own Loops.
 - **Counting local agents:** each local agent counts on its endpoint, across every project in the projects list (D134). aw reads each project's state the way the TUI's project switcher does.
-- **Hardware groups:** a group's load is the sum over its members, and it's full when it reaches the sum of the real servers' slots (here pi6 + pi8 = 2). This is what lets `vllm` (the balancer) be counted without counting the GPUs twice, the reason it was kept out of the `qwen` pool.
+- **Hardware groups:** a group's load is the sum over its members, and it's full when it reaches the group's own `slots`, the hardware's real capacity (here pi6 + pi8 = 2). Members' own slot counts still apply to each member, so `vllm-pi6` alone can't take both slots. This is what lets `vllm` (the balancer) be counted without counting the GPUs twice, the reason it was kept out of the `qwen` pool. (Amended 2026-12-14 while building: the first draft listed only the members, which left the group's capacity unknown.)
 
 ### A2. The queue
 

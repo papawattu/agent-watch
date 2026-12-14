@@ -3413,3 +3413,15 @@ The gap: when a remote task's Loop fails, D118 blocks the task. When the human u
 ### Tests
 - TestLoopApproveRetriesPendingPeek (cli): pending twice then success (3 calls, 2 sleeps of 15s, only the last output printed); pending every time (fails, says 3 tries); another error (fails at once, no sleep); reject pending once (2 calls, the reason on both).
 - **Mutants caught:** never retry; retry on any error.
+
+## Cycle 61: endpoint groups, and Loops counted on the model (auto-loops A1, D161)
+
+- **Why.** The vllm balancer (.20) serves from the same two GPUs as vllm-pi6 and vllm-pi8, so counting each endpoint alone counts the hardware twice. That's why the balancer was kept out of the `qwen` pool. Remote Loops also call the same model, but D151 counted only local agents, so local nudges went out while Loops were filling the GPUs.
+- **D161 (cluster.toml).** `[groups.<name>] endpoints = [...]`, `slots = n`: the group is full when the busy count across its members reaches `slots` (the hardware's real capacity). Each member is still full at its own slots. `[endpoints.<name>] slots` in cluster.toml overrides each project's count. `[loops] endpoint` names the endpoint the Loops' model counts against. The spec is amended: the first draft's groups were bare member lists with no capacity.
+- **Counting.** New package `internal/capacity` (`Ledger`: `Add`, `AddLoop`, `Busy`, `Full`) replaces the watcher's per-endpoint map. At each Loop poll, the watcher lists every project's Loops (no selector) and counts those in Planning or Implementing as busy on the Loop endpoint; Verifying runs checks, not the model. Capacity is now worked out after the Loop poll in each tick. A full group reads "qwen-gpus is full (2 of 2 slots busy, 2 by Loops)". If listing fails, the last count stands.
+- Not yet: the dispatcher's model gate (a Loop waits while its endpoint's group is full), which is in A2.
+
+### Tests
+- TestLedgerGroups, TestLedgerLoops, TestLedgerNoGroups (capacity); TestParseCluster/Rejects with group slots (config).
+- TestNudgeHeldWhileGroupFull (a Loop fills a one-slot group and holds a local nudge, which goes out once the Loop is Verifying), TestNudgeClusterEndpointSlots (watch); TestWatcherClusterSettings (cli).
+- **Mutants caught:** Loops not counted; cluster slots ignored; Verifying counted; the group limit ignored; an endpoint's own slots ignored.

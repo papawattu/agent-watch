@@ -5,6 +5,8 @@ import (
 	"testing"
 	"time"
 
+	"agent-watch/internal/config"
+	"agent-watch/internal/coxswain"
 	"agent-watch/internal/mail"
 	"agent-watch/internal/task"
 )
@@ -104,5 +106,41 @@ func TestHeldFromStateFile(t *testing.T) {
 	fx.tick()
 	if held, err = Held(fx.w.StateFile); err != nil || len(held) != 0 {
 		t.Fatalf("after the nudge: %+v %v", held, err)
+	}
+}
+
+// D161 (auto-loops A1): endpoints in a cluster.toml group share the group's slots, and a running
+// Loop (counted at each Loop poll, from every project) takes a slot on the Loops' endpoint, so
+// local agents' nudges wait while Loops fill the GPUs.
+func TestNudgeHeldWhileGroupFull(t *testing.T) {
+	fx := setup(t, "[team]\narchitect = 1\norchestrator = 1\nproduct-owner = 1\n")
+	fx.w.Groups = map[string]config.Group{"gpus": {Endpoints: []string{"anthropic"}, Slots: 1}}
+	fx.w.LoopEndpoint = "anthropic"
+	loops := []coxswain.Loop{{Name: "builder-2-t-7-1", Namespace: "aw-cox", Phase: "Implementing"}}
+	fx.w.Loops = func() ([]coxswain.Loop, error) { return nil, nil }
+	fx.w.AllLoops = func() ([]coxswain.Loop, error) { return loops, nil }
+	fx.spawn("architect")
+	fx.ready("architect")
+	fx.mail("product-owner", "architect", "Design T-1")
+	r := fx.tick()
+	if len(fx.sent("architect")) != 0 || r.Held["architect"] != "gpus is full (1 of 1 slots busy, 1 by Loops)" {
+		t.Fatalf("a Loop fills the group: sent %q, held %+v", fx.sent("architect"), r.Held)
+	}
+	loops[0].Phase = "Verifying" // verify runs checks, not the model
+	if fx.tick(); len(fx.sent("architect")) != 1 {
+		t.Fatalf("the Loop left the model: %q", fx.sent("architect"))
+	}
+}
+
+// D161: cluster.toml's slot count for an endpoint overrides the project's (here: hosted, no limit).
+func TestNudgeClusterEndpointSlots(t *testing.T) {
+	fx := setup(t, "[team]\narchitect = 1\norchestrator = 1\nproduct-owner = 1\n")
+	fx.w.EndpointSlots = map[string]int{"anthropic": 1}
+	fx.spawn("architect", "orchestrator")
+	fx.ready("architect", "orchestrator")
+	fx.status("orchestrator", "busy")
+	fx.mail("product-owner", "architect", "Design T-1")
+	if r := fx.tick(); len(fx.sent("architect")) != 0 || r.Held["architect"] != "anthropic is full (1 of 1 slots busy)" {
+		t.Fatalf("held: %+v", r.Held)
 	}
 }

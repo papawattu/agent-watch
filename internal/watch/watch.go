@@ -19,6 +19,8 @@ import (
 	"unicode"
 
 	"agent-watch/internal/agent"
+	"agent-watch/internal/capacity"
+	"agent-watch/internal/config"
 	"agent-watch/internal/fsutil"
 	"agent-watch/internal/mail"
 	"agent-watch/internal/persona"
@@ -76,9 +78,18 @@ type Watcher struct {
 	turnsErr error
 
 	// D151: this pass's endpoint per running agent, and requests on each endpoint: agents
-	// reporting busy, plus each line typed this pass.
-	eps  map[string]agent.Endpoint
-	busy map[string]int
+	// reporting busy, plus each line typed this pass, plus running Loops (D161).
+	eps    map[string]agent.Endpoint
+	ledger *capacity.Ledger
+
+	// D161 (cluster.toml): slot counts that override each endpoint's own, groups of endpoints
+	// sharing hardware, the endpoint the Loops' model counts against, and every project's Loops
+	// (listed at each Loop poll; nil = none counted).
+	EndpointSlots map[string]int
+	Groups        map[string]config.Group
+	LoopEndpoint  string
+	AllLoops      func() ([]coxswain.Loop, error)
+	loopsBusy     int // Loops using the model at the last poll
 
 	// SyncQA fast-forwards qa worktrees (D90); nil = off.
 	SyncQA func() ([]agent.Sync, error)
@@ -291,7 +302,6 @@ func (w *Watcher) Tick() (Report, error) {
 		return r, err
 	}
 	now := w.Now()
-	w.capacity(statuses)
 	w.turns, w.turnsErr = nil, nil
 	if w.Usage != nil && (w.DailyBudget > 0 || w.BurnAlert > 0 || w.ContextHandoff > 0) {
 		w.turns, w.turnsErr = w.Usage()
@@ -302,6 +312,7 @@ func (w *Watcher) Tick() (Report, error) {
 	if err := w.watchLoops(st, now, &r); err != nil {
 		return r, err
 	}
+	w.capacity(statuses) // after the Loop poll, which counts the Loops on the model (D161)
 	var tasks []*task.Task
 	if w.Tasks != nil {
 		if tasks, err = w.Tasks(); err != nil {
@@ -644,38 +655,55 @@ func (w *Watcher) keep(name string, as *agentState, tasks []*task.Task, now time
 	return err
 }
 
-// capacity reads each running agent's endpoint and counts the busy agents on each (D151). An
-// unreadable models.json leaves capacity unknown, so nothing is held.
+// capacity reads each running agent's endpoint and counts the busy agents on each (D151), and
+// the Loops on the model at the last Loop poll (D161). An unreadable models.json leaves the
+// agents' endpoints unknown, so none of them is held.
 func (w *Watcher) capacity(statuses []agent.Status) {
-	w.busy = map[string]int{}
 	eps, err := w.Manager.Endpoints()
 	if err != nil {
 		eps = nil
 	}
 	w.eps = eps
+	slots := map[string]int{}
+	for _, ep := range eps {
+		slots[ep.Name] = ep.Slots
+	}
+	for name, n := range w.EndpointSlots { // D161: cluster.toml's counts win
+		slots[name] = n
+	}
+	w.ledger = capacity.New(slots, w.Groups)
 	for _, s := range statuses {
 		if ep, ok := w.eps[s.Agent]; ok && s.State == agent.Running && w.Manager.HookStatus(s.Agent) == "busy" {
-			w.busy[ep.Name]++
+			w.ledger.Add(ep.Name, 1)
+		}
+	}
+	if w.LoopEndpoint != "" {
+		for range w.loopsBusy {
+			w.ledger.AddLoop(w.LoopEndpoint)
 		}
 	}
 }
 
-// full says why an agent's endpoint can take no more requests now, if it can't (D151).
+// full says why an agent's endpoint, or the hardware it shares, can take no more requests now,
+// if it can't (D151, D161).
 func (w *Watcher) full(name string) (string, bool) {
 	ep, ok := w.eps[name]
-	if !ok || ep.Slots == 0 || w.busy[ep.Name] < ep.Slots {
+	if !ok || w.ledger == nil {
 		return "", false
 	}
-	return fmt.Sprintf("%s is full (%d of %d slots busy)", ep.Name, w.busy[ep.Name], ep.Slots), true
+	return w.ledger.Full(ep.Name)
 }
 
 // took counts a line typed into an agent's pane as a request on its endpoint (D151): it will be
 // busy before its hook says so.
 func (w *Watcher) took(name string) {
-	if ep, ok := w.eps[name]; ok {
-		w.busy[ep.Name]++
+	if ep, ok := w.eps[name]; ok && w.ledger != nil {
+		w.ledger.Add(ep.Name, 1)
 	}
 }
+
+// modelPhases are the Loop phases whose agent is calling its model (D161): verify runs checks.
+var modelPhases = map[string]bool{"Planning": true, "Implementing": true}
 
 const maxLine = 300
 
@@ -1422,6 +1450,16 @@ func (w *Watcher) watchLoops(st *state, now time.Time, r *Report) error {
 		return nil
 	}
 	st.LoopsDown = ""
+	if w.LoopEndpoint != "" && w.AllLoops != nil { // D161: every project's Loops on the model
+		if all, err := w.AllLoops(); err == nil {
+			w.loopsBusy = 0
+			for _, l := range all {
+				if modelPhases[l.Phase] {
+					w.loopsBusy++
+				}
+			}
+		}
+	}
 	if st.Loops == nil {
 		st.Loops = map[string][]string{}
 	}

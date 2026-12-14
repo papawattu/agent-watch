@@ -21,7 +21,13 @@ type Cluster struct {
 	// Endpoints' slot counts override each project's own [endpoints] entries.
 	Endpoints map[string]Endpoint `toml:"endpoints"`
 	// Groups name endpoints that share hardware: load on one counts on all of them.
-	Groups map[string][]string `toml:"groups"`
+	Groups map[string]Group `toml:"groups"`
+}
+
+// Group is endpoints serving from the same hardware, and how many requests it takes in all.
+type Group struct {
+	Endpoints []string `toml:"endpoints"`
+	Slots     int      `toml:"slots"` // the hardware's capacity; 0 = no group limit
 }
 
 // ClusterLoops limits the coxswain Loops of every project together.
@@ -86,7 +92,10 @@ func ParseCluster(data []byte) (*Cluster, error) {
 	sort.Strings(names)
 	in := map[string]string{}
 	for _, g := range names {
-		for _, e := range c.Groups[g] {
+		if c.Groups[g].Slots < 0 {
+			return nil, fmt.Errorf("groups.%s.slots must not be negative", g)
+		}
+		for _, e := range c.Groups[g].Endpoints {
 			if prev, ok := in[e]; ok {
 				return nil, fmt.Errorf("endpoint %q is in groups %s and %s: an endpoint shares hardware with one group", e, prev, g)
 			}

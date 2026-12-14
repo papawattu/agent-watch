@@ -57,8 +57,22 @@ func (p *project) watcher(d Deps) *watch.Watcher {
 			return contextWindow(e, p.Config.ContextWindows, p.Manager.PiHome)
 		}
 	}
+	w.Groups, w.LoopEndpoint = p.Cluster.Groups, p.Cluster.Loops.Endpoint // D161
+	for name, ep := range p.Cluster.Endpoints {
+		if ep.Slots != nil {
+			if w.EndpointSlots == nil {
+				w.EndpointSlots = map[string]int{}
+			}
+			w.EndpointSlots[name] = *ep.Slots
+		}
+	}
 	if cx, err := d.cox(p); err == nil { // D101
 		w.Loops, w.LoopAlerts, w.LoopPoll = cx.List, p.Config.Coxswain.Alert, p.Config.Coxswain.Poll.D
+		if p.Cluster.Loops.Endpoint != "" { // D161: every project's Loops count on the model
+			every := *cx
+			every.Selector = ""
+			w.AllLoops = every.List
+		}
 		if p.hasRemote() {
 			disp := p.dispatcher(cx, d.Now)
 			w.FoldMail = p.Config.Coxswain.FoldMail // D156: the watcher bounces remote-agent mail per fold_mail

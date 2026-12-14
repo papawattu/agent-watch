@@ -20,8 +20,9 @@ slots = 2
 [endpoints.vllm-pi6]
 slots = 1
 
-[groups]
-qwen-gpus = ["vllm", "vllm-pi6", "vllm-pi8"]
+[groups.qwen-gpus]
+endpoints = ["vllm", "vllm-pi6", "vllm-pi8"]
+slots     = 2
 `))
 	if err != nil {
 		t.Fatal(err)
@@ -32,7 +33,7 @@ qwen-gpus = ["vllm", "vllm-pi6", "vllm-pi8"]
 	if s := c.Endpoints["vllm"].Slots; s == nil || *s != 2 {
 		t.Fatalf("endpoints: %+v", c.Endpoints)
 	}
-	if g := c.Groups["qwen-gpus"]; len(g) != 3 || g[2] != "vllm-pi8" {
+	if g := c.Groups["qwen-gpus"]; len(g.Endpoints) != 3 || g.Endpoints[2] != "vllm-pi8" || g.Slots != 2 {
 		t.Fatalf("groups: %+v", c.Groups)
 	}
 }
@@ -42,7 +43,8 @@ func TestParseClusterRejects(t *testing.T) {
 		{"unknown key", "[loops]\nmax_activ = 3\n", "unknown keys: loops.max_activ"},
 		{"negative max_active", "[loops]\nmax_active = -1\n", "max_active"},
 		{"negative budget", "[loops]\ntokens_per_day = -5\n", "tokens_per_day"},
-		{"endpoint in two groups", "[groups]\na = [\"x\", \"y\"]\nb = [\"y\"]\n", `"y" is in groups a and b`},
+		{"endpoint in two groups", "[groups.a]\nendpoints = [\"x\", \"y\"]\n[groups.b]\nendpoints = [\"y\"]\n", `"y" is in groups a and b`},
+		{"negative group slots", "[groups.a]\nendpoints = [\"x\"]\nslots = -1\n", "groups.a.slots"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, err := ParseCluster([]byte(tc.in))
