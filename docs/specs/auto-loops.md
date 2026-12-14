@@ -1,0 +1,171 @@
+# Spec: auto mode — aw schedules, approves and merges remote Loops
+
+**Status:** decided (the human, 2026-12-14): merge included; Loops run whenever capacity allows (no time windows); the orchestrator approves inside aw's rules; the Loop budget and capacity are shared across projects. Builds on [coxswain-remote-agents.md](coxswain-remote-agents.md) (D-B1–D-B6, D156–D158), [subagents.md](subagents.md) §1 (endpoints and slots, D151) and D146 (orchestrator Loop approval). Takes pieces of the parked [all-loop-workflow.md](all-loop-workflow.md) (§4 review, §5 failure rules) without un-parking it. Author: Claude.
+
+## Problem
+
+A remote task needs a person at every step. Building D156–D158 on coxswain (2026-12-14) took, per Loop:
+- a plan approval (five, two of them made by another project's orchestrator before D158);
+- a review, sent by hand as changes-requested;
+- approved, `aw merge`, qa-passed and accepted, all sent by hand;
+- `make install` and a restart of every team.
+
+Things also went wrong along the way:
+- **Out of steps:** T-1's first round ran out of `maxSteps` twice before it finished.
+- **Approve failed:** `aw loop approve` failed while coxswain's plan-reading pod was Pending.
+- **No reviewer:** delivery stalled because the task had none.
+
+And nothing schedules the work:
+- The dispatcher gives a named agent its assigned tasks in ID order, up to `max_loops`.
+- Loops use the in-cluster `vllm-qwen36-27b` Service (192.168.1.20, the balancer in front of pi6 and pi8), which serves the **same GPUs** as the local pi agents. aw counts neither the Loops' load nor other projects' load on those GPUs.
+- Three projects (coxswain, pixme, agent-watch) share the sandbox nodes cox1–3 and the GPUs, and each schedules as if it were alone.
+
+## The idea
+
+`[auto]` turns a project's remote work into a pipeline that aw runs: queue → dispatch (when capacity allows) → plan approval (rules, then the orchestrator) → Loop → review → merge (rules) → check after merging → done. The human hears about it only when a rule says so, in one digest.
+
+Judgment stays with LLMs: the orchestrator's approval, the reviewer's verdict and the builder's work. Ordering, capacity, budgets, retries, merging and escalation are aw's code.
+
+## Decisions
+
+### A1. Cluster-wide limits (`~/.config/aw/cluster.toml`)
+
+Capacity and budget are shared, so they live in one file that every project's aw reads, not in each `aw.toml`:
+
+```toml
+[loops]
+max_active      = 3          # Loops running at once across all projects (one per sandbox node)
+tokens_per_day  = 50_000_000 # all projects' Loops together; 0 = no limit
+endpoint        = "vllm"     # the [endpoints] name the Loops' model counts against
+
+[endpoints.vllm]             # shared slot counts: these override the projects' own entries
+slots = 2
+[endpoints.vllm-pi6]
+slots = 1
+[endpoints.vllm-pi8]
+slots = 1
+
+[groups]                     # endpoints that share hardware: load on one counts on the others
+qwen-gpus = ["vllm", "vllm-pi6", "vllm-pi8"]
+```
+
+- **Missing file:** each project keeps today's behaviour (its own `[endpoints]`, no Loop limits).
+- **Counting Loops:** every aw-labelled Loop (`agent-watch/project` set) in `[coxswain] namespaces` that's active counts, whatever its project. The dispatcher lists them without the project selector, read-only, for counting only. D158 still limits *acting* to the project's own Loops.
+- **Counting local agents:** each local agent counts on its endpoint, across every project in the projects list (D134). aw reads each project's state the way the TUI's project switcher does.
+- **Hardware groups:** a group's load is the sum over its members, and it's full when it reaches the sum of the real servers' slots (here pi6 + pi8 = 2). This is what lets `vllm` (the balancer) be counted without counting the GPUs twice, the reason it was kept out of the `qwen` pool.
+
+### A2. The queue
+
+- **What's queued:** a task is queued for remote work when it's assigned to `@remote` (any agent with `runtime = "coxswain"` in the project) or to a named remote agent. `aw task assign T-n @remote` is new. A named owner still pins the task to that agent.
+- **Order:** priority (`urgent`, `normal`, `low`; a new `--priority` on `aw task new` and `amend`), then the oldest assignment first.
+- **When it runs:** whenever capacity allows. Each pass, the dispatcher takes queued tasks in order while every gate is open:
+  1. **cluster:** active Loops < `max_active`;
+  2. **model:** the Loops' endpoint group has a free slot;
+  3. **budget:** today's Loop tokens (UTC day, summed from all aw Loops' `status.budget`, including finished ones from today) < `tokens_per_day`;
+  4. **agent:** that remote agent has fewer than `max_loops` active Loops;
+  5. **rounds:** the task is within `max_rounds`.
+- **Waiting is visible:** a task that waits records why ("vllm group full (2/2)", "3/3 Loops active", "budget 50.1M/50M"). `aw queue` and a `:queue` view list the queued tasks, in order, with their reasons.
+- **Fairness:** when several projects wait on the same gate, the project whose Loop started least recently goes first. Each watcher reads the others' newest Loop start time from the cluster.
+- **Budget spent:** the queue holds, and the human gets one mail per day per project. Running Loops aren't stopped.
+
+### A3. Plan approval: the rules, then the orchestrator
+
+`[auto] approve = "human" | "orchestrator"` (default `human`, today's behaviour).
+
+With `orchestrator`, when a Loop reaches AwaitingApproval, aw first checks the rules:
+- **Protected paths:** the plan doesn't mention any path matching `[auto] protect`. The default is `["PLAN.md", ".github/**", "go.mod", "go.sum", "**/*secret*", "**/*credential*", ".aw/**"]`, and the project can add to it. A plain match on the plan text would have caught T-2's first plan, which said it would replace PLAN.md.
+- **Size:** the plan is at most `[auto] max_plan_bytes` (8 KiB).
+- **Budget:** the task is within its rounds and today's budget.
+
+Then:
+- **A rule fails:** the plan waits for the human. The approval mail names the rule.
+- **All rules pass:** the orchestrator gets the approval mail (D146) and decides with `aw loop approve` or `reject`.
+- **No answer:** if the orchestrator hasn't decided within `[auto] approve_wait` (30m), the plan goes to the human.
+- **The orchestrator can't override a rule.** `aw loop approve` re-checks the rules when an agent runs it, and refuses with the rule's reason.
+
+aw also retries `approve` and `reject` while coxswain's plan-reading pod is Pending (3 tries, 15s apart), instead of failing at once.
+
+### A4. Review
+
+Auto mode needs a real reviewer:
+- **Who reviews:** the task's reviewer is the project's reviewer persona (`@reviewer`) unless the task names one. Delivery sends `review-request` as today.
+- **Required:** a project in auto mode with no reviewer agent is refused by `aw doctor` and by `aw up`. agent-watch's placeholder `reviewer` doesn't count, and it stays out of auto mode until a review Loop exists (all-loop §4, not in this spec).
+- **The verdict drives the next step:** `changes-requested` forks the next round (D-B5). `approved` goes to A5.
+
+### A5. Merge by rules
+
+`[auto] merge = "human" | "rules"` (default `human`).
+
+With `rules`, an `approved` task is merged by the watcher, sent as `devops` or as the watcher, when:
+- the Loop's verify passed (`Delivered=True`, after `Verifying`);
+- the reviewer approved this round's branch, not an earlier one;
+- the diff against the integration branch touches no `protect` path;
+- if the task has `paths`, the diff stays inside them;
+- `aw merge` finds no conflicts. A conflict sends `changes-requested` as today (D12).
+
+**The check after merging:** `[auto] after_merge_check` runs once the merge is done, for example `aw run -- go test ./...` (D154, on the cluster).
+- **It passes:** the task goes to qa as today. With no qa agent, the watcher sends `qa-passed` and `accepted`.
+- **It fails:** aw reverts the merge commit (`git revert -m 1`). It files a `bug` task, with the check's output, that depends on nothing and goes to the front of the queue. The task goes to `blocked`, and the human is told.
+
+**Hook:** `[auto] after_accept` runs a command after acceptance, such as `make install`. It's off by default. aw never restarts teams from a hook while a Loop of the same project is running.
+
+**Not automatic:** pushing the integration branch, and closing PRs on the forge, stay outside aw as today. GitHub marks the PRs merged when the branch is pushed.
+
+### A6. Failures with no one watching
+
+- **`maxSteps reached` (PhaseBlocked, ends `Failed:PhaseBlocked`):** the next round runs with `spec.loop.maxSteps` doubled, once per task, as an override per round. If that round fails the same way, the task is blocked with "too big for one Loop: split it" to the orchestrator, which owns splitting (`task.manage`).
+- **Infrastructure:** D150's single automatic retry stays as it is.
+- **Gone or stuck Loops:** D127 stays as it is. In auto mode, unblocking is the orchestrator's job, not only the human's.
+- **Out of rounds:** the task goes to the human with its history.
+
+### A7. What the human sees
+
+- **One digest per project per day,** plus one at once for anything waiting on the human. The digest says: what ran, what was delivered, merged and reverted, the tokens used against the shared budget, and what needs the human (plans stopped by a rule, blocked tasks, failed checks).
+- **Views:** `:queue` and `:loops`. Mail about individual Loop events goes to the orchestrator, not the human, in auto mode.
+
+## Configuration
+
+```toml
+[auto]
+approve = "orchestrator"            # human | orchestrator
+merge   = "rules"                   # human | rules
+protect = ["internal/cli/init.go"]  # added to the defaults
+approve_wait = "30m"
+max_plan_bytes = 8192
+after_merge_check = "aw run -- go test ./..."
+after_accept = ""                   # e.g. "make install"
+```
+
+## Safety
+
+- The rules come before any LLM decision, and an agent can't approve past them (A3).
+- Merging needs a green verify, a real reviewer's approval of the latest round, and a diff clear of protected paths. A failed check after merging is reverted automatically (A5).
+- aw counts other projects' Loops but acts only on its own (D158).
+- Pushing stays with the human.
+- `[auto]` is off unless set, per project. The cluster file only adds limits.
+
+## Order (one cycle each)
+
+1. **A1:** cluster.toml, counting Loops against `max_active` and the endpoint group, hardware groups, and counting local agents across projects. Useful even without auto mode: it stops Loops and local agents overloading pi6 and pi8 together.
+2. **A2:** `@remote`, priority, the queue order, `aw queue` / `:queue` with reasons, and the daily shared budget.
+3. **A3:** the approval rules, the orchestrator step, `approve_wait`, the rule check on agents' `aw loop approve`, and the approve retry.
+4. **A6:** the automatic `maxSteps` bump and split hand-off, and orchestrator unblocking.
+5. **A4 and A5:** the reviewer requirement, merging by rules, the check after merging with revert and bug task, and `after_accept`.
+6. **A7:** the digest, and moving Loop event mail to the orchestrator.
+
+## Acceptance criteria
+
+1. With cluster.toml `max_active = 1` and a pixme Loop running, an agent-watch task assigned to `@remote` waits, with the reason "1/1 Loops active". It's dispatched on the first pass after the pixme Loop ends.
+2. With the `qwen-gpus` group full from two local pi agents on pi6 and pi8, a queued task waits with "qwen-gpus full (2/2)".
+3. Two `@remote` tasks, one urgent and one normal (older), dispatch urgent first.
+4. Today's Loop tokens over `tokens_per_day`: nothing dispatches, and the human gets one mail that day.
+5. A plan mentioning `PLAN.md` waits for the human, and the mail names the rule. A clean plan goes to the orchestrator, and the orchestrator's approve of the first plan is refused. With no decision after `approve_wait`, the human is mailed.
+6. `approve` retries while the plan-reading pod is Pending and succeeds once it runs.
+7. A Loop failing with PhaseBlocked "maxSteps reached": the next round's manifest has `maxSteps` doubled. A second such failure blocks the task to the orchestrator with the split hint.
+8. An approved task whose diff touches only allowed paths is merged by the watcher. The check after merging fails, the merge is reverted, a bug task is filed and the task is blocked. A diff touching `.github/` isn't merged automatically.
+9. Without `[auto]`, every existing test and behaviour is unchanged.
+
+## Open questions
+
+- The fairness rule (A2) prefers the project that has waited longest. Should one project be able to have a larger share, for example `share = 2`?
+- Review Loops (all-loop §4) would let remote-only projects like agent-watch use auto mode. Should they come next, or wait until the coxswain evals are in (as the all-Loop spec is parked)?
