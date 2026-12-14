@@ -142,18 +142,33 @@ func (e errConflict) Error() string {
 // check, if set, runs after the merge commit and before anyone is told (D175); its error comes
 // back as errCheck with the merge still in place, for the caller to revert.
 func mergeTask(p *project, me string, t *task.Task, check func() error) (head string, told []string, notes string, err error) {
+	if head, err = mergeBranch(p, me, t); err != nil {
+		return head, nil, "", err
+	}
+	if check != nil {
+		if err := check(); err != nil {
+			return head, nil, "", errCheck{err}
+		}
+	}
+	told, notes, err = announceMerge(p, me, t, head)
+	return head, told, notes, err
+}
+
+// mergeBranch merges t's branch into the integration branch in the main checkout and returns
+// the merge commit; a conflict tells the owner and is errConflict.
+func mergeBranch(p *project, me string, t *task.Task) (string, error) {
 	integ := p.Config.Settings.IntegrationBranch
 	if br, err := workspace.Branch(p.Root); err != nil {
-		return "", nil, "", err
+		return "", err
 	} else if br != integ {
-		return "", nil, "", fmt.Errorf("the main checkout is on %q, not the integration branch %q: switch it first", br, integ)
+		return "", fmt.Errorf("the main checkout is on %q, not the integration branch %q: switch it first", br, integ)
 	}
 	if err := workspace.Clean(p.Root); err != nil {
-		return "", nil, "", err
+		return "", err
 	}
 	conflicts, err := workspace.Merge(p.Root, t.Branch, fmt.Sprintf("Merge %s: %s (%s)", t.ID, t.Title, t.Branch))
 	if err != nil {
-		return "", nil, "", err
+		return "", err
 	}
 	if len(conflicts) > 0 {
 		_, err := p.Store.Send(&mail.Message{From: me, To: []string{t.Owner}, Kind: "changes-requested", Task: t.ID,
@@ -161,16 +176,18 @@ func mergeTask(p *project, me string, t *task.Task, check func() error) (head st
 			Body: fmt.Sprintf("Merging %s into %s conflicts in:\n  %s\nRebase or merge %s into your branch, resolve the conflicts, and ask for review again.\n",
 				t.Branch, integ, strings.Join(conflicts, "\n  "), integ)})
 		if err != nil {
-			return "", nil, "", fmt.Errorf("merge conflict in %s, and telling %s failed: %w", strings.Join(conflicts, ", "), t.Owner, err)
+			return "", fmt.Errorf("merge conflict in %s, and telling %s failed: %w", strings.Join(conflicts, ", "), t.Owner, err)
 		}
-		return "", nil, "", errConflict{conflicts}
+		return "", errConflict{conflicts}
 	}
-	head, _ = workspace.Head(p.Root, "HEAD")
-	if check != nil {
-		if err := check(); err != nil {
-			return head, nil, "", errCheck{err}
-		}
-	}
+	head, _ := workspace.Head(p.Root, "HEAD")
+	return head, nil
+}
+
+// announceMerge tells the managers and qa (the human with none), cc the owner, that t is merged
+// as head, with the notes synced (D90).
+func announceMerge(p *project, me string, t *task.Task, head string) (told []string, notes string, err error) {
+	integ := p.Config.Settings.IntegrationBranch
 	notes = syncNotes(p, integ) // D90
 	to := append(p.holders("task.manage"), p.holders("qa")...)
 	if len(to) == 0 {
@@ -183,9 +200,9 @@ func mergeTask(p *project, me string, t *task.Task, check func() error) (head st
 	if _, err := p.Store.Send(&mail.Message{From: me, To: to, Cc: cc, Kind: "merged", Task: t.ID,
 		Subject: fmt.Sprintf("%s merged into %s", t.ID, integ),
 		Body:    fmt.Sprintf("%s (%s) is merged into %s as %.10s. Ready for QA.\n", t.ID, t.Branch, integ, head) + notes}); err != nil {
-		return head, nil, notes, fmt.Errorf("merged %s into %s, but the merged mail failed: %w", t.ID, integ, err)
+		return nil, notes, fmt.Errorf("merged %s into %s, but the merged mail failed: %w", t.ID, integ, err)
 	}
-	return head, append(to, cc...), notes, nil
+	return append(to, cc...), notes, nil
 }
 
 func checkCmd(d Deps) *cobra.Command {

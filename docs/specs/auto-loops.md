@@ -107,6 +107,7 @@ With `rules`, an `approved` task is merged by the watcher, sent as `devops` or a
 **The check after merging:** `[auto] after_merge_check` runs once the merge is done, for example `aw run -- go test ./...` (D154, on the cluster).
 - **It passes:** the task goes to qa as today. With no qa agent, the watcher sends `qa-passed` and `accepted`.
 - **It fails:** aw reverts the merge commit (`git revert -m 1`). It files a `bug` task, with the check's output, that depends on nothing and goes to the front of the queue. The task goes to `blocked`, and the human is told.
+- **It runs in the background (D183).** The watcher's tick waits 2 seconds for it, then carries on, and a later tick settles the result. Nobody hears of the merge until then. While it runs, the task shows as waiting in `aw queue`, and no other task merges, so each check judges one merge. A file in `.aw/state/merge-checks/` records it, so a restarted watcher runs it again, provided the merge commit is still on the integration branch. A slow check, such as browser tests in an `aw run` Job, no longer freezes the watcher.
 
 **Hook:** `[auto] after_accept` runs a command after acceptance, such as `make install`. It's off by default. aw never restarts teams from a hook while a Loop of the same project is running.
 

@@ -2,9 +2,12 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -22,6 +25,9 @@ import (
 // watcher with none.
 func (p *project) autoMerge(t *task.Task) remote.MergeResult {
 	integ := p.Config.Settings.IntegrationBranch
+	if res, busy := p.pendingCheck(t); busy {
+		return res
+	}
 	out, err := exec.Command("git", "-C", p.Root, "diff", "--name-only", integ+"...refs/heads/"+t.Branch, "--").CombinedOutput()
 	if err != nil {
 		return remote.MergeResult{Err: fmt.Errorf("listing %s's changes: %v: %s", t.Branch, err, strings.TrimSpace(string(out)))}
@@ -46,19 +52,23 @@ func (p *project) autoMerge(t *task.Task) remote.MergeResult {
 	if hs := p.holders("merge"); len(hs) > 0 {
 		from = hs[0]
 	}
-	var check func() error
-	if line := p.Config.Auto.AfterMergeCheck; line != "" {
-		check = func() error { return afterMergeCheck(p.Root, line) }
-	}
-	head, _, _, err := mergeTask(p, from, t, check)
+	head, err := mergeBranch(p, from, t)
 	var c errConflict
-	var ce errCheck
 	switch {
 	case errors.As(err, &c):
 		return remote.MergeResult{Conflict: strings.Join(c.files, ", ")}
-	case errors.As(err, &ce):
-		return p.revertMerge(t, head, ce.err)
 	case err != nil:
+		return remote.MergeResult{Err: err}
+	}
+	if p.Config.Auto.AfterMergeCheck == "" {
+		return p.mergeDone(t, from, head)
+	}
+	return p.startCheck(t, from, head)
+}
+
+// mergeDone tells everyone t is merged as head and, with no qa agent, passes QA and accepts.
+func (p *project) mergeDone(t *task.Task, from, head string) remote.MergeResult {
+	if _, _, err := announceMerge(p, from, t, head); err != nil {
 		return remote.MergeResult{Err: err}
 	}
 	if len(p.holders("qa")) == 0 { // D175: no qa agent: the watcher passes QA and accepts
@@ -73,8 +83,98 @@ func (p *project) autoMerge(t *task.Task) remote.MergeResult {
 	return remote.MergeResult{Merged: fmt.Sprintf("%.10s", head)}
 }
 
-// checkTimeout bounds [auto] after_merge_check; the watcher waits for it.
-var checkTimeout = 30 * time.Minute
+// checkTimeout bounds [auto] after_merge_check. checkGrace is how long the watcher's tick waits
+// for it before going on and picking up the result on a later tick (D183).
+var (
+	checkTimeout = 30 * time.Minute
+	checkGrace   = 2 * time.Second
+)
+
+// mergeCheck is one after_merge_check running in the background (D183). Its file in
+// .aw/state/merge-checks says a merge is waiting on it, so a watcher restart runs it again.
+type mergeCheck struct {
+	Task, From, Head string
+	Started          time.Time
+	done             chan struct{}
+	err              error
+}
+
+func (p *project) checkFile(id string) string {
+	return filepath.Join(p.Home, "state", "merge-checks", id+".json")
+}
+
+// startCheck runs after_merge_check on merge commit head in the background and waits up to
+// checkGrace for it, so a quick check is settled on this tick.
+func (p *project) startCheck(t *task.Task, from, head string) remote.MergeResult {
+	c := &mergeCheck{Task: t.ID, From: from, Head: head, Started: time.Now()}
+	if b, err := json.Marshal(c); err == nil {
+		os.MkdirAll(filepath.Dir(p.checkFile(t.ID)), 0o755)
+		os.WriteFile(p.checkFile(t.ID), b, 0o644)
+	}
+	p.runCheck(c)
+	res, _ := p.pendingCheck(t)
+	return res
+}
+
+func (p *project) runCheck(c *mergeCheck) {
+	c.done = make(chan struct{})
+	p.checkMu.Lock()
+	if p.checks == nil {
+		p.checks = map[string]*mergeCheck{}
+	}
+	p.checks[c.Task] = c
+	p.checkMu.Unlock()
+	line := p.Config.Auto.AfterMergeCheck
+	go func() {
+		c.err = afterMergeCheck(p.Root, line)
+		close(c.done)
+	}()
+	select {
+	case <-c.done:
+	case <-time.After(checkGrace):
+	}
+}
+
+// pendingCheck settles a merge waiting on its check (D183): still running, wait; passed, tell
+// everyone; failed, revert. A check left by a watcher that stopped runs again. While any merge
+// waits on its check, no other task merges, so each check judges one merge.
+func (p *project) pendingCheck(t *task.Task) (remote.MergeResult, bool) {
+	files, _ := filepath.Glob(p.checkFile("*"))
+	for _, f := range files {
+		id := strings.TrimSuffix(filepath.Base(f), ".json")
+		p.checkMu.Lock()
+		c := p.checks[id]
+		p.checkMu.Unlock()
+		if c == nil { // left by a watcher that stopped
+			c = &mergeCheck{}
+			b, err := os.ReadFile(f)
+			if err != nil || json.Unmarshal(b, c) != nil || c.Task != id ||
+				exec.Command("git", "-C", p.Root, "merge-base", "--is-ancestor", c.Head, "HEAD").Run() != nil {
+				os.Remove(f) // unreadable, or the merge is no longer there
+				continue
+			}
+			p.runCheck(c)
+		}
+		if id != t.ID {
+			return remote.MergeResult{Wait: fmt.Sprintf("%s's check after merging is running", id)}, true
+		}
+		select {
+		case <-c.done:
+		default:
+			return remote.MergeResult{Wait: fmt.Sprintf("merged as %.10s; after_merge_check running for %s",
+				c.Head, time.Since(c.Started).Round(time.Second))}, true
+		}
+		os.Remove(f)
+		p.checkMu.Lock()
+		delete(p.checks, id)
+		p.checkMu.Unlock()
+		if c.err != nil {
+			return p.revertMerge(t, c.Head, c.err), true
+		}
+		return p.mergeDone(t, c.From, c.Head), true
+	}
+	return remote.MergeResult{}, false
+}
 
 // runHook runs line with sh in dir, up to checkTimeout, and returns the output's last 4000 bytes.
 func runHook(dir, line string) (string, error) {

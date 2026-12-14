@@ -2,6 +2,7 @@
 package cli
 
 import (
+	"sync"
 	"syscall"
 
 	"agent-watch/internal/fsutil"
@@ -93,6 +94,8 @@ type project struct {
 	others     func() map[string]int       // the other projects' busy local agents per endpoint (D162)
 	stateDir   string                      // aw's per-user state dir, shared by every project; "" = none
 	gateMap    map[string]*capacity.Gate   // groups' load-aware gates (D180), made once
+	checkMu    sync.Mutex
+	checks     map[string]*mergeCheck // after_merge_checks running in the background, by task (D183)
 }
 
 // findHome returns $AW_HOME, or the nearest .aw/ with an aw.toml walking up from cwd.

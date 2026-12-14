@@ -2,11 +2,15 @@ package cli
 
 import (
 	"bytes"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	"agent-watch/internal/task"
 )
 
 // gitProject is an initialised project inside a git repo with one commit. The git identity
@@ -336,6 +340,92 @@ func TestAutoMergeCheck(t *testing.T) {
 				if m.Merged == "" || taskState(t, e, "T-1") != "accepted" {
 					t.Fatalf("result: %+v %s", m, taskState(t, e, "T-1"))
 				}
+			}
+		})
+	}
+}
+
+// D183: a slow after_merge_check runs in the background. The tick that merges waits checkGrace,
+// then goes on; until the check ends the task waits, and so does any other merge. A watcher that
+// stopped mid-check runs it again from its file. A pass tells qa; a fail reverts.
+func TestAutoMergeCheckBackground(t *testing.T) {
+	defer func(g time.Duration) { checkGrace = g }(checkGrace)
+	checkGrace = 20 * time.Millisecond
+	for _, pass := range []bool{true, false} {
+		t.Run(fmt.Sprint("pass=", pass), func(t *testing.T) {
+			e := gitProject(t)
+			gate := filepath.Join(t.TempDir(), "go")
+			result := "true"
+			if !pass {
+				result = "echo e2e failed; false"
+			}
+			check := fmt.Sprintf("while [ ! -f %s ]; do sleep 0.02; done; %s", gate, result)
+			cfg := filepath.Join(e.root, ".aw", "aw.toml")
+			raw, _ := os.ReadFile(cfg)
+			os.WriteFile(cfg, append(raw, []byte("\n[auto]\nmerge = \"rules\"\nafter_merge_check = \""+strings.ReplaceAll(check, `"`, `\"`)+"\"\n")...), 0o644)
+			e.toReview()
+			e.run("reviewer", "mail", "reply", "latest", "--kind", "approved", "-m", "LGTM")
+			load := func() *project {
+				p, err := e.deps("", &bytes.Buffer{}, &bytes.Buffer{}, "").load()
+				if err != nil {
+					t.Fatal(err)
+				}
+				return p
+			}
+			p := load()
+			tk, _ := p.Tasks.Get("T-1")
+			m := p.autoMerge(tk)
+			if !strings.Contains(m.Wait, "after_merge_check running") || m.Merged != "" {
+				t.Fatalf("first tick: %+v", m)
+			}
+			if _, err := os.Stat(filepath.Join(e.root, "feature.go")); err != nil {
+				t.Fatal("not merged while the check runs")
+			}
+			if n := countFiles(filepath.Join(e.root, ".aw", "mail", "qa", "new")); n != 0 {
+				t.Fatalf("qa told before the check passed (%d)", n)
+			}
+			other := &task.Task{ID: "T-9", Branch: "aw/builder-1/T-9"}
+			if m := p.autoMerge(other); !strings.Contains(m.Wait, "T-1's check after merging is running") {
+				t.Fatalf("another merge: %+v", m)
+			}
+			// The watcher restarts: a new project finds the file and runs the check again, without
+			// the checks before a merge (a dirty checkout would hold a new merge, not this one).
+			p = load()
+			feature := filepath.Join(e.root, "feature.go")
+			orig, _ := os.ReadFile(feature)
+			os.WriteFile(feature, append(orig, "// dirty\n"...), 0o644)
+			if m := p.autoMerge(tk); !strings.Contains(m.Wait, "after_merge_check running") {
+				t.Fatalf("after a restart: %+v", m)
+			}
+			os.WriteFile(feature, orig, 0o644)
+			os.WriteFile(gate, nil, 0o644)
+			deadline := time.Now().Add(10 * time.Second)
+			for m.Wait = "x"; m.Wait != ""; time.Sleep(20 * time.Millisecond) {
+				if time.Now().After(deadline) {
+					t.Fatalf("still waiting: %+v", m)
+				}
+				m = p.autoMerge(tk)
+			}
+			if pass {
+				if m.Merged == "" || taskState(t, e, "T-1") != "in-qa" || !strings.Contains(e.latest("qa"), "Kind: merged") {
+					t.Fatalf("pass: %+v %s", m, taskState(t, e, "T-1"))
+				}
+			} else {
+				if m.Reverted == "" || taskState(t, e, "T-1") != "blocked" {
+					t.Fatalf("fail: %+v %s", m, taskState(t, e, "T-1"))
+				}
+				if _, err := os.Stat(filepath.Join(e.root, "feature.go")); err == nil {
+					t.Fatal("not reverted")
+				}
+				if bug, _ := p.Tasks.Get(m.Reverted); bug == nil || !strings.Contains(bug.Body, "e2e failed") {
+					t.Fatalf("bug: %+v", bug)
+				}
+			}
+			if fs, _ := filepath.Glob(p.checkFile("*")); len(fs) != 0 {
+				t.Fatalf("check file left: %v", fs)
+			}
+			if m := p.autoMerge(other); strings.Contains(m.Wait, "check after merging") {
+				t.Fatalf("others still held: %+v", m)
 			}
 		})
 	}
