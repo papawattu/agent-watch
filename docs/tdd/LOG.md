@@ -3403,3 +3403,13 @@ The gap: when a remote task's Loop fails, D118 blocks the task. When the human u
 - TestClusterMaxActive (another project's Loop holds the slot, the task stays assigned with the reason; an unknown count starts nothing; a paused Loop doesn't count), TestClusterMaxActiveRetry (D150 new-round retry waits), TestClusterMaxActiveResume (resume waits), TestClusterMaxActiveOff (no listing without max_active) (remote).
 - TestDispatcherClusterSettings (the file reaches the dispatcher; counting lists without `-l` and leaves the project's client alone; a broken file names itself), TestPrintRemoteReport (cli); TestRemoteWaitingReport (watch).
 - **Mutants caught:** paused counts as running; the list error ignored; the plain dispatch ungated; the infra retry ungated; the resume ungated; listing with max_active off. The carry-over gate shares the helper but has no test of its own.
+
+## Cycle 60: approve and reject retry while the plan-reading pod is pending (auto-loops A3, D160)
+
+- **Why.** coxswain's approve and reject read the plan (to hash it) in a short "peek" pod before writing anything. While that pod is Pending they fail with "plan peek pod did not run (phase=Pending)", and the human had to run the command again (T-2, 2026-12-14). Auto mode approves without a person, so it has to ride this out.
+- **D160.** `aw loop approve` and `reject` (only) try up to 3 times, 15s apart, when the error or output contains "plan peek pod did not run". A failed attempt changes nothing, so a retry is safe. Each retry prints one line to stderr; after 3 the error says the plan-reading pod never started. Any other error fails at once. The wait is `Deps.Sleep` (from D154).
+- Built by a subagent in its own worktree, alongside cycle 59, and reviewed before the merge.
+
+### Tests
+- TestLoopApproveRetriesPendingPeek (cli): pending twice then success (3 calls, 2 sleeps of 15s, only the last output printed); pending every time (fails, says 3 tries); another error (fails at once, no sleep); reject pending once (2 calls, the reason on both).
+- **Mutants caught:** never retry; retry on any error.

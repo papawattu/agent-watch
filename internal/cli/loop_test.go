@@ -638,3 +638,62 @@ func TestDispatcherClusterSettings(t *testing.T) {
 		t.Fatalf("a broken cluster file: %v", err)
 	}
 }
+
+// D160: approve and reject retry, 15s apart and 3 tries in all, while coxswain's plan-reading
+// peek pod is still pending; any other error fails at once.
+func TestLoopApproveRetriesPendingPeek(t *testing.T) {
+	const pending = "Error: read the plan (to compute its hash): cli: plan peek pod did not run (phase=Pending)\n"
+	// script answers cox approve/reject calls in turn with fails (pending or other), then succeeds.
+	script := func(e *env, fails ...string) *[][]string {
+		var cox [][]string
+		e.respond = func(argv []string) ([]byte, error) {
+			if argv[0] != "kubectl-cox" {
+				return e.cluster[strings.Join(argv, " ")], nil
+			}
+			cox = append(cox, argv)
+			if i := len(cox) - 1; i < len(fails) {
+				return []byte(fails[i]), errors.New("exit status 1")
+			}
+			return []byte("approved\n"), nil
+		}
+		return &cox
+	}
+	e := coxEnv(t)
+	cox := script(e, pending, pending)
+	if out := e.run("", "loop", "approve", "awaiting"); out != "approved\n" {
+		t.Fatalf("only the successful attempt's output is printed: %q", out)
+	}
+	if len(*cox) != 3 {
+		t.Fatalf("cox ran %d times, want 3", len(*cox))
+	}
+	if len(e.slept) != 2 || e.slept[0] != 15*time.Second || e.slept[1] != 15*time.Second {
+		t.Fatalf("slept %v, want 15s twice", e.slept)
+	}
+
+	e = coxEnv(t)
+	cox = script(e, pending, pending, pending, pending, pending, pending)
+	e.fails("", "tried 3 times", "loop", "approve", "awaiting")
+	e.fails("", "never started", "loop", "approve", "awaiting") // a fresh run: 3 more pending answers
+	if len(*cox) != 6 {
+		t.Fatalf("cox ran %d times over two failing approves, want 3 each", len(*cox))
+	}
+
+	e = coxEnv(t)
+	cox = script(e, "Error: loop is not awaiting approval\n")
+	e.fails("", "exit status 1", "loop", "approve", "awaiting")
+	if len(*cox) != 1 || len(e.slept) != 0 {
+		t.Fatalf("another error must fail at once: ran %d, slept %v", len(*cox), e.slept)
+	}
+
+	e = coxEnv(t)
+	cox = script(e, pending)
+	e.run("", "loop", "reject", "awaiting", "--reason", "split it")
+	if len(*cox) != 2 {
+		t.Fatalf("reject ran %d times, want 2", len(*cox))
+	}
+	for _, argv := range *cox {
+		if got := strings.Join(argv, " "); !strings.HasSuffix(got, "reject awaiting --reason split it") {
+			t.Fatalf("reject argv: %s", got)
+		}
+	}
+}
