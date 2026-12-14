@@ -230,7 +230,7 @@ func loopCmd(d Deps) *cobra.Command {
 			if err := planDecision("approve"); err != nil {
 				return err
 			}
-			return passThrough(cmd, client, args[0], "approve")
+			return d.planPassThrough(cmd, client, args[0], "approve")
 		},
 	}
 	c.AddCommand(approve)
@@ -260,7 +260,7 @@ func loopCmd(d Deps) *cobra.Command {
 			if strings.TrimSpace(reason) == "" {
 				return errors.New("reject needs --reason: the Loop re-plans with it")
 			}
-			return passThrough(cmd, client, args[0], "reject", "--reason", reason)
+			return d.planPassThrough(cmd, client, args[0], "reject", "--reason", reason)
 		},
 	}
 	reject.Flags().StringVar(&reason, "reason", "", "why (the Loop re-plans with it)")
@@ -327,6 +327,43 @@ func passThrough(cmd *cobra.Command, client func() (*coxswain.Client, error), re
 	out, err := cx.Cox(ns, append([]string{verb, name}, extra...)...)
 	cmd.OutOrStdout().Write(out)
 	return err
+}
+
+// D160: approve and reject read the plan before writing anything, so while coxswain's
+// plan-reading peek pod is still pending they fail harmlessly; retry them.
+const (
+	peekPending  = "plan peek pod did not run"
+	peekTries    = 3
+	peekInterval = 15 * time.Second
+)
+
+// planPassThrough is passThrough for approve and reject: a pending peek pod is retried up to
+// peekTries times in all, peekInterval apart (D160). Any other error fails at once.
+func (d Deps) planPassThrough(cmd *cobra.Command, client func() (*coxswain.Client, error), ref, verb string, extra ...string) error {
+	cx, err := client()
+	if err != nil {
+		return err
+	}
+	ns, name, err := findLoop(cx, ref)
+	if err != nil {
+		return err
+	}
+	sleep := d.Sleep
+	if sleep == nil {
+		sleep = time.Sleep
+	}
+	for try := 1; ; try++ {
+		out, err := cx.Cox(ns, append([]string{verb, name}, extra...)...)
+		if err == nil || !strings.Contains(err.Error()+string(out), peekPending) {
+			cmd.OutOrStdout().Write(out)
+			return err
+		}
+		if try == peekTries {
+			return fmt.Errorf("aw loop %s: tried %d times and coxswain's plan-reading pod never started; try again shortly", verb, peekTries)
+		}
+		fmt.Fprintf(cmd.ErrOrStderr(), "plan-reading pod pending, retrying in %s (%d/%d)\n", peekInterval, try+1, peekTries)
+		sleep(peekInterval)
+	}
 }
 
 func ago(now, t time.Time) string {

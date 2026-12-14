@@ -35,6 +35,7 @@ type env struct {
 	respond    func(argv []string) ([]byte, error) // if set, answers before cluster
 	procs      []procs.Proc                        // D132: the processes the doctor sees; nil = no scan
 	signalled  []int
+	slept      []time.Duration // every Deps.Sleep, in order
 }
 
 func newEnv(t *testing.T) *env {
@@ -74,7 +75,7 @@ func (e *env) deps(as string, out, errb *bytes.Buffer, stdin string) Deps {
 		RunTUI: func(m tea.Model) error { e.tuis = append(e.tuis, m); return nil },
 		Procs:  func() ([]procs.Proc, error) { return e.procs, nil },
 		Signal: func(pid int, _ syscall.Signal) error { e.signalled = append(e.signalled, pid); return nil },
-		Sleep:  func(d time.Duration) { e.clk = e.clk.Add(d) },
+		Sleep:  func(d time.Duration) { e.slept = append(e.slept, d); e.clk = e.clk.Add(d) },
 		Run: func(argv []string) ([]byte, error) {
 			e.ran = append(e.ran, argv)
 			if e.respond != nil {
