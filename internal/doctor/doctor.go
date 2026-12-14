@@ -71,6 +71,12 @@ func awCmd(p procs.Proc) string {
 	return "aw"
 }
 
+// longLived: aw watch and aw tui (bare aw too) run until stopped, so an old binary stays in use
+// until someone restarts them. Any other command, aw run included, ends by itself (D184).
+func longLived(p procs.Proc) bool {
+	return len(p.Args) < 2 || p.Args[1] == "watch" || p.Args[1] == "tui"
+}
+
 // ours: an aw process of this project, by AW_HOME or by running inside the project root.
 func (in Input) ours(p procs.Proc) bool {
 	if h := p.Env["AW_HOME"]; h != "" {
@@ -147,7 +153,7 @@ func Check(in Input) []Finding {
 
 	var stale []string
 	for _, p := range in.Procs {
-		if !isAw(p) || !p.ExeGone || !in.ours(p) {
+		if !isAw(p) || !p.ExeGone || !in.ours(p) || !longLived(p) && p.PID != in.Self {
 			continue
 		}
 		l := fmt.Sprintf("%d (%s", p.PID, awCmd(p))

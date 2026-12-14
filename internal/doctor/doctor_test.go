@@ -117,18 +117,20 @@ func TestDoctorStale(t *testing.T) {
 		{PID: 703, Args: []string{"aw", "tui"}, Cwd: "/elsewhere", ExeGone: true},
 		{PID: 704, Args: []string{"pi"}, Cwd: in.Root, ExeGone: true}, // not aw
 		{PID: 999, Args: []string{"aw", "tui"}, Cwd: filepath.Join(in.Root, "sub"), ExeGone: true},
+		{PID: 705, Args: []string{"aw", "run", "--", "go", "test"}, Cwd: in.Root, ExeGone: true}, // D184: ends by itself
+		{PID: 706, Args: []string{"aw"}, Cwd: in.Root, ExeGone: true},                            // the TUI
 	}
 	fs := Check(in)
 	if kinds(fs) != StaleBinary {
 		t.Fatalf("kinds = %q: %+v", kinds(fs), fs)
 	}
 	txt := fs[0].Text
-	for _, s := range []string{"700 (aw tui)", "701 (aw watch)", "999 (aw tui, this process)"} {
+	for _, s := range []string{"700 (aw tui)", "701 (aw watch)", "999 (aw tui, this process)", "706 (aw)"} {
 		if !strings.Contains(txt, s) {
 			t.Errorf("text %q lacks %q", txt, s)
 		}
 	}
-	for _, s := range []string{"702", "703", "704"} {
+	for _, s := range []string{"702", "703", "704", "705"} {
 		if strings.Contains(txt, s) {
 			t.Errorf("text %q names %s", txt, s)
 		}

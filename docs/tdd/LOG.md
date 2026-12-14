@@ -3723,3 +3723,9 @@ The gap: when a remote task's Loop fails, D118 blocks the task. When the human u
 - **D183.** `mergeTask` is split into `mergeBranch` and `announceMerge`. `aw merge` keeps its check in line. `autoMerge` merges, then runs the check in a goroutine and waits `checkGrace` (2s) for it, so a quick check settles on the same tick as before. Otherwise it returns Wait, and a later tick reverts or announces (with QA passed and accepted when there's no qa agent). `.aw/state/merge-checks/T-n.json` records the check: a restarted watcher runs it again if the merge commit is still an ancestor of HEAD, and skips the checks before a merge. While any check runs, other merges wait.
 - **Tests:** TestAutoMergeCheckBackground (passing and failing checks, with a restart in the middle and a dirty checkout after it), plus the existing TestAutoMergeCheck. Race detector clean.
 - **Mutants caught:** other merges not held; no re-run after a restart (caught only once the dirty checkout was added); no file; file left; a failure not reverted; the tick waiting for the whole check; pending checks ignored.
+
+## Cycle 84: only long-running aw processes are stale (D184)
+
+- **Why.** The user got the warning "a new version of the binary is there" for an `aw run`, a baseline browser run that was going while aw was reinstalled, and there's no way to restart an `aw run`.
+- **D184.** The doctor's stale-binary finding (also shown by `aw up` and the TUI) lists only `aw watch`, `aw tui` and bare `aw`, which run until stopped. Every other command, `aw run` included, ends by itself and uses the new binary next time. The doctor's own process is still named.
+- **Tests:** TestDoctorStale gained an `aw run` (not named) and a bare `aw` (named). **Mutants caught:** every command counted; the bare `aw` not counted; argument handling with no subcommand.
