@@ -74,7 +74,7 @@ slots     = 2                # the hardware's real capacity: pi6 + pi8
 `[auto] approve = "human" | "orchestrator"` (default `human`, today's behaviour).
 
 With `orchestrator`, when a Loop reaches AwaitingApproval, aw first checks the rules:
-- **Protected paths:** the plan doesn't mention any path matching `[auto] protect`. The default is `["PLAN.md", ".github/**", "go.mod", "go.sum", "**/*secret*", "**/*credential*", ".aw/**"]`, and the project can add to it. A plain match on the plan text would have caught T-2's first plan, which said it would replace PLAN.md.
+- **Protected paths:** the plan doesn't mention any path matching `[auto] protect`. The default is `[".github/**", "go.mod", "go.sum", "**/*secret*", "**/*credential*", ".aw/**"]`, and the project can add to it. PLAN.md was in it until D181: coxswain's planner writes its plan as PLAN.md, so every plan names it; a repo whose own PLAN.md matters adds it. A plain match on the plan text would have caught T-2's first plan, which said it would replace PLAN.md.
 - **Size:** the plan is at most `[auto] max_plan_bytes` (8 KiB).
 - **Budget:** the task is within its rounds and today's budget.
 
@@ -160,7 +160,7 @@ after_accept = ""                   # e.g. "make install"
 2. With the `qwen-gpus` group full from two local pi agents on pi6 and pi8, a queued task waits with "qwen-gpus full (2/2)".
 3. Two `@remote` tasks, one urgent and one normal (older), dispatch urgent first.
 4. Today's Loop tokens over `tokens_per_day`: nothing dispatches, and the human gets one mail that day.
-5. A plan mentioning `PLAN.md` waits for the human, and the mail names the rule. A clean plan goes to the orchestrator, and the orchestrator's approve of the first plan is refused. With no decision after `approve_wait`, the human is mailed.
+5. A plan mentioning a protected path (for example `.github/workflows/ci.yml`) waits for the human, and the mail names the rule. A clean plan goes to the orchestrator, and the orchestrator's approve of the first plan is refused. With no decision after `approve_wait`, the human is mailed.
 6. `approve` retries while the plan-reading pod is Pending and succeeds once it runs.
 7. A Loop failing with PhaseBlocked "maxSteps reached": the next round's manifest has `maxSteps` doubled. A second such failure blocks the task to the orchestrator with the split hint.
 8. An approved task whose diff touches only allowed paths is merged by the watcher. The check after merging fails, the merge is reverted, a bug task is filed and the task is blocked. A diff touching `.github/` isn't merged automatically.

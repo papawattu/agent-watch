@@ -785,15 +785,15 @@ func TestLoopApproveRules(t *testing.T) {
 	raw, _ := os.ReadFile(path)
 	os.WriteFile(path, []byte(strings.Replace(string(raw), "capabilities: [task.manage, team.scale]", "capabilities: [task.manage, team.scale, loop.approve]", 1)), 0o644)
 	plan := "kubectl-cox --context kc -n samples plan awaiting"
-	e.cluster[plan] = []byte("1. Replace PLAN.md with this plan.\n")
+	e.cluster[plan] = []byte("1. Update .github/workflows/ci.yml to run the new suite.\n")
 	n := len(e.ran)
-	e.fails("orchestrator", `protected path "PLAN.md"`, "loop", "approve", "awaiting")
+	e.fails("orchestrator", `protected path ".github/workflows/ci.yml"`, "loop", "approve", "awaiting")
 	for _, argv := range e.ran[n:] {
 		if strings.Contains(strings.Join(argv, " "), " approve ") {
 			t.Fatalf("a refused approve ran: %q", argv)
 		}
 	}
-	e.run("orchestrator", "loop", "reject", "awaiting", "--reason", "don't touch PLAN.md") // rejecting is always allowed
+	e.run("orchestrator", "loop", "reject", "awaiting", "--reason", "don't touch CI") // rejecting is always allowed
 	e.run("", "loop", "approve", "awaiting")                                               // the human decides for themselves
 	if got := strings.Join(e.ran[len(e.ran)-1], " "); got != "kubectl-cox --context kc -n samples approve awaiting" {
 		t.Fatalf("the human's approve: %s", got)

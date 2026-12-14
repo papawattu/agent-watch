@@ -8,7 +8,7 @@ import (
 )
 
 func rules() Rules {
-	return Rules{Protect: append(config.DefaultProtect, "deploy/**", "docs/*.md"), MaxPlanBytes: 200}
+	return Rules{Protect: append(config.DefaultProtect, "deploy/**", "docs/*.md", "PLAN.md"), MaxPlanBytes: 200} // PLAN.md: a project's own (D181)
 }
 
 // D170 (auto-loops A3): a plan the orchestrator may approve mentions no protected path, isn't
@@ -39,5 +39,14 @@ func TestCheckPlan(t *testing.T) {
 	r.TokensPerDay, r.Spent = 1000, 1000
 	if got := r.Check("fine"); !strings.Contains(got, "budget") {
 		t.Fatalf("over budget: %q", got)
+	}
+}
+
+// D181: with the defaults alone, a coxswain plan that names PLAN.md (the file its planner
+// writes) isn't stopped.
+func TestDefaultsAllowPlanFile(t *testing.T) {
+	r := Rules{Protect: config.DefaultProtect, MaxPlanBytes: 8192}
+	if got := r.Check("The workspace is read-only; the harness writes PLAN.md from my reply.\n- PLAN.md + final report"); got != "" {
+		t.Fatalf("stopped: %q", got)
 	}
 }

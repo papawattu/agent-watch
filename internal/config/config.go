@@ -238,8 +238,10 @@ func (c *Config) AutoProblem() string {
 	return "[auto] merge = \"rules\" needs a reviewer, and there is no reviewer: add a local agent with a persona that can review (reviewer = 1 in [team]), or a remote one with [coxswain] review_loops = true, or set merge = \"human\""
 }
 
-// DefaultProtect are the paths a plan the orchestrator approves may never mention (D170).
-var DefaultProtect = []string{"PLAN.md", ".github/**", "go.mod", "go.sum", "**/*secret*", "**/*credential*", ".aw/**"}
+// DefaultProtect are the paths a plan the orchestrator approves may never mention (D170). Not
+// PLAN.md (D181): coxswain's planner writes its plan as PLAN.md, so every plan names it. A repo
+// whose own PLAN.md matters lists it in [auto] protect.
+var DefaultProtect = []string{".github/**", "go.mod", "go.sum", "**/*secret*", "**/*credential*", ".aw/**"}
 
 // Load reads and parses an aw.toml file.
 func Load(path string, personas map[string]*persona.Persona) (*Config, error) {

@@ -421,7 +421,7 @@ func TestRunSettings(t *testing.T) {
 func TestAutoApprove(t *testing.T) {
 	c := parse(t, "[team]\norchestrator = 1\n")
 	if c.Auto.Approve != "human" || c.Auto.MaxPlanBytes != 8192 || c.Auto.ApproveWait.D != 30*time.Minute ||
-		!slices.Contains(c.Auto.Protect, "PLAN.md") || !slices.Contains(c.Auto.Protect, ".aw/**") {
+		slices.Contains(c.Auto.Protect, "PLAN.md") || !slices.Contains(c.Auto.Protect, ".aw/**") { // D181: not PLAN.md
 		t.Fatalf("defaults: %+v", c.Auto)
 	}
 	c = parse(t, "[team]\norchestrator = 1\n[auto]\napprove = \"orchestrator\"\nprotect = [\"deploy/**\"]\nmax_plan_bytes = 4096\napprove_wait = \"10m\"\n")

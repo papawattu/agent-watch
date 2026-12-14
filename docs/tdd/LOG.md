@@ -3704,3 +3704,9 @@ The gap: when a remote task's Loop fails, D118 blocks the task. When the human u
   - a nudge never urgent;
   - a Loop treated as urgent;
   - a Loop start not counted.
+
+## Cycle 81: PLAN.md out of the default protected paths (D181)
+
+- **Why.** pixme's first auto-mode Loop (builder-1-t-221-1) had a clean plan, but aw's rules stopped it with "mentions protected path PLAN.md". The plan only said "the harness writes PLAN.md from my reply", because coxswain's planner writes its plan as PLAN.md. Every coxswain plan names it, so the orchestrator could never approve one.
+- **D181.** PLAN.md is out of `config.DefaultProtect`. A repo whose own PLAN.md matters, like agent-watch with its design doc (the case the default came from), lists it in `[auto] protect`. The spec's default list and AC 5 are updated.
+- **Tests:** TestDefaultsAllowPlanFile (auto). T-2's plan is still stopped as a project rule. TestAutoApprove and TestLoopApproveRules now use .github instead.
