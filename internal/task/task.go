@@ -584,9 +584,13 @@ func (b *Board) RetryAs(by, id, note string, hook func(*Task) error) (*Task, err
 }
 
 // SetBranch records the branch a task's work is on, without moving it (a remote agent's
-// branch is known only once coxswain delivers it, D116).
+// branch is known only once coxswain delivers it, D116). Setting the same branch again is a
+// no-op: no history event, nothing saved (D157).
 func (b *Board) SetBranch(by, id, branch string) error {
 	_, err := b.update(id, func(t *Task) error {
+		if t.Branch == branch {
+			return nil // already set (D157): no duplicate history line
+		}
 		t.Branch = branch
 		b.record(t, by, t.State, "branch "+branch) // an event, so the change is saved
 		return nil

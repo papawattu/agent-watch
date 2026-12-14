@@ -693,3 +693,53 @@ func TestReadCacheIsolated(t *testing.T) {
 		t.Fatalf("a changed file wasn't parsed again: %s", again.State)
 	}
 }
+
+// D157: setting a task's branch again records nothing.
+func TestSetBranchSameIsNoop(t *testing.T) {
+	b := newBoard(t)
+	k := mustNew(t, b, "x")
+	// Set the branch.
+	if err := b.SetBranch("builder-1", k.ID, "aw/builder-1/T-1"); err != nil {
+		t.Fatal(err)
+	}
+	// Set the same branch again: no new event.
+	if err := b.SetBranch("builder-1", k.ID, "aw/builder-1/T-1"); err != nil {
+		t.Fatal(err)
+	}
+	got, err := b.Get(k.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Branch != "aw/builder-1/T-1" {
+		t.Fatalf("branch: %q", got.Branch)
+	}
+	var branchEvents int
+	for _, e := range got.History {
+		if e.Note == "branch aw/builder-1/T-1" {
+			branchEvents++
+		}
+	}
+	if branchEvents != 1 {
+		t.Fatalf("expected exactly one branch event, got %d: %+v", branchEvents, got.History)
+	}
+	// Set a different branch: records a second event.
+	if err := b.SetBranch("builder-1", k.ID, "aw/builder-1/T-1-v2"); err != nil {
+		t.Fatal(err)
+	}
+	got, err = b.Get(k.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Branch != "aw/builder-1/T-1-v2" {
+		t.Fatalf("branch: %q", got.Branch)
+	}
+	branchEvents = 0
+	for _, e := range got.History {
+		if strings.HasPrefix(e.Note, "branch ") {
+			branchEvents++
+		}
+	}
+	if branchEvents != 2 {
+		t.Fatalf("expected two branch events, got %d: %+v", branchEvents, got.History)
+	}
+}
