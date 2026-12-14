@@ -31,8 +31,8 @@ REPOS = {
     # "could not read Username" (T-87, run 1212-baseline: every pixme case stuck
     # in WorkspaceCloneFailed). The Loop must therefore reference the namespace
     # git-cred kubernetes.io/basic-auth Secret, which the operator mounts into
-    # the clone pod only (ADR-0006); the Secret must carry
-    # coxswain.io/usable=true (the D76/D102 opt-in gate).
+    # the clone and deliver Jobs only — never the agent sandbox (ADR-0006);
+    # the Secret must carry coxswain.io/usable=true (the D76/D102 opt-in gate).
     "pixme": {"path": Path.home() / "projects/pixme", "url": "https://github.com/papawattu/pixme",
               "gitCredentialSecret": "git-cred"},
 }
