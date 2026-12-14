@@ -160,6 +160,7 @@ type Report struct {
 	Resumed         []string            // "T-n loop-name" per paused remote Loop resumed on unblock (D130)
 	Held            map[string]string   // agent -> its full endpoint, for a mail or work nudge newly held back (D151)
 	Retried         []string            // "T-n loop-name reason" per remote Loop aw re-ran after an infrastructure failure (D150)
+	Waiting         map[string]string   // task -> why its Loop waits for a cluster slot, when that's new or changed (D159)
 	LoopsDown       string              // a new coxswain outage, reported once (D103)
 	Synced          map[string]string   // qa worktrees moved (the commit) or newly skipped ("skipped: why") (D90)
 	Scheduled       []string            // crashed, restart scheduled
@@ -240,6 +241,8 @@ type state struct {
 	LoopsAt   time.Time           `json:"loops_at,omitempty"`
 	// Dispatch problems already mailed, "T-n: message" (D111).
 	RemoteProblems []string `json:"remote_problems,omitempty"`
+	// RemoteWaiting is each task waiting for a cluster slot, and why, as last reported (D159).
+	RemoteWaiting map[string]string `json:"remote_waiting,omitempty"`
 }
 
 func or(d, def time.Duration) time.Duration {
@@ -1466,6 +1469,7 @@ type RemoteResult struct {
 	Branches                   []string          // finished tasks' branches deleted (D129)
 	Resumed                    []string          // "T-n loop-name" per paused Loop resumed on unblock (D130)
 	Retried                    []string          // "T-n loop-name reason" per Loop re-run after an infrastructure failure (D150)
+	Waiting                    map[string]string // by task ID: why a Loop it would start waits for the cluster (D159)
 	Problems                   map[string]string // by task ID, "loop <name>" for a Loop that couldn't be deleted, or "branches"
 }
 
@@ -1549,6 +1553,15 @@ func (w *Watcher) remote(st *state, ls []coxswain.Loop, r *Report) error {
 	r.BranchesDeleted = append(r.BranchesDeleted, rr.Branches...)
 	r.Resumed = append(r.Resumed, rr.Resumed...)
 	r.Retried = append(r.Retried, rr.Retried...)
+	for id, why := range rr.Waiting { // D159: report a wait when it starts or its reason changes
+		if st.RemoteWaiting[id] != why {
+			if r.Waiting == nil {
+				r.Waiting = map[string]string{}
+			}
+			r.Waiting[id] = why
+		}
+	}
+	st.RemoteWaiting = rr.Waiting
 	r.NotDispatched = problems
 	var now []string
 	for _, id := range slices.Sorted(maps.Keys(problems)) {
@@ -1563,6 +1576,9 @@ func (w *Watcher) remote(st *state, ls []coxswain.Loop, r *Report) error {
 		}
 		if id == "restarts" { // D130
 			subject, body = "couldn't read remote agents' restarts", "The watcher couldn't list the Loops' sandbox pods, so it can't stop a crash-looping agent"
+		}
+		if id == "cluster" { // D159
+			subject, body = "couldn't count the cluster's Loops", "The watcher couldn't list every project's Loops to check max_active in cluster.toml, so it starts no Loops"
 		}
 		if id == "branches" { // D129
 			subject, body = "couldn't clean up finished tasks' branches", "The watcher couldn't list or delete finished tasks' branches on git_remote"

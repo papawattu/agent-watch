@@ -13,6 +13,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"agent-watch/internal/agent"
+	"agent-watch/internal/config"
 	"agent-watch/internal/coxswain"
 	"agent-watch/internal/remote"
 	"agent-watch/internal/runtime"
@@ -64,7 +65,7 @@ func (p *project) watcher(d Deps) *watch.Watcher {
 			w.Remote = func(ls []coxswain.Loop) watch.RemoteResult {
 				r := disp.Pass(ls)
 				return watch.RemoteResult{Dispatched: r.Dispatched, Moved: r.Moved, Deleted: r.Deleted, Redelivered: r.Redelivered,
-					Branches: r.Branches, Resumed: r.Resumed, Retried: r.Retried, Problems: r.Problems}
+					Branches: r.Branches, Resumed: r.Resumed, Retried: r.Retried, Waiting: r.Waiting, Problems: r.Problems}
 			}
 		}
 	}
@@ -123,6 +124,10 @@ func printReport(w io.Writer, r watch.Report) {
 			fmt.Fprintf(w, "couldn't read remote agents' restarts: %s\n", r.NotDispatched[id])
 			continue
 		}
+		if id == "cluster" { // D159
+			fmt.Fprintf(w, "couldn't count the cluster's Loops: %s\n", r.NotDispatched[id])
+			continue
+		}
 		fmt.Fprintf(w, "not dispatched %s: %s\n", id, r.NotDispatched[id])
 	}
 	for _, x := range r.Redelivered {
@@ -135,6 +140,9 @@ func printReport(w io.Writer, r watch.Report) {
 	for _, x := range r.Resumed {
 		id, loop, _ := strings.Cut(x, " ")
 		fmt.Fprintf(w, "%s: resumed its paused Loop %s\n", id, loop)
+	}
+	for _, id := range sortedKeys(r.Waiting) { // D159
+		fmt.Fprintf(w, "%s waits for a Loop slot: %s\n", id, r.Waiting[id])
 	}
 	for _, a := range sortedKeys(r.Held) {
 		fmt.Fprintf(w, "holding %s's nudge: %s\n", a, r.Held[a])
@@ -313,7 +321,19 @@ func (p *project) dispatcher(cx *coxswain.Client, now func() time.Time) *remote.
 	return &remote.Dispatcher{Config: p.Config, Root: p.Root, Home: p.Home, Project: p.Config.Settings.Project,
 		Tasks: p.Tasks, Mail: p.Store, ReportTo: p.holders("task.manage"), Client: cx,
 		Keep: p.Config.Coxswain.LoopRetention.D, Stall: p.Config.Coxswain.LoopStall.D,
-		MaxRestarts: p.Config.Coxswain.MaxRestarts, FoldMail: p.foldMail(), Now: now}
+		MaxRestarts: p.Config.Coxswain.MaxRestarts, FoldMail: p.foldMail(), Now: now,
+		MaxActive: p.Cluster.Loops.MaxActive, AllLoops: allLoops(p.Cluster, cx)}
+}
+
+// allLoops lists every Loop in the project's namespaces, whatever its project, for counting
+// against the cluster's max_active (D159); nil when there's no limit or no cluster to ask.
+func allLoops(c *config.Cluster, cx *coxswain.Client) func() ([]coxswain.Loop, error) {
+	if c.Loops.MaxActive <= 0 || cx == nil {
+		return nil
+	}
+	every := *cx
+	every.Selector = ""
+	return every.List
 }
 
 // foldMail reports whether a remote agent's unread mail goes into its next Loop's goal (D156).

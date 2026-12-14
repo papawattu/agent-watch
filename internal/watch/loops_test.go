@@ -470,3 +470,40 @@ func TestLoopEventsFailed(t *testing.T) {
 		t.Errorf("a budget failure:\n%s", b)
 	}
 }
+
+// D159: a task waiting for a cluster slot is reported when it starts waiting or its reason
+// changes, not on every pass, and it mails nobody. A failed count of the cluster's Loops is
+// mailed to the human once, as that.
+func TestRemoteWaitingReport(t *testing.T) {
+	fx, _ := loopFixture(t)
+	waiting := map[string]string{"T-1": "1/1 Loops active"}
+	problems := map[string]string{}
+	fx.w.Remote = func([]coxswain.Loop) RemoteResult { return RemoteResult{Waiting: waiting, Problems: problems} }
+	if r := fx.tick(); r.Waiting["T-1"] != "1/1 Loops active" {
+		t.Fatalf("first pass: %+v", r.Waiting)
+	}
+	fx.clk.t = fx.clk.t.Add(time.Minute)
+	if r := fx.tick(); len(r.Waiting) != 0 {
+		t.Fatalf("the same reason is reported once: %+v", r.Waiting)
+	}
+	waiting = map[string]string{"T-1": "2/2 Loops active", "T-2": "2/2 Loops active"}
+	fx.clk.t = fx.clk.t.Add(time.Minute)
+	if r := fx.tick(); len(r.Waiting) != 2 {
+		t.Fatalf("a changed reason and a new task are reported: %+v", r.Waiting)
+	}
+	if ms := human(fx, "T-1"); len(ms) != 0 {
+		t.Fatalf("waiting mails nobody: %+v", ms)
+	}
+	waiting, problems = map[string]string{}, map[string]string{"cluster": "loops is forbidden"}
+	fx.clk.t = fx.clk.t.Add(time.Minute)
+	fx.tick()
+	if ms := human(fx, "couldn't count the cluster's Loops"); len(ms) != 1 || !strings.Contains(ms[0].Body, "loops is forbidden") ||
+		!strings.Contains(ms[0].Body, "max_active") {
+		t.Fatalf("cluster problem mail: %+v", ms)
+	}
+	waiting, problems = map[string]string{"T-1": "2/2 Loops active"}, map[string]string{}
+	fx.clk.t = fx.clk.t.Add(time.Minute)
+	if r := fx.tick(); r.Waiting["T-1"] == "" {
+		t.Fatalf("waiting again after it stopped is new: %+v", r.Waiting)
+	}
+}

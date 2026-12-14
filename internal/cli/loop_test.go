@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"agent-watch/internal/coxswain"
 	"agent-watch/internal/watch"
 )
 
@@ -481,8 +482,10 @@ func TestDispatcherSettingsFoldMailOff(t *testing.T) {
 func TestPrintRemoteReport(t *testing.T) {
 	var b bytes.Buffer
 	printReport(&b, watch.Report{Resumed: []string{"T-4 cox-builder-1-t-4-1"}, Retried: []string{"T-5 cox-builder-1-t-5-2 VerifyInfraFailed"},
-		Held:          map[string]string{"builder-2": "vllm is full (1 of 1 slots busy)"},
-		NotDispatched: map[string]string{"restarts": "pods is forbidden", "branches": "git push: denied", "loop x-1": "forbidden", "T-2": "no template"}})
+		Held:    map[string]string{"builder-2": "vllm is full (1 of 1 slots busy)"},
+		Waiting: map[string]string{"T-6": "3/3 Loops active"},
+		NotDispatched: map[string]string{"restarts": "pods is forbidden", "branches": "git push: denied", "loop x-1": "forbidden", "T-2": "no template",
+			"cluster": "loops is forbidden"}})
 	for _, want := range []string{
 		"T-4: resumed its paused Loop cox-builder-1-t-4-1",
 		"T-5: retried after an infrastructure failure (VerifyInfraFailed), as Loop cox-builder-1-t-5-2",
@@ -491,6 +494,8 @@ func TestPrintRemoteReport(t *testing.T) {
 		"couldn't clean up finished tasks' branches: git push: denied",
 		"couldn't delete old Loop x-1: forbidden",
 		"not dispatched T-2: no template",
+		"T-6 waits for a Loop slot: 3/3 Loops active",
+		"couldn't count the cluster's Loops: loops is forbidden",
 	} {
 		if !strings.Contains(b.String(), want) {
 			t.Errorf("no %q in:\n%s", want, b.String())
@@ -591,5 +596,45 @@ func TestLoopSelectorScopesActions(t *testing.T) {
 	e.run("", "loop", "approve", "samples/awaiting")
 	if got := strings.Join(e.ran[len(e.ran)-1], " "); got != "kubectl-cox --context kc -n samples approve awaiting" {
 		t.Fatalf("unscoped qualified approve argv: %s", got)
+	}
+}
+
+// D159: the cluster file's max_active reaches the dispatcher, which counts every Loop in the
+// namespaces (no project selector); a broken cluster file stops aw with its path.
+func TestDispatcherClusterSettings(t *testing.T) {
+	e := gitProject(t)
+	os.WriteFile(filepath.Join(e.root, ".aw", "aw.toml"), []byte("[team]\norchestrator = 1\n"+
+		"[[agent]]\nname = \"cox-builder-1\"\npersona = \"builder\"\nruntime = \"coxswain\"\n"+
+		"[coxswain]\ncontext = \"kc\"\nnamespaces = [\"aw-cox\"]\nselector = \"agent-watch/project=acme\"\nrepo = \"https://github.com/o/r.git\"\ngit_remote = \"cox\"\n"), 0o644)
+	cluster := filepath.Join(t.TempDir(), "cluster.toml")
+	e.vars["AW_CLUSTER_CONFIG"] = cluster
+	d := e.deps("", &bytes.Buffer{}, &bytes.Buffer{}, "")
+	p, err := d.load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if disp := p.dispatcher(nil, d.Now); disp.MaxActive != 0 || disp.AllLoops != nil {
+		t.Fatalf("no cluster file, no limit: %d", disp.MaxActive)
+	}
+	os.WriteFile(cluster, []byte("[loops]\nmax_active = 2\n"), 0o644)
+	if p, err = d.load(); err != nil {
+		t.Fatal(err)
+	}
+	var argvs []string
+	cx := &coxswain.Client{Context: "kc", Namespaces: []string{"aw-cox"}, Selector: "agent-watch/project=acme",
+		KubectlBin: "kubectl", CoxBin: "kubectl-cox", Run: runFunc(func(argv []string) ([]byte, error) {
+			argvs = append(argvs, strings.Join(argv, " "))
+			return []byte(`{"items":[]}`), nil
+		})}
+	disp := p.dispatcher(cx, d.Now)
+	if disp.MaxActive != 2 || disp.AllLoops == nil {
+		t.Fatalf("max_active %d", disp.MaxActive)
+	}
+	if _, err := disp.AllLoops(); err != nil || len(argvs) != 1 || strings.Contains(argvs[0], " -l ") || cx.Selector == "" {
+		t.Fatalf("counting lists every project's Loops, leaving the project's client alone: %q, %v", argvs, err)
+	}
+	os.WriteFile(cluster, []byte("[loops\n"), 0o644)
+	if _, err := d.load(); err == nil || !strings.Contains(err.Error(), cluster) {
+		t.Fatalf("a broken cluster file: %v", err)
 	}
 }

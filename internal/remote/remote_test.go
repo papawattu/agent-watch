@@ -1472,3 +1472,88 @@ func TestFoldMailClosedTask(t *testing.T) {
 		t.Fatalf("one status per sender even with two messages, got orchestrator=%d reviewer=%d", or, rv)
 	}
 }
+
+// D159 (auto-loops A1): max_active counts every project's running Loops in the namespaces, and a
+// task that would start one more waits, with the reason, until one finishes.
+func TestClusterMaxActive(t *testing.T) {
+	f := setup(t, true)
+	f.d.MaxActive = 1
+	other := coxswain.Loop{Name: "builder-2-t-7-1", Namespace: "aw-cox", Phase: "Implementing",
+		Labels: map[string]string{ProjectLabel: "pixme"}}
+	all := []coxswain.Loop{other}
+	var allErr error
+	f.d.AllLoops = func() ([]coxswain.Loop, error) { return all, allErr }
+	f.task("Add a flag", "", "cox-builder-1")
+	res := f.d.Pass(nil)
+	if len(res.Dispatched) != 0 || res.Waiting["T-1"] != "1/1 Loops active" || len(f.creates()) != 0 {
+		t.Fatalf("another project's Loop holds the only slot: %+v", res)
+	}
+	if f.state("T-1").State != task.Assigned {
+		t.Fatalf("a waiting task stays assigned: %s", f.state("T-1").State)
+	}
+	allErr = os.ErrPermission
+	if res = f.d.Pass(nil); len(res.Dispatched) != 0 || res.Problems["cluster"] == "" || !strings.Contains(res.Waiting["T-1"], "unknown") {
+		t.Fatalf("an unknown count starts nothing: %+v", res)
+	}
+	allErr = nil
+	other.Phase = "Paused" // a paused Loop has no sandbox running
+	all = []coxswain.Loop{other}
+	if res = f.d.Pass(nil); strings.Join(res.Dispatched, ",") != "T-1 cox-builder-1-t-1-1" || len(res.Waiting) != 0 {
+		t.Fatalf("a paused Loop doesn't count: %+v", res)
+	}
+}
+
+// D159: a Loop started earlier in the same pass counts, and aw's own retry of an infrastructure
+// failure as a new round waits for a slot like any dispatch.
+func TestClusterMaxActiveRetry(t *testing.T) {
+	f := setup(t, true)
+	f.d.Now = func() time.Time { return f.clk }
+	f.d.MaxActive = 1
+	var all []coxswain.Loop
+	f.d.AllLoops = func() ([]coxswain.Loop, error) { return all, nil }
+	f.task("One", "", "cox-builder-1")
+	f.d.Pass(nil)
+	l1 := active("cox-builder-1-t-1-1", "cox-builder-1", "T-1", "Failed")
+	l1.FailedReason, l1.FailedAt = "VerifyInfraFailed", f.clk.Add(-time.Minute)
+	other := coxswain.Loop{Name: "builder-2-t-7-1", Namespace: "aw-cox", Phase: "Verifying"}
+	all = []coxswain.Loop{l1, other}
+	if res := f.d.Pass([]coxswain.Loop{l1}); len(res.Retried) != 0 || res.Waiting["T-1"] != "1/1 Loops active" {
+		t.Fatalf("the retry waits for the cluster: %+v", res)
+	}
+	all = []coxswain.Loop{l1}
+	if res := f.d.Pass([]coxswain.Loop{l1}); strings.Join(res.Retried, ",") != "T-1 cox-builder-1-t-1-2 VerifyInfraFailed" {
+		t.Fatalf("retry once there's room: %+v", res)
+	}
+}
+
+// D159: without max_active nothing is listed beyond the project's own Loops.
+func TestClusterMaxActiveOff(t *testing.T) {
+	f := setup(t, true)
+	f.d.AllLoops = func() ([]coxswain.Loop, error) { t.Fatal("listed every Loop with max_active off"); return nil, nil }
+	f.task("Add a flag", "", "cox-builder-1")
+	if res := f.d.Pass(nil); len(res.Dispatched) != 1 {
+		t.Fatalf("pass: %+v", res)
+	}
+}
+
+// D159: resuming a paused Loop on unblock starts its sandbox again, so it waits for a slot too.
+func TestClusterMaxActiveResume(t *testing.T) {
+	f := setup(t, true)
+	f.d.Now = func() time.Time { return f.clk }
+	f.task("Add a flag", "", "cox-builder-1")
+	f.d.Pass(nil)
+	l := active("cox-builder-1-t-1-1", "cox-builder-1", "T-1", "Paused")
+	f.d.Tasks.Block(task.Human, "T-1", "paused")
+	f.d.Tasks.Unblock(task.Human, "T-1")
+	f.d.MaxActive = 1
+	other := coxswain.Loop{Name: "builder-2-t-7-1", Namespace: "aw-cox", Phase: "Planning"}
+	all := []coxswain.Loop{l, other}
+	f.d.AllLoops = func() ([]coxswain.Loop, error) { return all, nil }
+	if res := f.d.Pass([]coxswain.Loop{l}); len(res.Resumed) != 0 || res.Waiting["T-1"] != "1/1 Loops active" {
+		t.Fatalf("the resume waits for the cluster: %+v", res)
+	}
+	all = []coxswain.Loop{l}
+	if res := f.d.Pass([]coxswain.Loop{l}); strings.Join(res.Resumed, ",") != "T-1 cox-builder-1-t-1-1" {
+		t.Fatalf("resume once there's room: %+v", res)
+	}
+}

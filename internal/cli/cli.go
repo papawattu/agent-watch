@@ -88,6 +88,7 @@ type project struct {
 	Store      *mail.Store
 	Tasks      *task.Board
 	Personas   map[string]*persona.Persona // every persona the project knows: built-ins and .aw/personas
+	Cluster    *config.Cluster             // ~/.config/aw/cluster.toml: limits every project shares (D159)
 }
 
 // findHome returns $AW_HOME, or the nearest .aw/ with an aw.toml walking up from cwd.
@@ -130,6 +131,10 @@ func (d Deps) loadHome(home string) (*project, error) {
 	if err != nil {
 		return nil, err
 	}
+	cluster, err := config.LoadCluster(config.ClusterPath(d.Getenv))
+	if err != nil {
+		return nil, err
+	}
 	root := filepath.Dir(home)
 	socket := socketFor(root)
 	tm := d.Tmux(socket)
@@ -152,6 +157,7 @@ func (d Deps) loadHome(home string) (*project, error) {
 			}},
 		Store:    store,
 		Tasks:    tasks,
+		Cluster:  cluster,
 		Personas: ps,
 	}
 	// D137: harness switches to and from coxswain are part of the config every command reads. An

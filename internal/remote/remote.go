@@ -39,16 +39,20 @@ type Dispatcher struct {
 	Mail                *mail.Store
 	ReportTo            []string // who hears that a task is blocked (the task.manage holders)
 	Client              *coxswain.Client
-	Keep                time.Duration        // how long a finished Loop aw no longer needs is kept (D126); 0 = no cleanup
-	Stall               time.Duration        // how long a Loop may make no progress before its task is blocked (D127); 0 = never
-	MaxRestarts         int                  // agent restarts before aw pauses the Loop and blocks its task (D130); 0 = never
-	FoldMail            bool                 // fold a remote agent's unread mail into its next Loop's goal (D156); default on
-	Now                 func() time.Time     // nil = time.Now
-	deleted             map[string]bool      // Loops already deleted, which coxswain may still list
-	progress            map[string]progress  // by Loop: when it last moved (D127)
-	missing             map[string]int       // by agent/task: passes in a row its Loop wasn't listed (D127)
-	redelivered         map[string]time.Time // by Loop: when aw re-ran its delivery (D128)
-	swept               time.Time            // when finished tasks' branches were last looked for (D129)
+	Keep                time.Duration // how long a finished Loop aw no longer needs is kept (D126); 0 = no cleanup
+	Stall               time.Duration // how long a Loop may make no progress before its task is blocked (D127); 0 = never
+	MaxRestarts         int           // agent restarts before aw pauses the Loop and blocks its task (D130); 0 = never
+	FoldMail            bool          // fold a remote agent's unread mail into its next Loop's goal (D156); default on
+	MaxActive           int           // Loops running at once across every project in the namespaces (D159); 0 = no limit
+	// AllLoops lists every Loop in the namespaces, whatever its project, to count against MaxActive
+	// (D159); nil = only the project's own Loops. It's never used to act on a Loop (D158).
+	AllLoops    func() ([]coxswain.Loop, error)
+	Now         func() time.Time     // nil = time.Now
+	deleted     map[string]bool      // Loops already deleted, which coxswain may still list
+	progress    map[string]progress  // by Loop: when it last moved (D127)
+	missing     map[string]int       // by agent/task: passes in a row its Loop wasn't listed (D127)
+	redelivered map[string]time.Time // by Loop: when aw re-ran its delivery (D128)
+	swept       time.Time            // when finished tasks' branches were last looked for (D129)
 }
 
 // Purged is what Purge deleted, or with dryRun would delete.
@@ -68,12 +72,13 @@ var stallPhases = map[string]bool{"Pending": true, "Planning": true, "Implementi
 // Result is what one Pass did: "T-n loop-name" per dispatch, and problems by task.
 type Result struct {
 	Dispatched  []string
-	Moved       []string // "T-n <kind>" per task move sent as its agent (D117-D119)
-	Deleted     []string // old Loops deleted (D126)
-	Redelivered []string // "T-n loop-name" per Loop whose failed delivery aw re-ran (D128)
-	Branches    []string // finished tasks' branches deleted from git_remote (D129)
-	Resumed     []string // "T-n loop-name" per paused Loop resumed when its task was unblocked (D130)
-	Retried     []string // "T-n loop-name reason" per Loop aw re-ran by itself after an infrastructure failure (D150)
+	Moved       []string          // "T-n <kind>" per task move sent as its agent (D117-D119)
+	Deleted     []string          // old Loops deleted (D126)
+	Redelivered []string          // "T-n loop-name" per Loop whose failed delivery aw re-ran (D128)
+	Branches    []string          // finished tasks' branches deleted from git_remote (D129)
+	Resumed     []string          // "T-n loop-name" per paused Loop resumed when its task was unblocked (D130)
+	Retried     []string          // "T-n loop-name reason" per Loop aw re-ran by itself after an infrastructure failure (D150)
+	Waiting     map[string]string // by task ID: why a Loop it would start waits (D159)
 	Problems    map[string]string
 }
 
@@ -97,10 +102,13 @@ func autoRetried(t *task.Task) (time.Time, bool) {
 
 func finished(phase string) bool { return phase == "Succeeded" || phase == "Failed" }
 
+// running reports whether a Loop in this phase holds a sandbox slot (D159): a paused Loop doesn't.
+func running(phase string) bool { return !finished(phase) && phase != "Paused" }
+
 // Pass moves remote agents' tasks along with their Loops (D116-D119), then dispatches their
 // assigned tasks, in ID order, while each has fewer than max_loops active Loops (D109).
 func (d *Dispatcher) Pass(loops []coxswain.Loop) Result {
-	res := Result{Problems: map[string]string{}}
+	res := Result{Problems: map[string]string{}, Waiting: map[string]string{}}
 	x := d.Config.Coxswain
 	if x == nil {
 		return res
@@ -126,6 +134,37 @@ func (d *Dispatcher) Pass(loops []coxswain.Loop) Result {
 		if !finished(l.Phase) {
 			active[a]++
 		}
+	}
+	// D159: every project's running Loops count against max_active, so a task that would start
+	// one more waits. An unknown count starts nothing.
+	busy, clusterErr := 0, error(nil)
+	if d.MaxActive > 0 {
+		all := loops
+		if d.AllLoops != nil {
+			all, clusterErr = d.AllLoops()
+		}
+		if clusterErr != nil {
+			res.Problems["cluster"] = clusterErr.Error()
+		}
+		for _, l := range all {
+			if running(l.Phase) {
+				busy++
+			}
+		}
+	}
+	// room says whether a Loop may start for task id, freed: Loops this start deletes first.
+	room := func(id string, freed int) bool {
+		switch {
+		case d.MaxActive <= 0:
+			return true
+		case clusterErr != nil:
+			res.Waiting[id] = "cluster Loops unknown: " + clusterErr.Error()
+			return false
+		case busy-freed >= d.MaxActive:
+			res.Waiting[id] = fmt.Sprintf("%d/%d Loops active", busy-freed, d.MaxActive)
+			return false
+		}
+		return true
 	}
 	tasks, err := d.Tasks.List()
 	if err != nil {
@@ -158,6 +197,13 @@ func (d *Dispatcher) Pass(loops []coxswain.Loop) Result {
 			if busy >= x.MaxLoops {
 				continue
 			}
+			freed := 0
+			if stalled && running(l.Phase) {
+				freed = 1
+			}
+			if !room(t.ID, freed) {
+				continue
+			}
 			if stalled {
 				if err := d.delete(l); err != nil {
 					res.Problems[t.ID] = fmt.Sprintf("deleting stuck Loop %s: %v", l.Name, err)
@@ -172,6 +218,7 @@ func (d *Dispatcher) Pass(loops []coxswain.Loop) Result {
 			}
 			delete(d.missing, key)
 			active[a.Name]++
+			busy += 1 - freed
 			res.Dispatched = append(res.Dispatched, t.ID+" "+name)
 			continue
 		case t.State == task.InProgress && has && l.Phase == "Failed":
@@ -190,6 +237,9 @@ func (d *Dispatcher) Pass(loops []coxswain.Loop) Result {
 					run = strings.ToLower(fmt.Sprintf("%s-%s-%d", a.Name, t.ID, n+1))
 					hook = func(t *task.Task) error { return d.dispatch(*a, t, run, false) }
 				}
+				if !room(t.ID, 0) {
+					continue
+				}
 				note := fmt.Sprintf("%s: %s (%s)", autoRetry, c.Name, l.FailedReason)
 				if _, err := d.Tasks.RetryAs(a.Name, t.ID, note, hook); err != nil {
 					res.Problems[t.ID] = fmt.Sprintf("retrying Loop %s: %v", l.Name, err)
@@ -198,6 +248,7 @@ func (d *Dispatcher) Pass(loops []coxswain.Loop) Result {
 				if run != l.Name {
 					active[a.Name]++
 				}
+				busy++
 				res.Retried = append(res.Retried, t.ID+" "+run+" "+l.FailedReason)
 				continue
 			case retried && !l.FailedAt.After(at):
@@ -212,6 +263,9 @@ func (d *Dispatcher) Pass(loops []coxswain.Loop) Result {
 			}
 		case t.State == task.InProgress && has && l.Phase == "Paused" && unblocked(t):
 			// D130: unblocking a task whose Loop is paused resumes it (a new sandbox pod).
+			if !room(t.ID, 0) {
+				continue
+			}
 			if _, err := d.Tasks.Retry(a.Name, t.ID, func(*task.Task) error {
 				_, err := d.Client.Cox(l.Namespace, "resume", l.Name)
 				return err
@@ -219,6 +273,7 @@ func (d *Dispatcher) Pass(loops []coxswain.Loop) Result {
 				res.Problems[t.ID] = fmt.Sprintf("resuming Loop %s: %v", l.Name, err)
 				continue
 			}
+			busy++
 			res.Resumed = append(res.Resumed, t.ID+" "+l.Name)
 			continue
 		case t.State == task.InProgress && has && stallPhases[l.Phase] && d.MaxRestarts > 0 && restarts[l.Name].Count >= d.MaxRestarts:
@@ -276,6 +331,9 @@ func (d *Dispatcher) Pass(loops []coxswain.Loop) Result {
 		case (t.State == task.InProgress || t.State == task.ChangesRequested) && !has && n == 0 && t.Branch != "" && active[a.Name] < x.MaxLoops:
 			// D137: a task carried over from a local harness. Its first Loop starts from the
 			// branch the local agent worked on, pushed as its base.
+			if !room(t.ID, 0) {
+				continue
+			}
 			name := strings.ToLower(fmt.Sprintf("%s-%s-1", a.Name, t.ID))
 			hook := func(t *task.Task) error { return d.dispatch(*a, t, name, true) }
 			if t.State == task.InProgress {
@@ -288,15 +346,20 @@ func (d *Dispatcher) Pass(loops []coxswain.Loop) Result {
 				continue
 			}
 			active[a.Name]++
+			busy++
 			res.Dispatched = append(res.Dispatched, t.ID+" "+name)
 			continue
 		case (t.State == task.Assigned || t.State == task.ChangesRequested && prevDone) && active[a.Name] < x.MaxLoops:
+			if !room(t.ID, 0) {
+				continue
+			}
 			name := strings.ToLower(fmt.Sprintf("%s-%s-%d", a.Name, t.ID, n+1))
 			if _, err := d.Tasks.Start(a.Name, t.ID, func(t *task.Task) error { return d.dispatch(*a, t, name, false) }); err != nil {
 				res.Problems[t.ID] = err.Error()
 				continue
 			}
 			active[a.Name]++
+			busy++
 			res.Dispatched = append(res.Dispatched, t.ID+" "+name)
 			continue
 		default:
