@@ -3484,6 +3484,20 @@ The gap: when a remote task's Loop fails, D118 blocks the task. When the human u
 - TestRemoteWaitingReport (the budget mail), TestPrintRemoteReport, TestDispatcherClusterSettings (tokens_per_day reaches the dispatcher, and the record lands under the state dir) (watch, cli).
 - **Mutants caught:** over budget starts; an unknown spend starts; the count lowered; yesterday's Loops counted; no day reset; the budget mail plain.
 
+## Cycle 67: aw queue and :queue, the remote queue with its reasons (auto-loops A2, D167)
+
+- **Why.** A2 says a task that waits records why, and that `aw queue` and a `:queue` view list the queued tasks in order with their reasons. The watcher already kept the reasons (D159, D164) in `watcher.json`, but nothing showed them, so the human couldn't see what the dispatcher would start next or what held it back.
+- **D167.** A task is queued when its owner is a remote agent and it is `assigned`, or `changes-requested` (waiting for its next round). In-progress tasks aren't queued: their Loop has started. The rows are in the dispatcher's order (D165's `remote.Queue`, used as it is), and each has the watcher's last reason for it. With no reason recorded, the watcher hasn't held it back, so the first says `next` and the rest `queued`. A reason the watcher recorded for a task that isn't queued any more isn't shown.
+- `watch.Waiting(stateFile)` reads `remote_waiting`, beside `watch.Held`. A missing file means no reasons, and a damaged one is an error.
+- **CLI.** `aw queue` prints `#`, ID (with D163's priority mark), title, owner, state and why; `--json` rows have `position`, `id`, `priority` (left out when normal), `title`, `owner`, `state` and `why`. With nothing queued it says "nothing queued for remote agents" (`[]` in JSON).
+- **TUI.** `:queue` (alias `qu`) shows the same columns, read-only. `queueRows` builds the rows once for both: aw queue prints them and the TUI backend puts them in `Snapshot.Queue`. A damaged state costs the queue (a problem line), not the snapshot. A resource can now say what its unscoped view shows when it has no rows (`none`), since `empty` only spoke for scoped views.
+
+### Tests
+- TestWaitingFromStateFile (watch): a missing file is no reasons; the reasons a tick saved are read back; cleared when the wait ends; a damaged file is an error.
+- TestQueue (cli): empty, in text and JSON. A local agent's task, an in-progress one and an unassigned one are left out; urgent comes first, then the changes-requested task assigned before a lower ID, then normal, then low, with marks. Without a watcher state the first is next and the rest queued; with one, the reasons replace them and a non-queued task's reason isn't shown; JSON; the TUI backend's `Snapshot.Queue` has the same rows; a damaged state is an error.
+- TestQueueView (ui): `:queue` shows the rows with marks and reasons in the given order, and the empty message.
+- **Mutants, all caught:** remoteonly (local owners queued), noassigned, nochanges, anyopen (in-progress queued), noorder, noreason, nonext, allnext, position (from 0), nomark, noprio (JSON), noempty, nulljson, waiterr (a damaged state ignored), backend (Snapshot.Queue not filled), readnone (Waiting returns nothing), uinone, uimark, uiwhy.
+
 ## Cycle 68: projects take turns at the shared limits (auto-loops A2, D168)
 
 - **Why.** With max_active, the model gate and the budget shared (D159, D164, D166), whichever watcher polled first after a slot freed took it. A project that polls more often, or simply got lucky, could keep the others waiting.

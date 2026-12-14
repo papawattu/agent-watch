@@ -51,6 +51,7 @@ type resource struct {
 	markable    bool                      // space marks rows for bulk actions (D84)
 	noRow       map[string]bool           // binding keys that work on an empty table too (the row is zero)
 	empty       func(scope string) string // what an empty scoped view says (D115); nil = nothing
+	none        string                    // what the unscoped view says when it has no rows (D167); "" = nothing
 	// scope applies number key n (0 all, 1 human, 2-9 favourites) to the view (D87); nil = none.
 	scope func(a *App, v *tableView, n int, who string) bool
 }
@@ -430,6 +431,8 @@ func (v *tableView) emptyText() string {
 		return "nothing matches /" + v.filter + " (esc clears the filter)"
 	case v.scope != "" && v.res.empty != nil:
 		return v.res.empty(v.scope)
+	case v.scope == "":
+		return v.res.none
 	}
 	return ""
 }

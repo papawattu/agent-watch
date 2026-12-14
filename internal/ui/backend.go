@@ -65,6 +65,20 @@ type Snapshot struct {
 	Projects []ProjectRow
 	// Endpoints are the serving endpoints the running agents use, by name (D152).
 	Endpoints []EndpointRow
+	// Queue is the remote agents' queued tasks in the dispatcher's order, with why each waits (D167).
+	Queue []QueueRow
+}
+
+// QueueRow is one task queued for a remote agent (D167): aw queue's row and :queue's.
+type QueueRow struct {
+	Position int    `json:"position"`
+	ID       string `json:"id"`
+	Mark     string `json:"-"` // the ID's priority mark, as in aw task list (D163)
+	Priority string `json:"priority,omitempty"`
+	Title    string `json:"title"`
+	Owner    string `json:"owner"`
+	State    string `json:"state"`
+	Why      string `json:"why"` // the watcher's wait reason, or next / queued when none is recorded
 }
 
 // EndpointRow is one serving endpoint: its slots and the running agents on it (D151, D152).
