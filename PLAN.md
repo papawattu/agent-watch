@@ -481,3 +481,4 @@ Commands: `make test-short` (unit), `make test` (everything, with `-race`), `mak
 ## Explicitly deferred
 
 - Make the evals generic (low priority, asked 2026-12-14): `evals/coxswain/` and its cases name pixme and coxswain (repos, paths, task text). Rewrite them around a neutral sample project so they test aw, not one team's repos.
+- Scheduled jobs (proposed 2026-12-14, waiting for the human's decisions; [spec](docs/specs/scheduled-jobs.md)): cleanup, backlog grooming, lessons, a test baseline, health, a daily summary with the human's decisions, persona and notes trimming, tuning from the metrics, scaling local agents, and mail redelivery.
