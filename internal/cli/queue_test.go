@@ -147,3 +147,44 @@ func TestQueue(t *testing.T) {
 	os.WriteFile(filepath.Join(e.root, ".aw", "state", "watcher.json"), []byte("{"), 0o644)
 	e.fails("", "watcher.json", "queue")
 }
+
+// D187: a task waiting for a review Loop or to merge is listed after the queue, unnumbered; an
+// in-progress task's wait still isn't.
+func TestQueueWaitingOutside(t *testing.T) {
+	e := queueEnv(t)
+	e.run("", "task", "assign", "T-7", "cox-builder-1")
+	b := &task.Board{Dir: filepath.Join(e.root, ".aw", "tasks")}
+	if _, err := b.Start(task.Human, "T-7", nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.OnMail(task.Human, "T-7", "review-request", "", nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.Start(task.Human, "T-2", nil); err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range []string{"review-request", "approved"} {
+		if err := b.OnMail(task.Human, "T-2", k, "", nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeWaiting(t, e, map[string]string{"T-7": "3/3 Loops active", "T-2": "merged as abc; after_merge_check running for 2m",
+		"T-5": "in progress, not shown", "T-1": "local, not shown"})
+	rows := queueLines(t, e.run("", "queue"))
+	got := []string{}
+	for _, r := range rows[len(rows)-2:] {
+		got = append(got, strings.Join(r, "|"))
+	}
+	if strings.Join(got, "\n") != "-|T-2|job 2|cox-builder-1|approved|merged as abc; after_merge_check running for 2m\n-|T-7|job 7|cox-builder-1|in-review|3/3 Loops active" ||
+		len(rows) != 5 {
+		t.Fatalf("rows: %q", rows)
+	}
+	s, err := e.backend("").Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(s.Queue) != 5 || s.Queue[4].ID != "T-7" || s.Queue[4].Pos() != "-" || s.Queue[0].Pos() != "1" {
+		// T-2 left the queue (approved), so 3 queued + 2 waiting outside
+		t.Fatalf("snapshot: %+v", s.Queue)
+	}
+}

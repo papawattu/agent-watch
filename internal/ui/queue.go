@@ -1,7 +1,5 @@
 package ui
 
-import "strconv"
-
 // The :queue view (D167): the tasks queued for remote agents, in the dispatcher's order, with
 // why each waits. Read-only; the rows come from the backend, as aw queue's do.
 var queueRes *resource
@@ -15,7 +13,7 @@ func init() {
 			var out []row
 			for _, q := range a.snap.Queue {
 				out = append(out, row{key: q.ID, style: "idle", data: q,
-					cells: []string{strconv.Itoa(q.Position), q.ID + q.Mark, q.Title, q.Owner, q.State, q.Why}})
+					cells: []string{q.Pos(), q.ID + q.Mark, q.Title, q.Owner, q.State, q.Why}})
 			}
 			return out
 		},

@@ -5,6 +5,7 @@ package ui
 import (
 	"agent-watch/internal/coxswain"
 	"os/exec"
+	"strconv"
 	"time"
 
 	"agent-watch/internal/plan"
@@ -79,6 +80,14 @@ type QueueRow struct {
 	Owner    string `json:"owner"`
 	State    string `json:"state"`
 	Why      string `json:"why"` // the watcher's wait reason, or next / queued when none is recorded
+}
+
+// Pos is the row's place in the queue, or "-" for a task waiting outside it (D187).
+func (q QueueRow) Pos() string {
+	if q.Position == 0 {
+		return "-"
+	}
+	return strconv.Itoa(q.Position)
 }
 
 // EndpointRow is one serving endpoint: its slots and the running agents on it (D151, D152).

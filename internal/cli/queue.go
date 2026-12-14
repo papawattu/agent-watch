@@ -42,6 +42,14 @@ func queueRows(p *project, tasks []*task.Task) ([]ui.QueueRow, error) {
 		rows = append(rows, ui.QueueRow{Position: i + 1, ID: t.ID, Mark: priorityMark[t.Priority], Priority: t.Priority,
 			Title: t.Title, Owner: t.Owner, State: t.State, Why: why})
 	}
+	// D187: then the tasks waiting for a review Loop or to merge (or on the check after merging),
+	// unnumbered: they aren't in the queue, but they wait for the same things.
+	for _, t := range tasks {
+		if why := waiting[t.ID]; why != "" && (t.State == task.InReview || t.State == task.Approved) {
+			rows = append(rows, ui.QueueRow{ID: t.ID, Mark: priorityMark[t.Priority], Priority: t.Priority,
+				Title: t.Title, Owner: t.Owner, State: t.State, Why: why})
+		}
+	}
 	return rows, nil
 }
 
@@ -73,7 +81,7 @@ func queueCmd(d Deps) *cobra.Command {
 			tw := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
 			fmt.Fprintln(tw, "#\tID\tTITLE\tOWNER\tSTATE\tWHY")
 			for _, r := range rows {
-				fmt.Fprintf(tw, "%d\t%s%s\t%s\t%s\t%s\t%s\n", r.Position, r.ID, r.Mark, r.Title, r.Owner, r.State, r.Why)
+				fmt.Fprintf(tw, "%s\t%s%s\t%s\t%s\t%s\t%s\n", r.Pos(), r.ID, r.Mark, r.Title, r.Owner, r.State, r.Why)
 			}
 			return tw.Flush()
 		},

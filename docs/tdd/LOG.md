@@ -3742,3 +3742,9 @@ The gap: when a remote task's Loop fails, D118 blocks the task. When the human u
 - **Why.** T-217 was blocked after two review Loops that aw couldn't read (D185). The block mail says "unblock it to review it again", but the dispatcher counted every review Loop on the branch, so an unblocked task would be blocked again on the next tick.
 - **D186.** Only review Loops created at or after the task's last unblock (from its history) count toward the two tries.
 - **Tests:** TestReviewLoopNoVerdict continues past the block: unblock, a third review starts, and its verdict approves. **Mutants caught:** all Loops counted; a Loop made at the unblock time not counted; unblocks never found (caught only once the test read the unblock time from the history itself).
+
+## Cycle 87: aw queue shows review and merge waits (D187)
+
+- **Why.** T-217, unblocked for a third review, waited for a Loop slot (3/3 active), but `aw queue` said "nothing queued". It listed only assigned and changes-requested tasks, so neither a review Loop's wait (D179) nor a merge's, including D183's "after_merge_check running", ever showed.
+- **D187.** After the queue, `aw queue` and `:queue` list, unnumbered ("-"), every in-review or approved task the watcher has a wait reason for. An in-progress task's wait still isn't shown (D167). `QueueRow.Pos()` renders the position.
+- **Tests:** TestQueueWaitingOutside (an in-review and an approved task shown after the queue; in-progress and local tasks not; the TUI snapshot the same). **Mutants caught:** every wait shown; none shown; 0 instead of "-"; approved tasks left out.
