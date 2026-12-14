@@ -477,3 +477,7 @@ Commands: `make test-short` (unit), `make test` (everything, with `-race`), `mak
 - **Product-owner vs human.** Should the product-owner be an agent or just the human? Proposal: an agent by default, which asks `human` about anything ambiguous; `product-owner = 0` in `[team]` makes `human` the product owner.
 - **Open:** should mail be per project (`./.aw`) or global (`~/.aw`)? Proposal: per project by default, with `AW_HOME` to override.
 - **Open:** should builders pull work from a queue (claim the next `new` task) instead of the orchestrator assigning it? Assignment is simpler to follow, so it comes first; a queue is a small addition to `aw task` later.
+
+## Explicitly deferred
+
+- Make the evals generic (low priority, asked 2026-12-14): `evals/coxswain/` and its cases name pixme and coxswain (repos, paths, task text). Rewrite them around a neutral sample project so they test aw, not one team's repos.
