@@ -247,3 +247,93 @@ func TestTaskAmendCLI(t *testing.T) {
 		t.Fatalf("a remote owner is not mailed:\nbefore %s\nafter %s", before, after)
 	}
 }
+
+// D163: --priority on aw task new and amend; show and list mark a priority that isn't normal.
+func TestTaskPriorityCLI(t *testing.T) {
+	e := initialised(t)
+	e.run("", "task", "new", "-s", "Hotfix", "--priority", "urgent") // T-1
+	e.run("", "task", "new", "-s", "Feature")                        // T-2
+	e.run("", "task", "new", "-s", "Tidy", "--priority", "low")      // T-3
+	e.fails("", `unknown priority "high"`, "task", "new", "-s", "x", "--priority", "high")
+
+	if show := e.run("", "task", "show", "T-1"); !strings.Contains(show, "Priority: urgent\n") {
+		t.Fatalf("show urgent:\n%s", show)
+	}
+	if show := e.run("", "task", "show", "T-2"); strings.Contains(show, "Priority") {
+		t.Fatalf("normal isn't shown:\n%s", show)
+	}
+	list := e.run("", "task", "list")
+	for _, want := range []string{"T-1!", "T-3↓"} {
+		if !strings.Contains(list, want) {
+			t.Fatalf("list lacks %q:\n%s", want, list)
+		}
+	}
+	if strings.Contains(list, "T-2!") || strings.Contains(list, "T-2↓") {
+		t.Fatalf("normal is unmarked:\n%s", list)
+	}
+	if js := e.run("", "task", "list", "--json"); !strings.Contains(js, `"priority":"urgent"`) || strings.Count(js, `"priority"`) != 2 {
+		t.Fatalf("json: %s", js)
+	}
+
+	e.run("", "task", "assign", "T-2", "builder-1")
+	before := e.run("builder-1", "mail", "inbox")
+	if out := e.run("orchestrator", "task", "amend", "T-2", "--priority", "urgent"); out != "T-2 is now urgent\n" {
+		t.Fatalf("amend priority: %q", out)
+	}
+	if after := e.run("builder-1", "mail", "inbox"); strings.Count(after, "\n") != strings.Count(before, "\n") || strings.Contains(after, "amended") {
+		t.Fatalf("a priority change alone mails no one:\n%s", after)
+	}
+	if show := e.run("", "task", "show", "T-2"); !strings.Contains(show, "Priority: urgent\n") || !strings.Contains(show, "(priority urgent)") {
+		t.Fatalf("show after amend:\n%s", show)
+	}
+	out := e.run("orchestrator", "task", "amend", "T-2", "--priority", "normal", "-m", "Not so urgent after all.")
+	if !strings.Contains(out, "T-2 is now normal") || !strings.Contains(out, "T-2 amended, and builder-1 told") {
+		t.Fatalf("amend both: %q", out)
+	}
+	if show := e.run("", "task", "show", "T-2"); strings.Contains(show, "Priority:") || !strings.Contains(show, "Not so urgent") {
+		t.Fatalf("show after normal:\n%s", show)
+	}
+	e.fails("orchestrator", `unknown priority "soon"`, "task", "amend", "T-2", "--priority", "soon")
+	e.fails("orchestrator", "nothing to amend", "task", "amend", "T-2")
+	e.fails("builder-1", "task.manage", "task", "amend", "T-2", "--priority", "low")
+}
+
+// D163: aw task assign T-n @remote picks the remote agent with the fewest open tasks (ties to
+// config order), then assigns as usual: the chosen agent is the owner, is mailed, and is named.
+func TestAssignRemote(t *testing.T) {
+	e := initialised(t)
+	e.run("", "task", "new", "-s", "x")
+	e.fails("", `no remote agents: add one with runtime = "coxswain"`, "task", "assign", "T-1", "@remote")
+
+	e = coxEnv(t)
+	os.WriteFile(filepath.Join(e.root, ".aw", "aw.toml"), []byte("[team]\norchestrator = 1\nbuilder = 1\nreviewer = 1\n"+
+		"[[agent]]\nname = \"cox-builder-1\"\npersona = \"builder\"\nruntime = \"coxswain\"\n"+
+		"[[agent]]\nname = \"cox-builder-2\"\npersona = \"builder\"\nruntime = \"coxswain\"\n"+
+		"[coxswain]\ncontext = \"kc\"\nnamespaces = [\"samples\"]\nrepo = \"http://gitea/x.git\"\ngit_remote = \"cox\"\n"), 0o644)
+	for i := 0; i < 6; i++ {
+		e.run("", "task", "new", "-s", "job")
+	}
+	e.run("", "task", "assign", "T-6", "builder") // a local agent's tasks don't count
+	assign := func(id, want string) {
+		t.Helper()
+		out := e.run("orchestrator", "task", "assign", id, "@remote", "--reviewer", "reviewer")
+		if !strings.Contains(out, "assigned "+id+" to "+want+" (@remote") {
+			t.Fatalf("assign %s: %q, want %s", id, out, want)
+		}
+		if show := e.run("", "task", "show", id); !strings.Contains(show, "Owner: "+want+"\n") ||
+			!strings.Contains(show, "Reviewer: reviewer\n") || !strings.Contains(show, "(owner "+want+")") {
+			t.Fatalf("show %s:\n%s", id, show)
+		}
+	}
+	assign("T-1", "cox-builder-1") // 0, 0: config order
+	assign("T-2", "cox-builder-2") // 1, 0
+	assign("T-3", "cox-builder-1") // 1, 1
+	if inbox := e.run("cox-builder-2", "mail", "inbox"); !strings.Contains(inbox, "T-2: job") {
+		t.Fatalf("the chosen agent is mailed:\n%s", inbox)
+	}
+	e.run("", "task", "close", "T-1")
+	e.run("", "task", "close", "T-3")
+	assign("T-4", "cox-builder-1") // 0 open (two closed), 1
+	assign("T-5", "cox-builder-1") // 1, 1
+	assign("T-5", "cox-builder-1") // reassigning: T-5 itself isn't counted, so 1, 1 (not 2, 1)
+}

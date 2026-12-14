@@ -743,3 +743,87 @@ func TestSetBranchSameIsNoop(t *testing.T) {
 		t.Fatalf("expected two branch events, got %d: %+v", branchEvents, got.History)
 	}
 }
+
+// D163: a task's priority is urgent, normal or low; normal is the default and isn't written.
+// Rank sorts urgent first, then normal (or empty), then low.
+func TestPriority(t *testing.T) {
+	for p, want := range map[string]int{Urgent: 0, Normal: 1, "": 1, Low: 2} {
+		if got := Rank(p); got != want {
+			t.Errorf("Rank(%q) = %d, want %d", p, got, want)
+		}
+		if got := (&Task{Priority: p}).Rank(); got != want {
+			t.Errorf("Task{%q}.Rank() = %d, want %d", p, got, want)
+		}
+	}
+	wantErr(t, ValidPriority("high"), `"high"`, "urgent, normal, low")
+	for _, p := range []string{"", Urgent, Normal, Low} {
+		if err := ValidPriority(p); err != nil {
+			t.Errorf("ValidPriority(%q): %v", p, err)
+		}
+	}
+
+	b := newBoard(t)
+	_, err := b.New("orchestrator", Task{Title: "x", Priority: "high"})
+	wantErr(t, err, `"high"`)
+	if ids, _ := b.ids(); len(ids) != 0 {
+		t.Fatalf("a refused priority created %v", ids)
+	}
+	u, err := b.New("orchestrator", Task{Title: "u", Priority: Urgent})
+	if err != nil {
+		t.Fatal(err)
+	}
+	n, err := b.New("orchestrator", Task{Title: "n", Priority: Normal})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := b.Get(u.ID); got.Priority != Urgent {
+		t.Fatalf("urgent not saved: %q", got.Priority)
+	}
+	raw, _ := os.ReadFile(b.path(n.ID))
+	if got, _ := b.Get(n.ID); got.Priority != "" || strings.Contains(string(raw), "priority") {
+		t.Fatalf("normal is written as nothing: %q\n%s", got.Priority, raw)
+	}
+	raw, _ = os.ReadFile(b.path(u.ID))
+	if !strings.Contains(string(raw), "priority: urgent") {
+		t.Fatalf("urgent not in the file:\n%s", raw)
+	}
+}
+
+// D163: SetPriority changes an open task's priority with one history event; the same priority
+// again records nothing, normal clears it, and an unknown value or a finished task is refused.
+func TestSetPriority(t *testing.T) {
+	b := newBoard(t)
+	k := mustNew(t, b, "x")
+	got, err := b.SetPriority("orchestrator", k.ID, Low)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Priority != Low || got.State != New {
+		t.Fatalf("%q %s", got.Priority, got.State)
+	}
+	again, _ := b.Get(k.ID)
+	last := again.History[len(again.History)-1]
+	if again.Priority != Low || last.Note != "priority low" || last.By != "orchestrator" || last.To != New {
+		t.Fatalf("saved %q, history %+v", again.Priority, last)
+	}
+	events := len(again.History)
+	if _, err := b.SetPriority("orchestrator", k.ID, Low); err != nil {
+		t.Fatal(err)
+	}
+	if again, _ = b.Get(k.ID); len(again.History) != events {
+		t.Fatalf("the same priority recorded again: %+v", again.History)
+	}
+	if _, err := b.SetPriority("orchestrator", k.ID, Normal); err != nil {
+		t.Fatal(err)
+	}
+	if again, _ = b.Get(k.ID); again.Priority != "" || again.History[len(again.History)-1].Note != "priority normal" {
+		t.Fatalf("normal: %q %+v", again.Priority, again.History[len(again.History)-1])
+	}
+	_, err = b.SetPriority("orchestrator", k.ID, "asap")
+	wantErr(t, err, `"asap"`)
+	if _, err := b.Close("orchestrator", k.ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	_, err = b.SetPriority("orchestrator", k.ID, Urgent)
+	wantErr(t, err, "closed")
+}
