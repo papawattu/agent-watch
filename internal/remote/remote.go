@@ -976,7 +976,7 @@ func (d *Dispatcher) dispatch(a config.Agent, t *task.Task, name string, carry b
 		return err
 	}
 	if _, err := d.Client.Create(x.Namespaces[0], path); err != nil {
-		os.Remove(path) // D126: the record says a round ran; this one didn't
+		os.Remove(path)                                      // D126: the record says a round ran; this one didn't
 		return fmt.Errorf("creating Loop %s: %w", name, err) // D156: a failed create leaves the mail unread
 	}
 	if len(folded) > 0 { // D156: the Loop is created, so the folded mail is read and remembered
