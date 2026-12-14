@@ -454,6 +454,26 @@ func TestDispatcherSettings(t *testing.T) {
 	if disp := p.dispatcher(nil, d.Now); disp.Stall != 45*time.Minute || disp.Keep != 3*time.Hour || disp.MaxRestarts != 5 {
 		t.Fatalf("stall %v, keep %v, max restarts %d", disp.Stall, disp.Keep, disp.MaxRestarts)
 	}
+	if disp := p.dispatcher(nil, d.Now); !disp.FoldMail { // D156: fold_mail defaults on when unset
+		t.Fatalf("fold_mail default: %v", disp.FoldMail)
+	}
+}
+
+// TestDispatcherSettingsFoldMailOff: fold_mail = false disables mail folding in the dispatcher (D156).
+func TestDispatcherSettingsFoldMailOff(t *testing.T) {
+	e := gitProject(t)
+	os.WriteFile(filepath.Join(e.root, ".aw", "aw.toml"), []byte("[team]\norchestrator = 1\n"+
+		"[[agent]]\nname = \"cox-builder-1\"\npersona = \"builder\"\nruntime = \"coxswain\"\n"+
+		"[coxswain]\ncontext = \"kc\"\nnamespaces = [\"aw-cox\"]\nrepo = \"https://github.com/o/r.git\"\ngit_remote = \"cox\"\n"+
+		"fold_mail = false\n"), 0o644)
+	d := e.deps("", &bytes.Buffer{}, &bytes.Buffer{}, "")
+	p, err := d.load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if disp := p.dispatcher(nil, d.Now); disp.FoldMail {
+		t.Fatalf("fold_mail = false should be false, got %v", disp.FoldMail)
+	}
 }
 
 // The watcher's lines for remote-agent events nothing else in a one-pass CLI run can produce:

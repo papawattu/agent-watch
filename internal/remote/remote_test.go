@@ -2,6 +2,7 @@ package remote
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -9,6 +10,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"agent-watch/internal/config"
 	"agent-watch/internal/coxswain"
@@ -106,7 +108,7 @@ func setup(t *testing.T, withTemplate bool) *fx {
 			}
 			return tasks.OnMail(m.From, m.Task, m.Kind, m.Subject, deliver)
 		}}
-	f.d = &Dispatcher{Config: cfg, Root: root, Home: home, Project: "acme", Tasks: tasks, Mail: store, ReportTo: []string{"orchestrator"},
+	f.d = &Dispatcher{Config: cfg, Root: root, Home: home, Project: "acme", Tasks: tasks, Mail: store, ReportTo: []string{"orchestrator"}, FoldMail: true,
 		Client: &coxswain.Client{Context: x.Context, Namespaces: x.Namespaces, KubectlBin: "kubectl", CoxBin: "kubectl-cox", Run: f}}
 	return f
 }
@@ -1180,5 +1182,249 @@ func TestInfraRetryTakesASlot(t *testing.T) {
 	res := f.d.Pass([]coxswain.Loop{l1})
 	if strings.Join(res.Retried, ",") != "T-1 cox-builder-1-t-1-2 VerifyInfraFailed" || len(res.Dispatched) != 0 || f.state("T-2").State != task.Assigned {
 		t.Fatalf("T-2 started while T-1's retry held the slot: %+v %s", res, f.state("T-2").State)
+	}
+}
+
+// D156 test helpers.
+func (f *fx) goalOf(name string) string {
+	f.t.Helper()
+	g, _ := f.manifest(name)["spec"].(map[string]any)
+	s, _ := g["goal"].(string)
+	return s
+}
+
+func (f *fx) unread(box string) []mail.Entry {
+	f.t.Helper()
+	es, err := f.d.Mail.List(box, true)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return es
+}
+
+func (f *fx) mailTo(from, kind, subject, body, taskID string) {
+	f.t.Helper()
+	if _, err := f.d.Mail.Send(&mail.Message{From: from, To: []string{"cox-builder-1"}, Kind: kind, Subject: subject,
+		Task: taskID, Body: body}); err != nil {
+		f.t.Fatal(err)
+	}
+	f.clk = f.clk.Add(time.Millisecond)
+}
+
+// D156 (acceptance 8): unread mail to a remote agent folds into its next Loop's goal after the
+// task body, oldest first, excluding the kinds its work takes in, the watcher and other tasks.
+// The folded messages are read once the Loop is created.
+func TestFoldMail(t *testing.T) {
+	f := setup(t, true)
+	f.task("Add a flag", "Make --x work.\n", "cox-builder-1")
+	f.mailTo("orchestrator", "", "Also cover the error path", "body T-1\n", "T-1")
+	f.mailTo("orchestrator", "", "no task context", "body no task\n", "")
+	f.mailTo("orchestrator", "task", "T-1 task", "task body\n", "T-1")
+	f.mailTo(mail.Watcher, "status", "from watcher", "watcher body\n", "")
+	res := f.d.Pass(nil)
+	if strings.Join(res.Dispatched, ",") != "T-1 cox-builder-1-t-1-1" || len(res.Problems) != 0 {
+		t.Fatalf("pass: %+v", res)
+	}
+	goal := f.goalOf("cox-builder-1-t-1-1")
+	// The task body is first; the two folded messages are after it, oldest first.
+	if !strings.Contains(goal, "Make --x work.") || !strings.Contains(goal, "Also cover the error path") || !strings.Contains(goal, "no task context") {
+		t.Fatalf("goal lacks folded mail:\n%s", goal)
+	}
+	if i1, i2, i0 := strings.Index(goal, "Also cover the error path"), strings.Index(goal, "no task context"), strings.Index(goal, "Make --x work."); i0 < 0 || i1 > i2 {
+		t.Fatalf("not oldest first:\n%s", goal)
+	}
+	// The excluded mail (a task, a watcher) is not in the goal.
+	if strings.Contains(goal, "task body") || strings.Contains(goal, "watcher body") {
+		t.Fatalf("excluded mail folded:\n%s", goal)
+	}
+	// Only the two folded messages are read; the excluded ones stay unread.
+	un := f.unread("cox-builder-1")
+	if len(un) != 2 {
+		t.Fatalf("want the two excluded messages unread, got %+v", un)
+	}
+	kinds := map[string]int{}
+	for _, e := range un {
+		kinds[e.Message.Kind]++
+	}
+	if kinds["status"] != 1 || kinds["task"] != 1 || len(un) != 2 {
+		t.Fatalf("wrong kinds unread: %v", kinds)
+	}
+	// The folded IDs are remembered for this task.
+	raw, err := os.ReadFile(filepath.Join(f.d.Home, "state", "loops", "mail-T-1.json"))
+	if err != nil {
+		t.Fatalf("no mail-T-1.json: %v", err)
+	}
+	var ids []string
+	if err := json.Unmarshal(raw, &ids); err != nil || len(ids) != 2 {
+		t.Fatalf("mail-T-1.json: %q %v", raw, err)
+	}
+}
+
+// D156 (acceptance 8): a failed create leaves the mail unread and writes no folded-ID file.
+func TestFoldMailCreateFails(t *testing.T) {
+	f := setup(t, true)
+	f.task("Add a flag", "Make --x work.\n", "cox-builder-1")
+	f.mailTo("orchestrator", "", "Also cover the error path", "body T-1\n", "T-1")
+	f.failCreate = true
+	res := f.d.Pass(nil)
+	if len(res.Dispatched) != 0 || len(res.Problems) != 1 {
+		t.Fatalf("create failed: %+v", res)
+	}
+	if un := f.unread("cox-builder-1"); len(un) != 1 {
+		t.Fatalf("the mail stays unread after a failed create, got %+v", un)
+	}
+	if _, err := os.Stat(filepath.Join(f.d.Home, "state", "loops", "mail-T-1.json")); !os.IsNotExist(err) {
+		t.Fatalf("no mail file written after a failed create: %v", err)
+	}
+	// The next try folds the mail in.
+	f.failCreate = false
+	if res = f.d.Pass(nil); strings.Join(res.Dispatched, ",") != "T-1 cox-builder-1-t-1-1" {
+		t.Fatalf("after a failed create: %+v", res)
+	}
+	if un := f.unread("cox-builder-1"); len(un) != 0 {
+		t.Fatalf("the mail is read once the Loop is created, got %+v", un)
+	}
+}
+
+// D156 (acceptance 9): a fresh round repeats round 1's mail and adds new mail; a fork has only
+// the new mail.
+func TestFoldMailRounds(t *testing.T) {
+	f := setup(t, true)
+	f.task("Add a flag", "Make --x work.\n", "cox-builder-1")
+	f.mailTo("orchestrator", "", "round one note", "r1\n", "T-1")
+	f.d.Pass(nil)
+	// A fresh round (a retry after a failed Loop, built from the integration branch) repeats
+	// round 1's mail and adds new mail.
+	f.mailTo("orchestrator", "", "new note", "r2\n", "T-1")
+	l1 := active("cox-builder-1-t-1-1", "cox-builder-1", "T-1", "Failed")
+	l1.FailedReason = "MaxIterationsExceeded" // not an infra failure, so a new round runs after unblocking
+	f.d.Pass([]coxswain.Loop{l1})
+	if _, err := f.d.Tasks.Unblock(task.Human, "T-1"); err != nil {
+		t.Fatal(err)
+	}
+	if res := f.d.Pass([]coxswain.Loop{l1}); strings.Join(res.Dispatched, ",") != "T-1 cox-builder-1-t-1-2" {
+		t.Fatalf("round 2: %+v", res)
+	}
+	if g := f.goalOf("cox-builder-1-t-1-2"); !strings.Contains(g, "round one note") || !strings.Contains(g, "new note") {
+		t.Fatalf("a fresh round repeats round 1 and adds new:\n%s", g)
+	}
+	// A fork (changes requested, built on the delivered branch) has only the new mail.
+	const br = "aw/cox-builder-1/cox-builder-1-t-1-2-0123abcd"
+	l2 := f.deliver("cox-builder-1-t-1-2", "T-1", br)
+	f.d.Pass([]coxswain.Loop{l1, l2})
+	if _, err := f.d.Mail.Send(&mail.Message{From: "reviewer", To: []string{"cox-builder-1"}, Kind: "changes-requested", Task: "T-1",
+		Subject: "T-1: changes", Body: "Rename the flag to --y."}); err != nil {
+		t.Fatal(err)
+	}
+	f.mailTo("orchestrator", "", "fork note", "r3\n", "T-1")
+	if res := f.d.Pass([]coxswain.Loop{l1, l2}); strings.Join(res.Dispatched, ",") != "T-1 cox-builder-1-t-1-3" {
+		t.Fatalf("fork: %+v", res)
+	}
+	g := f.goalOf("cox-builder-1-t-1-3")
+	if !strings.Contains(g, "fork note") || strings.Contains(g, "round one note") || strings.Contains(g, "new note") {
+		t.Fatalf("a fork has only the new mail:\n%s", g)
+	}
+}
+
+// D156 (acceptance 9): a body is cut at 2 KiB and the whole section at 8 KiB, oldest dropped first.
+func TestFoldMailCaps(t *testing.T) {
+	f := setup(t, true)
+	f.task("Add a flag", "Make --x work.\n", "cox-builder-1")
+	// Four big messages: each body is cut at 2 KiB, and with the section cap at 8 KiB only the
+	// three newest fit; the oldest is dropped and named.
+	for _, n := range []int{0, 1, 2, 3} {
+		f.mailTo("orchestrator", "", fmt.Sprintf("big %d", n), strings.Repeat("x", 3000)+"\n", "")
+	}
+	res := f.d.Pass(nil)
+	if strings.Join(res.Dispatched, ",") != "T-1 cox-builder-1-t-1-1" {
+		t.Fatalf("pass: %+v", res)
+	}
+	g := f.goalOf("cox-builder-1-t-1-1")
+	if !strings.Contains(g, "1 older messages left out; aw mail has them.") {
+		t.Fatalf("no dropped count line:\n%s", g)
+	}
+	if !strings.Contains(g, "big 3") {
+		t.Fatalf("the newest is kept:\n%s", g)
+	}
+	if strings.Contains(g, "big 0") {
+		t.Fatalf("the oldest should be dropped at the section cap:\n%s", g)
+	}
+	// Three bodies fit at the 8 KiB cap; each is cut at 2 KiB. The task body "Make --x work." and
+	// the section header "context" each have one x of their own.
+	if c := strings.Count(g, "x"); c != 3*foldMailBodyMax+2 {
+		t.Fatalf("want three bodies cut at 2 KiB plus the header and task x (%d), got %d", 3*foldMailBodyMax+2, c)
+	}
+}
+
+// D156 (acceptance 9): a body cut at 2 KiB is cut on a rune boundary, so renderFolded keeps the
+// section valid UTF-8 even when the limit lands inside a multi-byte character.
+func TestFoldMailCapsUTF8(t *testing.T) {
+	// "€" is 3 bytes, so pad 0, 1, 2 put the 2 KiB cut at every offset inside a character. The
+	// check must be on renderFolded directly: round-tripping the section through a JSON manifest
+	// would mask a split rune, because encoding/json replaces invalid UTF-8 with U+FFFD.
+	mailMsg := &mail.Message{From: "orchestrator", Subject: "multi-byte", Date: time.Unix(1, 0)}
+	for _, pad := range []int{0, 1, 2} {
+		body := strings.Repeat("a", pad) + strings.Repeat("\u20ac", 1000)
+		mailMsg.Body = body
+		section, ids := renderFolded([]*mail.Message{mailMsg})
+		if !utf8.ValidString(section) {
+			t.Fatalf("pad %d: section is not valid UTF-8; the 2 KiB cut split a rune", pad)
+		}
+		if len(ids) != 1 {
+			t.Fatalf("pad %d: want one folded message, got %+v", pad, ids)
+		}
+		// The body is the block between the "--- … ---" header line and its trailing newline.
+		lines := strings.SplitAfter(section, "\n")
+		start := -1
+		for i, ln := range lines {
+			if strings.HasPrefix(ln, "--- ") {
+				start = i + 1
+				break
+			}
+		}
+		if start < 0 || start >= len(lines) {
+			t.Fatalf("pad %d: no body in section:\n%s", pad, section)
+		}
+		kept := strings.TrimSuffix(lines[start], "\n")
+		if len(kept) > foldMailBodyMax || len(kept) < foldMailBodyMax-3 {
+			t.Fatalf("pad %d: body cut outside the rune boundary, want in [%d, %d] bytes, got %d",
+				pad, foldMailBodyMax-3, foldMailBodyMax, len(kept))
+		}
+	}
+}
+
+// D156 (acceptance 10): closing a task marks its unread mail read and tells each sender once.
+func TestFoldMailClosedTask(t *testing.T) {
+	f := setup(t, true)
+	f.task("Add a flag", "Make --x work.\n", "cox-builder-1")
+	f.mailTo("orchestrator", "question", "T-1: is this right?", "q\n", "T-1")
+	f.mailTo("orchestrator", "question", "T-1: more?", "q2\n", "T-1")
+	f.mailTo("reviewer", "question", "T-1: review question", "q3\n", "T-1")
+	// No Loop has been created, so the mail is still unread.
+	if _, err := f.d.Tasks.Close(task.Human, "T-1", "done"); err != nil {
+		t.Fatal(err)
+	}
+	res := f.d.Pass(nil)
+	if len(res.Problems) != 0 {
+		t.Fatalf("pass: %+v", res)
+	}
+	if un := f.unread("cox-builder-1"); len(un) != 0 {
+		t.Fatalf("a closed task's unread mail is read, got %+v", un)
+	}
+	// One status per sender (the orchestrator and the reviewer), not one per message: the
+	// orchestrator sent two messages and is still told only once.
+	var or, rv int
+	for _, m := range f.inbox("orchestrator", "status") {
+		if m.From == mail.Watcher && m.Task == "T-1" {
+			or++
+		}
+	}
+	for _, m := range f.inbox("reviewer", "status") {
+		if m.From == mail.Watcher && m.Task == "T-1" {
+			rv++
+		}
+	}
+	if or != 1 || rv != 1 {
+		t.Fatalf("one status per sender even with two messages, got orchestrator=%d reviewer=%d", or, rv)
 	}
 }

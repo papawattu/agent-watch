@@ -34,6 +34,9 @@ func (fx *fixture) ready(names ...string) {
 
 func (fx *fixture) sent(name string) []string { return fx.f.Sent["aw-"+name] }
 
+// foldMail sets the watcher's fold_mail (D156) to v.
+func (fx *fixture) foldMail(v bool) { fx.w.FoldMail = &v }
+
 func (fx *fixture) inbox(box string) []*mail.Message {
 	fx.t.Helper()
 	es, err := fx.store.List(box, false)

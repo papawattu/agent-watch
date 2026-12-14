@@ -264,11 +264,13 @@ func TestRemoteDispatchReport(t *testing.T) {
 	}
 }
 
-// D144: a remote agent can't read mail, so the watcher tells the sender of a question or an
-// instruction, once. Mail its work takes in (task, changes-requested, approved) is left alone.
+// D144 (as it was before D156): with fold_mail off, a remote agent's unread mail gets one reply
+// and is then marked read, so it is answered once. Mail its work takes in (task, changes-requested,
+// approved, merged) is left alone.
 func TestRemoteMailBounced(t *testing.T) {
 	fx := setup(t, "[team]\norchestrator = 1\n[[agent]]\nname = \"cox-builder-1\"\npersona = \"builder\"\nruntime = \"coxswain\"\n"+
 		"[coxswain]\ncontext = \"kc\"\nrepo = \"http://gitea/x.git\"\ngit_remote = \"cox\"\nnamespaces = [\"aw\"]\n")
+	fx.foldMail(false) // D144 as it was
 	fx.spawn("orchestrator")
 	fx.ready("orchestrator")
 	send := func(kind, subject string) {
@@ -300,7 +302,7 @@ func TestRemoteMailBounced(t *testing.T) {
 	}
 	for _, m := range replies {
 		if m.InReplyTo == "" || m.Task != "T-64" || !strings.HasPrefix(m.Subject, "Re: ") ||
-			!strings.Contains(m.Body, "cox-builder-1 is a remote agent") || !strings.Contains(m.Body, "update T-64") {
+			!strings.Contains(m.Body, "cox-builder-1 is a remote agent") || !strings.Contains(m.Body, "won't see this message") {
 			t.Fatalf("reply: %+v", m)
 		}
 	}
@@ -317,6 +319,87 @@ func TestRemoteMailBounced(t *testing.T) {
 	}
 	if len(fx.sent("cox-builder-1")) != 0 {
 		t.Fatalf("nothing is typed for a remote agent, got %q", fx.sent("cox-builder-1"))
+	}
+}
+
+// D156: with fold_mail on (the default), a remote agent's unread message is not read: the watcher
+// replies once with the queued wording and flags it Replied, and leaves it unread to fold into the
+// agent's next Loop. The same message gets only one reply over any number of passes.
+func TestBounceQueued(t *testing.T) {
+	fx := setup(t, "[team]\norchestrator = 1\n[[agent]]\nname = \"cox-builder-1\"\npersona = \"builder\"\nruntime = \"coxswain\"\n"+
+		"[coxswain]\ncontext = \"kc\"\nrepo = \"http://gitea/x.git\"\ngit_remote = \"cox\"\nnamespaces = [\"aw\"]\n")
+	fx.spawn("orchestrator")
+	fx.ready("orchestrator")
+	_, err := fx.store.Send(&mail.Message{From: "orchestrator", To: []string{"cox-builder-1"}, Kind: "question", Task: "T-64",
+		Subject: "T-64: still waiting on the AC2 sweep?", Body: "b\n"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 3; i++ { // one reply over several passes
+		fx.clk.Add(time.Second)
+		fx.tick()
+	}
+	var replies []*mail.Message
+	for _, m := range fx.inbox("orchestrator") {
+		if m.From == mail.Watcher {
+			replies = append(replies, m)
+		}
+	}
+	if len(replies) != 1 {
+		t.Fatalf("one queued reply over 3 passes, got %d", len(replies))
+	}
+	if m := replies[0]; m.InReplyTo == "" || m.Task != "T-64" || !strings.HasPrefix(m.Subject, "Re: ") ||
+		!strings.Contains(m.Body, "cox-builder-1 is a remote agent") || !strings.Contains(m.Body, "queued") {
+		t.Fatalf("reply: %+v", m)
+	}
+	// The message is flagged Replied and left unread, so it can fold into the next Loop.
+	unread, err := fx.store.List("cox-builder-1", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(unread) != 1 || unread[0].Message.Kind != "question" || !unread[0].Replied {
+		t.Fatalf("the queued message stays unread and Replied, got %+v", unread)
+	}
+	// A new message gets its own queued reply too.
+	if _, err := fx.store.Send(&mail.Message{From: "orchestrator", To: []string{"cox-builder-1"}, Kind: "question", Task: "T-64",
+		Subject: "T-64: and this one?", Body: "b\n"}); err != nil {
+		t.Fatal(err)
+	}
+	fx.clk.Add(time.Second)
+	fx.tick()
+	var replies2 []*mail.Message
+	for _, m := range fx.inbox("orchestrator") {
+		if m.From == mail.Watcher {
+			replies2 = append(replies2, m)
+		}
+	}
+	if len(replies2) != 2 {
+		t.Fatalf("the new message gets its own reply, got %d", len(replies2))
+	}
+	if len(fx.sent("cox-builder-1")) != 0 {
+		t.Fatalf("nothing is typed for a remote agent, got %q", fx.sent("cox-builder-1"))
+	}
+	// The watcher's own mail is never answered and is read in both modes (D144); it is not
+	// queued and not flagged Replied.
+	if _, err := fx.store.Send(&mail.Message{From: mail.Watcher, To: []string{"cox-builder-1"}, Kind: "status", Task: "T-64",
+		Subject: "T-64: from the watcher", Body: "b\n"}); err != nil {
+		t.Fatal(err)
+	}
+	repliesBefore := len(fx.inbox("orchestrator")) // nothing else lands on the orchestrator
+	fx.clk.Add(time.Second)
+	fx.tick()
+	if got := len(fx.inbox("orchestrator")); got != repliesBefore {
+		t.Fatalf("a watcher message gets no reply, orchestrator inbox %d -> %d", repliesBefore, got)
+	}
+	// The watcher's own mail is read (not left unread or flagged Replied) in fold mode too.
+	unread2, err := fx.store.List("cox-builder-1", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range unread2 {
+		if e.Message.From == mail.Watcher {
+			t.Fatalf("a watcher message is read in both modes, got it unread: %+v", e.Message)
+		}
 	}
 }
 

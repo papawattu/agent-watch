@@ -60,6 +60,7 @@ func (p *project) watcher(d Deps) *watch.Watcher {
 		w.Loops, w.LoopAlerts, w.LoopPoll = cx.List, p.Config.Coxswain.Alert, p.Config.Coxswain.Poll.D
 		if p.hasRemote() {
 			disp := p.dispatcher(cx, d.Now)
+			w.FoldMail = p.Config.Coxswain.FoldMail // D156: the watcher bounces remote-agent mail per fold_mail
 			w.Remote = func(ls []coxswain.Loop) watch.RemoteResult {
 				r := disp.Pass(ls)
 				return watch.RemoteResult{Dispatched: r.Dispatched, Moved: r.Moved, Deleted: r.Deleted, Redelivered: r.Redelivered,
@@ -312,7 +313,12 @@ func (p *project) dispatcher(cx *coxswain.Client, now func() time.Time) *remote.
 	return &remote.Dispatcher{Config: p.Config, Root: p.Root, Home: p.Home, Project: p.Config.Settings.Project,
 		Tasks: p.Tasks, Mail: p.Store, ReportTo: p.holders("task.manage"), Client: cx,
 		Keep: p.Config.Coxswain.LoopRetention.D, Stall: p.Config.Coxswain.LoopStall.D,
-		MaxRestarts: p.Config.Coxswain.MaxRestarts, Now: now}
+		MaxRestarts: p.Config.Coxswain.MaxRestarts, FoldMail: p.foldMail(), Now: now}
+}
+
+// foldMail reports whether a remote agent's unread mail goes into its next Loop's goal (D156).
+func (p *project) foldMail() bool {
+	return p.Config.Coxswain == nil || p.Config.Coxswain.FoldMail == nil || *p.Config.Coxswain.FoldMail
 }
 
 // hasRemote reports whether any agent runs on coxswain.

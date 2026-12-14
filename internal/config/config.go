@@ -126,6 +126,9 @@ type Coxswain struct {
 	// MaxRestarts is how many times a Loop's agent container may restart before aw pauses the
 	// Loop and blocks its task (D130).
 	MaxRestarts int `toml:"max_restarts"`
+	// FoldMail folds a remote agent's unread mail into its next Loop's goal (D156); nil = on,
+	// false = D144 only.
+	FoldMail *bool `toml:"fold_mail"`
 }
 
 // LoopAlerts are the Loop events the watcher can mail about.
@@ -277,6 +280,10 @@ func Parse(data []byte, personas map[string]*persona.Persona) (*Config, error) {
 		}
 		if x.MaxRounds == 0 {
 			x.MaxRounds = 2
+		}
+		if x.FoldMail == nil {
+			t := true
+			x.FoldMail = &t
 		}
 	}
 	if f.UI.RefreshMS == 0 {
