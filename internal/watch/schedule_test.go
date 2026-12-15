@@ -71,3 +71,26 @@ func TestSummaryCleanupLine(t *testing.T) {
 		t.Fatalf("no line: %v", ms)
 	}
 }
+
+// D201: the summary's last line is the health job's: "Health: ok", or the checks that aren't.
+func TestSummaryHealthLine(t *testing.T) {
+	fx := setup(t, "[team]\norchestrator = 1\n")
+	fx.w.Summary = true
+	fx.w.CleanupLine = func(time.Time) string { return "Cleanup: nothing to remove" }
+	line := "Health: ok, except doctor: the aw tui (pid 1770824) runs an old binary"
+	var at []time.Time
+	fx.w.HealthLine = func(now time.Time) string { at = append(at, now); return line }
+	fx.tick()
+	fx.clk.Add(24 * time.Hour)
+	fx.tick()
+	ms := human(fx, "summary")
+	if len(ms) != 1 || !strings.HasSuffix(ms[0].Body, "\n"+line+"\n") || len(at) != 1 || !at[0].Equal(fx.clk.Now()) {
+		t.Fatalf("summary: %v\n%v", at, ms)
+	}
+	line = ""
+	fx.clk.Add(24 * time.Hour)
+	fx.tick()
+	if ms := human(fx, "summary"); len(ms) != 2 || strings.Contains(ms[1].Body, "Health") {
+		t.Fatalf("no line: %v", ms)
+	}
+}

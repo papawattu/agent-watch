@@ -98,8 +98,8 @@ aw schedule           # scheduled jobs: name, kind, every/at, last run, result, 
                       #   The summary (the built-in job "summary", which replaced the digest) mails
                       #   you, and only you: "Needs you (n)", each decision with its age and command
                       #   (see aw decisions), then the blocked tasks, the Loop work since the last
-                      #   summary (dispatched, to review, merged, reverted, failed) and yesterday's
-                      #   Loop tokens. A missed 08:00 (watcher down) sends one summary when it's back.
+                      #   summary (dispatched, to review, merged, reverted, failed), yesterday's
+                      #   Loop tokens and the health job's line (see aw health). A missed 08:00 (watcher down) sends one summary when it's back.
                       #   spec: docs/specs/scheduled-jobs.md
 aw schedule run vulncheck   # run a job now in the foreground, recorded the same way (refused while
                       #   it runs elsewhere); aw schedule run summary mails the summary so far
@@ -141,6 +141,31 @@ aw cleanup --approve [kind...]  # arms the kinds (none: every kind in the dry ru
                       #     log_keep = "30d"            # remove rotated logs older than this
                       #     [schedule.cleanup]
                       #     at = "03:00"                # or off = true
+aw health             # what has gone quietly wrong, checked now (--json; exits 1 when a check fails;
+                      #   changes nothing, mails nobody), each ok, warn or FAIL with one line:
+                      #   doctor     aw doctor's findings (stale binaries, orphaned servers, duplicate
+                      #              watchers)
+                      #   endpoints  each model endpoint the team's local agents use (pi's models.json
+                      #              baseUrl) answers GET <base>/v1/models in 5s; with cluster.toml
+                      #              [groups] metrics, its vLLM waiting requests and KV use
+                      #   coxswain   with [coxswain]: the cluster answers aw's Loop list, and git
+                      #              ls-remote --heads reaches git_remote
+                      #   disk       free on the project's filesystem and the scratch dir: under
+                      #              disk_min warns, under a fifth of it fails
+                      #   unpushed   main more than [health] unpushed commits ahead of its upstream
+                      #              warns (any unpushed commit is already the summary's push decision)
+                      #   The built-in job "health" (every 1h; on in auto mode, and with
+                      #   [schedule.health] outside it; off = true turns it off) keeps the results in
+                      #   .aw/state/health.json and gives the summary its line ("Health: ok", or
+                      #   "Health: ok, except ..."). It never acts. It mails you at once only when a
+                      #   failure blocks the team (every agent's endpoint down, the disk under a fifth
+                      #   of disk_min, the cluster unreachable while remote agents have open tasks):
+                      #   once when it starts, once when it recovers. In aw.toml:
+                      #     [health]
+                      #     disk_min = "5GB"            # the default
+                      #     unpushed = 10               # the default
+                      #     [schedule.health]
+                      #     every = "1h"                # or off = true
 aw down               # stop the team and the watcher
 aw restart [agent...] # stop and start the team or named agents; the watcher (and a TUI in its session) keeps running
 ```

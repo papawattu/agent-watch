@@ -66,20 +66,26 @@ func (p *project) cleaner(d Deps) *cleanup.Cleaner {
 	return c
 }
 
-// jobs is the scheduler with the built-in jobs that run in it: cleanup, when it's on.
+// jobs is the scheduler with the built-in jobs that run in it: cleanup and health, when they're on.
 func (p *project) jobs(d Deps) *schedule.Runner {
 	r := p.scheduler(d.Now)
+	r.Jobs, r.Builtins = slices.Clone(r.Jobs), map[string]func(io.Writer) error{}
+	if p.healthOn() { // D201: its own mail is the alert, so a failed run is only recorded
+		r.Jobs = append(r.Jobs, config.ScheduleJob{Name: "health", Every: config.Duration{D: p.Config.Schedule.HealthEvery()},
+			Timeout: config.Duration{D: 10 * time.Minute}, OnFail: "summary"})
+		r.Builtins["health"] = func(w io.Writer) error { return p.healthJob(d, w) }
+	}
 	if p.cleanupOn() {
-		r.Jobs = append(slices.Clone(r.Jobs), config.ScheduleJob{Name: "cleanup", At: p.Config.Schedule.CleanupTime(),
+		r.Jobs = append(r.Jobs, config.ScheduleJob{Name: "cleanup", At: p.Config.Schedule.CleanupTime(),
 			Timeout: config.Duration{D: 30 * time.Minute}, OnFail: "mail"})
-		r.Builtins = map[string]func(io.Writer) error{"cleanup": func(w io.Writer) error {
+		r.Builtins["cleanup"] = func(w io.Writer) error {
 			rep, err := p.cleaner(d).Run(filepath.Join(p.Home, "state"), false)
 			if err != nil {
 				return err
 			}
 			fmt.Fprint(w, cleanup.Format(rep))
 			return nil
-		}}
+		}
 	}
 	return r
 }

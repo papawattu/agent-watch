@@ -27,7 +27,13 @@ type Schedule struct {
 	Cleanup    bool
 	CleanupAt  string
 	CleanupOff bool
-	Jobs       []ScheduleJob // command jobs, sorted by name
+	// Health is set by [schedule.health]: the built-in health job (D201) runs even outside auto
+	// mode, every HealthPeriod ("" = 1h), unless HealthOff (off = true), which turns it off in
+	// auto mode too.
+	Health       bool
+	HealthPeriod Duration
+	HealthOff    bool
+	Jobs         []ScheduleJob // command jobs, sorted by name
 }
 
 // ScheduleJob is one [schedule.<name>] command job.
@@ -56,9 +62,17 @@ func (s Schedule) CleanupTime() string {
 	return s.CleanupAt
 }
 
+// HealthEvery is how often the health job runs: every in [schedule.health], default 1h.
+func (s Schedule) HealthEvery() time.Duration {
+	if s.HealthPeriod.D == 0 {
+		return time.Hour
+	}
+	return s.HealthPeriod.D
+}
+
 // FutureBuiltins are the spec's built-in jobs that aren't built yet: a table with one of these
 // names and no run is an error that says so.
-var FutureBuiltins = []string{"groom", "lessons", "health", "trim", "tune", "scale", "mail"}
+var FutureBuiltins = []string{"groom", "lessons", "trim", "tune", "scale", "mail"}
 
 var (
 	jobName = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]*$`)
@@ -114,6 +128,23 @@ func parseSchedule(md toml.MetaData, raw map[string]toml.Primitive) (Schedule, e
 				return s, fmt.Errorf("schedule.cleanup: at must be HH:MM (24-hour, local), got %q", cj.At)
 			}
 			s.Cleanup, s.CleanupAt, s.CleanupOff = true, cj.At, cj.Off
+			continue
+		}
+		if name == "health" { // D201: built in; its thresholds are in [health]
+			var hj struct {
+				ScheduleJob
+				Off bool `toml:"off"`
+			}
+			if err := md.PrimitiveDecode(prim, &hj); err != nil {
+				return s, fmt.Errorf("schedule.health: %w", err)
+			}
+			if hj.At != "" || hj.Run != "" || hj.Timeout.D != 0 || hj.OnFail != "" {
+				return s, fmt.Errorf("schedule.health: the built-in health job takes only every (default 1h) or off = true; its thresholds are in [health]")
+			}
+			if hj.Every.D < 0 {
+				return s, fmt.Errorf("schedule.health: every must be positive")
+			}
+			s.Health, s.HealthPeriod, s.HealthOff = true, hj.Every, hj.Off
 			continue
 		}
 		j := ScheduleJob{Name: name}

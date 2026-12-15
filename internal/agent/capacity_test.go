@@ -185,3 +185,27 @@ func TestPoolResolveRunning(t *testing.T) {
 		t.Fatalf("resolve b-3: %+v %v", e, err)
 	}
 }
+
+// D201: the endpoint each local agent uses, running or not, with its base URL for the health
+// check; Claude Code's (anthropic) has none.
+func TestUses(t *testing.T) {
+	m, _ := capSetup(t, "[team]\nsix = 1\noff = 1\ncc = 1\n", map[string]string{"six": pooled("vllm-pi6/m"), "off": pooled("vllm/m"),
+		"cc": "harnesses:\n  - runtime: claude-code\n    model: claude-opus-5-5\n"})
+	if err := m.Spawn("six"); err != nil {
+		t.Fatal(err)
+	}
+	got, err := m.Uses()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]Use{"six": {Endpoint: "vllm-pi6", URL: "http://192.168.1.36:8000/v1"}, "off": {Endpoint: "vllm", URL: "http://192.168.1.20:8000/v1"},
+		"cc": {Endpoint: "anthropic"}}
+	if len(got) != len(want) {
+		t.Fatalf("uses: %+v", got)
+	}
+	for n, u := range want {
+		if got[n] != u {
+			t.Errorf("%s: %+v, want %+v", n, got[n], u)
+		}
+	}
+}

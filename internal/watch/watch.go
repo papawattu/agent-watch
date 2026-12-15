@@ -124,6 +124,9 @@ type Watcher struct {
 	// CleanupLine is the cleanup job's totals since a time, for the summary ("" = nothing to
 	// say); nil = cleanup is off (D200).
 	CleanupLine func(since time.Time) string
+	// HealthLine is the health job's last run as the summary's last line ("" = nothing to say);
+	// nil = health is off (D201).
+	HealthLine func(now time.Time) string
 	// Schedule runs [schedule]'s command jobs in the background (D192), and records the summary's
 	// runs as the built-in job "summary"; nil = none.
 	Schedule *schedule.Runner
@@ -596,6 +599,11 @@ func (w *Watcher) sendSummary(d *dayLog, tasks []*task.Task, since, now, tokensD
 		noon := time.Date(n.Year(), n.Month(), n.Day(), 12, 0, 0, 0, time.Local)
 		if tok, err := w.DayTokens(noon); err == nil {
 			fmt.Fprintf(&b, "Loop tokens %s: %s\n", noon.Format("2006-01-02"), capacity.Tokens(tok))
+		}
+	}
+	if w.HealthLine != nil { // D201
+		if l := w.HealthLine(now); l != "" {
+			b.WriteString(l + "\n")
 		}
 	}
 	_, err := w.Store.Send(&mail.Message{From: mail.Watcher, To: []string{mail.Human}, Kind: "status",

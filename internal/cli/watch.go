@@ -86,7 +86,10 @@ func (p *project) watcher(d Deps) *watch.Watcher {
 		state := filepath.Join(p.Home, "state")
 		w.CleanupLine = func(since time.Time) string { return cleanup.Line(state, since) }
 	}
-	if len(p.Config.Schedule.Jobs) > 0 || w.Summary || p.cleanupOn() { // D192; D200: cleanup is built in
+	if p.healthOn() && w.Summary { // D201: the health job's last run in the summary
+		w.HealthLine = p.healthLine
+	}
+	if len(p.Config.Schedule.Jobs) > 0 || w.Summary || p.cleanupOn() || p.healthOn() { // D192; D200, D201: built-in jobs
 		w.Schedule = p.jobs(d)
 	}
 	if line := p.Config.Auto.AfterAccept; line != "" { // D176

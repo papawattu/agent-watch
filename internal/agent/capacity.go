@@ -55,6 +55,41 @@ func (m *Manager) Endpoints() (map[string]Endpoint, error) {
 	return out, nil
 }
 
+// Use is the endpoint an agent's harness sends its requests to, and that endpoint's base URL
+// from pi's models.json ("" for Claude Code's, or a provider pi knows by itself) (D201).
+type Use struct {
+	Endpoint string
+	URL      string
+}
+
+// Uses is each local agent's endpoint, running or not: the harness it runs on, else the one it
+// would start on. An agent whose harness can't be resolved is left out.
+func (m *Manager) Uses() (map[string]Use, error) {
+	urls, err := m.piURLs()
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]Use{}
+	for _, a := range m.Config.Agents {
+		if a.Remote() {
+			continue
+		}
+		e, err := m.Effective(a.Name)
+		if err != nil {
+			continue
+		}
+		u := Use{Endpoint: endpointOf(e.Runtime, e.Model)}
+		if u.Endpoint == "" {
+			continue
+		}
+		if e.Runtime == "pi" {
+			u.URL = urls[u.Endpoint]
+		}
+		out[a.Name] = u
+	}
+	return out, nil
+}
+
 // endpointOf is the endpoint a harness sends its requests to: pi's provider, or anthropic for
 // Claude Code.
 func endpointOf(runtime, model string) string {

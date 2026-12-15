@@ -142,6 +142,7 @@ type Config struct {
 	Auto     Auto     // [auto]: what aw does by itself with remote Loops (auto-loops)
 	Schedule Schedule // [schedule]: jobs the watcher runs on a timer (D192)
 	Cleanup  Cleanup  // [cleanup]: the cleanup job's settings (D200)
+	Health   Health   // [health]: the health job's thresholds (D201)
 	Coxswain *Coxswain
 	Run      *Run
 	UI       UI
@@ -186,6 +187,7 @@ type file struct {
 	Auto           Auto                      `toml:"auto"`
 	Schedule       map[string]toml.Primitive `toml:"schedule"`
 	Cleanup        Cleanup                   `toml:"cleanup"`
+	Health         Health                    `toml:"health"`
 }
 
 // Auto is [auto] in aw.toml (docs/specs/auto-loops.md).
@@ -495,8 +497,11 @@ func Parse(data []byte, personas map[string]*persona.Persona) (*Config, error) {
 	if err != nil {
 		return nil, err
 	}
-	cleanupDefaults(&f.Cleanup) // D200
-	c := &Config{Auto: f.Auto, Schedule: sched, Cleanup: f.Cleanup, Settings: f.Settings, Prices: f.Prices, ContextWindows: f.ContextWindows, UI: f.UI, Coxswain: f.Coxswain,
+	cleanupDefaults(&f.Cleanup)                       // D200
+	if err := healthDefaults(&f.Health); err != nil { // D201
+		return nil, err
+	}
+	c := &Config{Auto: f.Auto, Schedule: sched, Cleanup: f.Cleanup, Health: f.Health, Settings: f.Settings, Prices: f.Prices, ContextWindows: f.ContextWindows, UI: f.UI, Coxswain: f.Coxswain,
 		Endpoints: f.Endpoints, Pools: f.Pools, Run: run}
 	for _, a := range agents {
 		c.Agents = append(c.Agents, *a)

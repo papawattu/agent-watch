@@ -81,6 +81,18 @@ func scheduleRows(p *project, now time.Time) ([]ScheduleRow, error) {
 		}
 		rows = append(rows, row)
 	}
+	if p.healthOn() { // D201
+		every := p.Config.Schedule.HealthEvery()
+		row := ScheduleRow{Job: "health", Kind: "built-in", When: "every " + shortDuration(every)}
+		rec := st.Jobs["health"]
+		if rec != nil {
+			row.Last, row.Result = rec.Start, rec.Result
+		}
+		if rec == nil || rec.Result != schedule.Running {
+			row.Next = schedule.Next(config.ScheduleJob{Name: "health", Every: config.Duration{D: every}}, rec, now)
+		}
+		rows = append(rows, row)
+	}
 	for _, j := range p.Config.Schedule.Jobs {
 		row := ScheduleRow{Job: j.Name, Kind: "command", When: "at " + j.At}
 		if j.Every.D > 0 {
@@ -96,6 +108,18 @@ func scheduleRows(p *project, now time.Time) ([]ScheduleRow, error) {
 		rows = append(rows, row)
 	}
 	return rows, nil
+}
+
+// shortDuration is a duration without its zero parts: 1h, 30m, 1h30m.
+func shortDuration(d time.Duration) string {
+	s := d.String()
+	if strings.HasSuffix(s, "m0s") {
+		s = strings.TrimSuffix(s, "0s")
+	}
+	if strings.HasSuffix(s, "h0m") {
+		s = strings.TrimSuffix(s, "0m")
+	}
+	return s
 }
 
 func scheduleCmd(d Deps) *cobra.Command {
