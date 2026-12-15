@@ -290,9 +290,16 @@ func taskAmendCmd(d Deps) *cobra.Command {
 }
 
 func taskCloseCmd(d Deps) *cobra.Command {
-	var note string
-	c := managed(d, "close <id>", "Close a task without finishing it (task.manage)",
+	var note, dupOf string
+	c := managed(d, "close <id>", "Close a task without finishing it (task.manage); only the human closes a task the human created",
 		func(p *project, me string, args []string) (string, error) {
+			if dupOf != "" { // D202
+				t, err := p.Tasks.CloseDuplicate(me, args[0], dupOf, note)
+				if err != nil {
+					return "", err
+				}
+				return fmt.Sprintf("%s is closed as a duplicate of %s", t.ID, dupOf), nil
+			}
 			t, err := p.Tasks.Close(me, args[0], note)
 			if err != nil {
 				return "", err
@@ -300,6 +307,7 @@ func taskCloseCmd(d Deps) *cobra.Command {
 			return fmt.Sprintf("%s is closed", t.ID), nil
 		})
 	c.Flags().StringVarP(&note, "message", "m", "", "why")
+	c.Flags().StringVar(&dupOf, "duplicate-of", "", "close it as a duplicate of this open task (T-n)")
 	return c
 }
 

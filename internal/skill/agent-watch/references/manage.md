@@ -5,6 +5,7 @@ aw task new -s "Login form" -m "What, and numbered acceptance criteria." [--spec
 aw task assign T-n builder-1 --reviewer reviewer    # also mails the owner
 aw task block T-n -m "why"                          # and aw task unblock T-n
 aw task close T-n -m "why"                          # stop it without finishing it
+aw task close T-n --duplicate-of T-m                # close it as a duplicate of open T-m
 aw task amend T-n -m "what changes"                 # add to its description; mails a local owner
 ```
 
@@ -22,6 +23,8 @@ Change a task with `aw task amend`, not by mail. The description is what its bui
 - `aw check`: files changed outside a persona's `writes`.
 - The watcher mails you (`--kind status`) when a task stays still for an hour, or an agent ignored its reminders about one. Reassign, unblock or ask.
 - New tasks, `qa-failed` and `blocked` are your move.
+- A `--kind groom` mail from the watcher lists what aw found on the board (unassigned, long blocked, stale, qa-failed with no bug, bugs of finished tasks, duplicate titles), each with a command. Settle what you can. What's still open a day later goes to the human.
+- You may close a task you or another agent created. Only the human closes a task the human created: aw refuses it, so propose it (`aw mail send human --task T-n -s "Close T-n?" -m "why"`).
 
 ## Loop plans (with the loop.approve capability)
 A remote builder's Loop writes a plan and waits for approval. The watcher mails you when one is waiting.

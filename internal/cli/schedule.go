@@ -93,6 +93,18 @@ func scheduleRows(p *project, now time.Time) ([]ScheduleRow, error) {
 		}
 		rows = append(rows, row)
 	}
+	if p.groomOn() { // D202
+		every := p.Config.Schedule.GroomEvery()
+		row := ScheduleRow{Job: "groom", Kind: "built-in", When: "every " + shortDuration(every)}
+		rec := st.Jobs["groom"]
+		if rec != nil {
+			row.Last, row.Result = rec.Start, rec.Result
+		}
+		if rec == nil || rec.Result != schedule.Running {
+			row.Next = schedule.Next(config.ScheduleJob{Name: "groom", Every: config.Duration{D: every}}, rec, now)
+		}
+		rows = append(rows, row)
+	}
 	for _, j := range p.Config.Schedule.Jobs {
 		row := ScheduleRow{Job: j.Name, Kind: "command", When: "at " + j.At}
 		if j.Every.D > 0 {

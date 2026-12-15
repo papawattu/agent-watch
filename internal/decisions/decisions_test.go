@@ -167,6 +167,31 @@ func TestAge(t *testing.T) {
 // D200: the cleanup job's decisions (a dry run to approve, what only the human may remove) join
 // the list after the plans and before the PRs, keep their first-seen time, and go when cleanup
 // no longer lists them. A cleanup state that can't be read is a note.
+// D202: groom's decisions (findings the orchestrator didn't settle) join after cleanup's.
+func TestGroomDecisions(t *testing.T) {
+	dir := t.TempDir()
+	now := time.Date(2026, 12, 15, 8, 0, 0, 0, time.UTC)
+	since := now.Add(-30 * time.Hour)
+	s := Sources{StateDir: dir, Branch: "main", Git: fakeGit{}.run,
+		Cleanup: func() ([]Decision, error) {
+			return []Decision{{Kind: Cleanup, Key: "cleanup:arm", Text: "first run", Command: "aw cleanup --approve"}}, nil
+		},
+		Groom: func() ([]Decision, error) {
+			return []Decision{{Kind: Groom, Key: "groom:blocked:T-4", Text: "T-4 blocked for 30h", Command: "aw task unblock T-4", Since: since}}, nil
+		}}
+	l, err := s.Current(now)
+	if err != nil || keys(l.Decisions) != "cleanup:arm groom:blocked:T-4" || !l.Decisions[1].Since.Equal(since) {
+		t.Fatalf("groom: %v %+v", err, l.Decisions)
+	}
+	if out := Format(l, now); !strings.Contains(out, "groom    30h  T-4 blocked for 30h") {
+		t.Fatalf("format:\n%s", out)
+	}
+	s.Groom = func() ([]Decision, error) { return nil, errors.New("groom.json: bad") }
+	if l, _ := s.Current(now); len(l.Notes) != 1 || !strings.Contains(l.Notes[0], "groom not checked") {
+		t.Fatalf("notes: %v", l.Notes)
+	}
+}
+
 func TestCleanupDecisions(t *testing.T) {
 	dir := t.TempDir()
 	now := time.Date(2026, 12, 15, 8, 0, 0, 0, time.UTC)

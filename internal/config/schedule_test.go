@@ -56,7 +56,7 @@ at = "07:30"
 		{"[schedule.x]\nrun = \"true\"\n", "schedule.x: needs exactly one of every or at"},
 		{"[schedule.x]\nevery = \"1h\"\nat = \"03:00\"\nrun = \"true\"\n", "schedule.x: needs exactly one of every or at"},
 		{"[schedule.x]\nevery = \"1h\"\n", "schedule.x: run is required"},
-		{"[schedule.groom]\nevery = \"24h\"\n", "built-in groom job isn't built yet"},
+		{"[schedule.lessons]\nevery = \"24h\"\n", "built-in lessons job isn't built yet"},
 		{"[schedule.cleanup]\nrun = \"true\"\nevery = \"24h\"\n", "schedule.cleanup: the built-in cleanup job takes only at"},
 		{"[schedule.cleanup]\nat = \"3am\"\n", "schedule.cleanup: at must be HH:MM"},
 		{"[schedule.x]\nat = \"25:00\"\nrun = \"true\"\n", "at must be HH:MM"},

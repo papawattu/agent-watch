@@ -759,14 +759,72 @@ func (b *Board) Amend(by, id, text string) (*Task, error) {
 	}, nil)
 }
 
-// Close ends an open task without finishing it.
+// Creator is who made the task: its first history entry's author ("human", an agent, or the
+// watcher).
+func (t *Task) Creator() string {
+	if len(t.History) == 0 {
+		return ""
+	}
+	return t.History[0].By
+}
+
+// mayClose is the close rule (D202, scheduled-jobs Open question 5): only the human closes a task
+// the human created. An agent (the orchestrator, with task.manage, which the CLI checks) may close
+// one it or another agent or aw created, and any of those as a duplicate; a task the human made
+// it can only propose for closing.
+func mayClose(t *Task, by string) error {
+	if by != Human && t.Creator() == Human {
+		return fmt.Errorf("it was created by the human, so only the human can close it: propose it instead "+
+			"(aw mail send human --task %s -s \"Close %s?\" -m \"why\")", t.ID, t.ID)
+	}
+	return nil
+}
+
+// Close ends an open task without finishing it. A task the human created is closed only by the
+// human (D202).
 func (b *Board) Close(by, id, note string) (*Task, error) {
 	return b.update(id, func(t *Task) error {
 		if err := open(t); err != nil {
 			return err
 		}
+		if err := mayClose(t, by); err != nil {
+			return err
+		}
 		t.BlockedFrom = ""
 		b.record(t, by, Closed, strings.TrimSpace("close "+note))
+		return nil
+	}, nil)
+}
+
+// CloseDuplicate closes task id as a duplicate of task of, which must exist and be open (D202).
+// The history notes "close: duplicate of T-y", then note if any. Close's rule applies.
+func (b *Board) CloseDuplicate(by, id, of, note string) (*Task, error) {
+	if err := ValidID(of); err != nil {
+		return nil, err
+	}
+	if of == id {
+		return nil, fmt.Errorf("%s can't be a duplicate of itself", id)
+	}
+	return b.update(id, func(t *Task) error {
+		if err := open(t); err != nil {
+			return err
+		}
+		if err := mayClose(t, by); err != nil {
+			return err
+		}
+		other, err := b.read(of)
+		if err != nil {
+			return err
+		}
+		if !other.Open() {
+			return fmt.Errorf("%s is %s: a duplicate is closed in favour of an open task", of, other.State)
+		}
+		msg := "close: duplicate of " + of
+		if note = strings.TrimSpace(note); note != "" {
+			msg += ": " + note
+		}
+		t.BlockedFrom = ""
+		b.record(t, by, Closed, msg)
 		return nil
 	}, nil)
 }

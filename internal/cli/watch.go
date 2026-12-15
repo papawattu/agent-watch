@@ -89,7 +89,7 @@ func (p *project) watcher(d Deps) *watch.Watcher {
 	if p.healthOn() && w.Summary { // D201: the health job's last run in the summary
 		w.HealthLine = p.healthLine
 	}
-	if len(p.Config.Schedule.Jobs) > 0 || w.Summary || p.cleanupOn() || p.healthOn() { // D192; D200, D201: built-in jobs
+	if len(p.Config.Schedule.Jobs) > 0 || w.Summary || p.cleanupOn() || p.healthOn() || p.groomOn() { // D192; D200, D201, D202: built-in jobs
 		w.Schedule = p.jobs(d)
 	}
 	if line := p.Config.Auto.AfterAccept; line != "" { // D176

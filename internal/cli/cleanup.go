@@ -75,6 +75,11 @@ func (p *project) jobs(d Deps) *schedule.Runner {
 			Timeout: config.Duration{D: 10 * time.Minute}, OnFail: "summary"})
 		r.Builtins["health"] = func(w io.Writer) error { return p.healthJob(d, w) }
 	}
+	if p.groomOn() { // D202: its findings and its mail are the run's output
+		r.Jobs = append(r.Jobs, config.ScheduleJob{Name: "groom", Every: config.Duration{D: p.Config.Schedule.GroomEvery()},
+			Timeout: config.Duration{D: 10 * time.Minute}, OnFail: "summary"})
+		r.Builtins["groom"] = func(w io.Writer) error { return p.groomJob(d, w) }
+	}
 	if p.cleanupOn() {
 		r.Jobs = append(r.Jobs, config.ScheduleJob{Name: "cleanup", At: p.Config.Schedule.CleanupTime(),
 			Timeout: config.Duration{D: 30 * time.Minute}, OnFail: "mail"})

@@ -939,3 +939,54 @@ func TestWatcherMayAccept(t *testing.T) {
 		t.Fatal("the watcher only passes")
 	}
 }
+
+// D202 (scheduled-jobs S2, Open question 5): an agent may close a task it (or another agent, or
+// aw) created, and close any task as a duplicate of an open one; a task the human created is
+// closed only by the human, and an agent is told to propose it instead.
+func TestCloseHumanCreatedAndDuplicate(t *testing.T) {
+	b := newBoard(t)
+	mine := mustNew(t, b, "mine")
+	theirs, err := b.New(Human, Task{Title: "the human's"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	keep := mustNew(t, b, "keep")
+
+	_, err = b.Close("orchestrator", theirs.ID, "stale")
+	wantErr(t, err, "created by the human", "propose", "aw mail send human")
+	if state(t, b, theirs.ID) != New {
+		t.Fatal("a refused close changed the task")
+	}
+	_, err = b.CloseDuplicate("orchestrator", theirs.ID, keep.ID, "")
+	wantErr(t, err, "created by the human", "propose")
+	if got, err := b.Close("orchestrator", mine.ID, "not needed"); err != nil || got.State != Closed {
+		t.Fatalf("an agent closing its own task: %+v %v", got, err)
+	}
+
+	// --duplicate-of: the other task must exist, be open and be another task.
+	dup := mustNew(t, b, "dup")
+	_, err = b.CloseDuplicate("orchestrator", dup.ID, "T-99", "")
+	wantErr(t, err, "T-99", "not found")
+	_, err = b.CloseDuplicate("orchestrator", dup.ID, mine.ID, "")
+	wantErr(t, err, mine.ID, "closed")
+	_, err = b.CloseDuplicate("orchestrator", dup.ID, dup.ID, "")
+	wantErr(t, err, "itself")
+	_, err = b.CloseDuplicate("orchestrator", dup.ID, "x", "")
+	wantErr(t, err, "T-<n>")
+	if state(t, b, dup.ID) != New {
+		t.Fatal("a refused duplicate close changed the task")
+	}
+	got, err := b.CloseDuplicate("orchestrator", dup.ID, keep.ID, "same words")
+	if err != nil || got.State != Closed || got.History[len(got.History)-1].Note != "close: duplicate of "+keep.ID+": same words" {
+		t.Fatalf("duplicate: %+v %v", got, err)
+	}
+	// A task an agent created, closed as a duplicate of the human's: fine.
+	dup2 := mustNew(t, b, "dup2")
+	if _, err := b.CloseDuplicate("orchestrator", dup2.ID, theirs.ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	// The human may close their own.
+	if got, err := b.Close(Human, theirs.ID, "done with"); err != nil || got.State != Closed || got.Creator() != Human {
+		t.Fatalf("the human closing theirs: %+v %v", got, err)
+	}
+}

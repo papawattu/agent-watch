@@ -85,7 +85,8 @@ aw schedule           # scheduled jobs: name, kind, every/at, last run, result, 
                       #   line per run). A missed run (watcher down) runs once; a run cut off by a
                       #   restart is "interrupted" and runs again when due. In aw.toml:
                       #     [schedule]
-                      #     quiet = "22:00-07:00"       # for LLM jobs, later; command jobs ignore it
+                      #     quiet = "22:00-07:00"       # groom's mail waits outside these (local);
+                      #                                 #   command jobs ignore it
                       #     [schedule.vulncheck]        # any name: a command job
                       #     every = "168h"              # or at = "03:00" (local, daily); exactly one
                       #     run = "govulncheck ./..."
@@ -166,6 +167,34 @@ aw health             # what has gone quietly wrong, checked now (--json; exits 
                       #     unpushed = 10               # the default
                       #     [schedule.health]
                       #     every = "1h"                # or off = true
+aw groom              # what on the task board needs deciding, found now (--json; changes nothing,
+                      #   mails nobody), each with the command that might settle it:
+                      #   unassigned  new with no owner for over [groom] unassigned (2h)
+                      #   blocked     blocked over [groom] blocked (24h), with the block note
+                      #   qa-failed   failed QA with no open bug
+                      #   bug         an open bug whose task is closed, accepted or rejected
+                      #   stale       open with no history entry for over [groom] stale (7d)
+                      #   duplicate   open tasks whose titles have the same set of words (order, case,
+                      #               punctuation and a leading "P1:".."P4:" or "T12 follow-up:" ignored);
+                      #               the oldest the human created is kept, else the oldest
+                      #   A task waiting (aw task wait) isn't unassigned or blocked here. The built-in
+                      #   job "groom" (every 6h; on in auto mode, and with [schedule.groom] outside it;
+                      #   off = true turns it off) mails the orchestrator (task.manage holders) one
+                      #   --kind groom mail per run, at Normal priority and outside [schedule] quiet,
+                      #   with the findings not mailed before; .aw/state/groom.json keeps them with
+                      #   first-seen and mailed times. One still open [groom] escalate after its mail
+                      #   is your decision (aw decisions, the summary); with no task.manage holder,
+                      #   every finding is. In aw.toml:
+                      #     [groom]
+                      #     unassigned = "2h"           # the defaults; Go durations or days ("7d")
+                      #     blocked = "24h"
+                      #     stale = "7d"
+                      #     escalate = "24h"
+                      #     [schedule.groom]
+                      #     every = "6h"                # or off = true
+aw task close T-4 --duplicate-of T-3   # close a task as a duplicate of an open one (task.manage).
+                      #   An agent may close a task it or another agent created; only you close a
+                      #   task you created: an agent is refused and told to propose it to you
 aw down               # stop the team and the watcher
 aw restart [agent...] # stop and start the team or named agents; the watcher (and a TUI in its session) keeps running
 ```

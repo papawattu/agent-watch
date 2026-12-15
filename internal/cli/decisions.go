@@ -26,6 +26,9 @@ func (p *project) decide(d Deps) *decisions.Sources {
 	}
 	s := &decisions.Sources{StateDir: filepath.Join(p.Home, "state"), Branch: p.Config.Settings.IntegrationBranch, Git: git, Tasks: p.Tasks.List,
 		Cleanup: p.cleanupDecisions} // D200
+	if p.groomOn() { // D202
+		s.Groom = p.groomDecisions(d)
+	}
 	if url, err := git("remote", "get-url", "origin"); err == nil && strings.Contains(url, "github.com") {
 		s.GH = func(args ...string) (string, error) { return d.gh(p.Root, args) }
 	}

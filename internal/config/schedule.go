@@ -13,8 +13,8 @@ import (
 // Schedule is [schedule] in aw.toml: jobs the watcher runs on a timer (D192,
 // docs/specs/scheduled-jobs.md). Absent = no jobs.
 type Schedule struct {
-	// Quiet is "HH:MM-HH:MM" local: jobs that use an LLM wait outside it (none yet; command jobs
-	// ignore it).
+	// Quiet is "HH:MM-HH:MM" local: jobs that use an LLM wait outside it (groom's mail, D202;
+	// command jobs ignore it). See InQuiet.
 	Quiet string
 	// Summary is set by [schedule.summary] (or [schedule.digest], its old name): the daily
 	// summary to the human (D198, replacing D177's digest) is sent even outside auto mode. In
@@ -33,7 +33,13 @@ type Schedule struct {
 	Health       bool
 	HealthPeriod Duration
 	HealthOff    bool
-	Jobs         []ScheduleJob // command jobs, sorted by name
+	// Groom is set by [schedule.groom]: the built-in groom job (D202) runs even outside auto
+	// mode, every GroomPeriod ("" = 6h), unless GroomOff (off = true), which turns it off in auto
+	// mode too.
+	Groom       bool
+	GroomPeriod Duration
+	GroomOff    bool
+	Jobs        []ScheduleJob // command jobs, sorted by name
 }
 
 // ScheduleJob is one [schedule.<name>] command job.
@@ -70,9 +76,34 @@ func (s Schedule) HealthEvery() time.Duration {
 	return s.HealthPeriod.D
 }
 
+// GroomEvery is how often the groom job runs: every in [schedule.groom], default 6h.
+func (s Schedule) GroomEvery() time.Duration {
+	if s.GroomPeriod.D == 0 {
+		return 6 * time.Hour
+	}
+	return s.GroomPeriod.D
+}
+
+// InQuiet reports whether t is in the quiet hours (local time, from inclusive, to exclusive; a
+// range may span midnight), when LLM work waits (D202). No quiet hours: never.
+func (s Schedule) InQuiet(t time.Time) bool {
+	from, to, ok := cutRange(s.Quiet)
+	fh, fm, ok1 := ParseClock(from)
+	th, tm, ok2 := ParseClock(to)
+	if !ok || !ok1 || !ok2 {
+		return false
+	}
+	l := t.Local()
+	now, start, end := l.Hour()*60+l.Minute(), fh*60+fm, th*60+tm
+	if start <= end {
+		return now >= start && now < end
+	}
+	return now >= start || now < end
+}
+
 // FutureBuiltins are the spec's built-in jobs that aren't built yet: a table with one of these
 // names and no run is an error that says so.
-var FutureBuiltins = []string{"groom", "lessons", "trim", "tune", "scale", "mail"}
+var FutureBuiltins = []string{"lessons", "trim", "tune", "scale", "mail"}
 
 var (
 	jobName = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]*$`)
@@ -145,6 +176,20 @@ func parseSchedule(md toml.MetaData, raw map[string]toml.Primitive) (Schedule, e
 				return s, fmt.Errorf("schedule.health: every must be positive")
 			}
 			s.Health, s.HealthPeriod, s.HealthOff = true, hj.Every, hj.Off
+			continue
+		}
+		if name == "groom" { // D202: built in; its thresholds are in [groom]
+			var gj struct {
+				ScheduleJob
+				Off bool `toml:"off"`
+			}
+			if err := md.PrimitiveDecode(prim, &gj); err != nil {
+				return s, fmt.Errorf("schedule.groom: %w", err)
+			}
+			if gj.At != "" || gj.Run != "" || gj.Timeout.D != 0 || gj.OnFail != "" {
+				return s, fmt.Errorf("schedule.groom: the built-in groom job takes only every (default 6h) or off = true; its thresholds are in [groom]")
+			}
+			s.Groom, s.GroomPeriod, s.GroomOff = true, gj.Every, gj.Off
 			continue
 		}
 		j := ScheduleJob{Name: name}
