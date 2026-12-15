@@ -431,7 +431,7 @@ func (d Deps) rulesAllow(client func() (*coxswain.Client, error), ref string) er
 	}
 	var reason string
 	for try := 1; ; try++ { // D160: the plan is read by the same peek pod, which may be pending
-		if reason, err = p.checkPlan(cx, coxswain.Loop{Namespace: ns, Name: name}); err == nil || !strings.Contains(err.Error(), peekPending) || try == peekTries {
+		if reason, _, err = p.checkPlan(cx, coxswain.Loop{Namespace: ns, Name: name}); err == nil || !strings.Contains(err.Error(), peekPending) || try == peekTries {
 			break
 		}
 		sleep(peekInterval)
@@ -446,17 +446,17 @@ func (d Deps) rulesAllow(client func() (*coxswain.Client, error), ref string) er
 }
 
 // checkPlan reads a Loop's plan and returns the first of aw's rules it breaks, or "" (D170).
-func (p *project) checkPlan(cx *coxswain.Client, l coxswain.Loop) (string, error) {
+func (p *project) checkPlan(cx *coxswain.Client, l coxswain.Loop) (stop, note string, err error) {
 	out, err := cx.Cox(l.Namespace, "plan", l.Name)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	a := p.Config.Auto
 	r := auto.Rules{Protect: a.Protect, MaxPlanBytes: a.MaxPlanBytes, TokensPerDay: p.Cluster.Loops.TokensPerDay}
 	if r.TokensPerDay > 0 && p.stateDir != "" {
 		if r.Spent, err = capacity.SpentToday(filepath.Join(p.stateDir, "loop-tokens.json"), time.Now()); err != nil {
-			return "", err
+			return "", "", err
 		}
 	}
-	return r.Check(string(out)), nil
+	return r.Check(string(out)), r.Mentions(string(out)), nil
 }

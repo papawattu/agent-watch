@@ -566,14 +566,14 @@ func TestAutoApproveRouting(t *testing.T) {
 	fx.w.Loops, fx.w.LoopAlerts = c.list, []string{"approval"}
 	fx.w.Approve, fx.w.ApproveWait = "orchestrator", 30*time.Minute
 	peekErr := errors.New("plan peek pod did not run (phase=Pending)")
-	fx.w.CheckPlan = func(l coxswain.Loop) (string, error) {
+	fx.w.CheckPlan = func(l coxswain.Loop) (string, string, error) {
 		if peekErr != nil {
-			return "", peekErr
+			return "", "", peekErr
 		}
 		if l.Name == "bad" {
-			return `the plan mentions protected path "PLAN.md"`, nil
+			return "the plan is 9000 bytes, over max_plan_bytes (8192)", "", nil
 		}
-		return "", nil
+		return "", `It mentions protected path ".github/workflows/ci.yml"`, nil
 	}
 	count := func(box, subject string) int {
 		n := 0
@@ -601,8 +601,11 @@ func TestAutoApproveRouting(t *testing.T) {
 	if count("orchestrator", "loop bad") != 0 || count("human", "loop bad: plan stopped by a rule") != 1 {
 		t.Fatalf("a stopped plan goes to the human only")
 	}
-	if ms := human(fx, "loop bad"); !strings.Contains(ms[0].Body, "PLAN.md") {
+	if ms := human(fx, "loop bad"); !strings.Contains(ms[0].Body, "max_plan_bytes") {
 		t.Fatalf("names the rule: %s", ms[0].Body)
+	}
+	if ms := fx.inbox("orchestrator"); len(ms) == 0 || !strings.Contains(ms[len(ms)-1].Body, `".github/workflows/ci.yml"`) {
+		t.Fatalf("the orchestrator is told what the plan mentions (D197)")
 	}
 	fx.clk.t = fx.clk.t.Add(29 * time.Minute)
 	fx.tick()

@@ -126,7 +126,7 @@ type Watcher struct {
 	Gates map[string]*capacity.Gate
 	// AfterAccept runs [auto] after_accept (D176); nil = off. Its output goes in a failure mail.
 	AfterAccept func() (string, error)
-	CheckPlan   func(l coxswain.Loop) (string, error)
+	CheckPlan   func(l coxswain.Loop) (stop, note string, err error)
 	// FoldMail folds a remote agent's unread mail into its next Loop's goal (D156); nil = on,
 	// false = D144 only (one reply, then the message marked read).
 	FoldMail *bool
@@ -1802,10 +1802,10 @@ func (w *Watcher) watchLoops(st *state, now time.Time, r *Report) error {
 				to = append(to, w.planDeciders()...)
 			}
 			if e.kind == "approval" && w.Approve == "orchestrator" { // D170: the rules, then the orchestrator
-				reason := ""
+				reason, note := "", ""
 				if w.CheckPlan != nil {
 					var err error
-					if reason, err = w.CheckPlan(l); err != nil {
+					if reason, note, err = w.CheckPlan(l); err != nil {
 						continue // not recorded: tried again at the next poll
 					}
 				}
@@ -1815,6 +1815,9 @@ func (w *Watcher) watchLoops(st *state, now time.Time, r *Report) error {
 					body = "Loop " + ref + "\nGoal: " + l.Goal + "\n\naw's rules kept this plan from the orchestrator: " + reason + ". Decide on it yourself.\n\n" + e.body
 				case len(deciders) > 0:
 					to = deciders
+					if note != "" { // D197: what the plan mentions, for the orchestrator to weigh
+						body += "\n\n" + note
+					}
 					if st.Approvals == nil {
 						st.Approvals = map[string]approval{}
 					}

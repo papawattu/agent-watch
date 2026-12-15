@@ -822,7 +822,11 @@ func TestWatcherAutoApprove(t *testing.T) {
 	if w.Approve != "orchestrator" || w.ApproveWait != 20*time.Minute || w.CheckPlan == nil {
 		t.Fatalf("watcher: %q %s", w.Approve, w.ApproveWait)
 	}
-	if why, err := w.CheckPlan(coxswain.Loop{Namespace: "samples", Name: "awaiting"}); err != nil || !strings.Contains(why, "go.sum") {
-		t.Fatalf("check: %q %v", why, err)
+	if why, note, err := w.CheckPlan(coxswain.Loop{Namespace: "samples", Name: "awaiting"}); err != nil || !strings.Contains(why, "go.sum") || !strings.Contains(note, "go.sum") {
+		t.Fatalf("check: %q %q %v", why, note, err)
+	}
+	e.cluster["kubectl-cox --context kc -n samples plan awaiting"] = []byte("CI's .github/workflows/ci.yml runs the tests.\n")
+	if why, note, err := w.CheckPlan(coxswain.Loop{Namespace: "samples", Name: "awaiting"}); err != nil || why != "" || !strings.Contains(note, "ci.yml") {
+		t.Fatalf("a mention isn't a stop (D197): %q %q %v", why, note, err)
 	}
 }

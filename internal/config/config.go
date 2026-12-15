@@ -191,7 +191,7 @@ type Auto struct {
 	// Approve is who decides on a Loop's plan: "human" (the default) or "orchestrator", which
 	// may approve only a plan that passes aw's rules (A3, D170).
 	Approve string `toml:"approve"`
-	// Protect are path globs a plan the orchestrator approves mustn't mention; the project's are
+	// Protect are path globs a plan the orchestrator approves mustn't change (D197); the project's are
 	// added to DefaultProtect.
 	Protect      []string `toml:"protect"`
 	MaxPlanBytes int      `toml:"max_plan_bytes"` // default 8 KiB
@@ -240,7 +240,7 @@ func (c *Config) AutoProblem() string {
 	return "[auto] merge = \"rules\" needs a reviewer, and there is no reviewer: add a local agent with a persona that can review (reviewer = 1 in [team]), or a remote one with [coxswain] review_loops = true, or set merge = \"human\""
 }
 
-// DefaultProtect are the paths a plan the orchestrator approves may never mention (D170). Not
+// DefaultProtect are the paths a plan the orchestrator approves may never change (D170, D197). Not
 // PLAN.md (D181): coxswain's planner writes its plan as PLAN.md, so every plan names it. A repo
 // whose own PLAN.md matters lists it in [auto] protect.
 var DefaultProtect = []string{".github/**", "go.mod", "go.sum", "**/*secret*", "**/*credential*", ".aw/**"}
