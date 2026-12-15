@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"agent-watch/internal/mail"
+	"agent-watch/internal/remote"
 	"agent-watch/internal/task"
 )
 
@@ -451,11 +452,20 @@ func TestAutoMergeBeforeCheck(t *testing.T) {
 		return e, p, e.git(e.root, "rev-parse", "HEAD"), after
 	}
 	worktrees := func(e *env) int { return strings.Count(e.git(e.root, "worktree", "list"), "\n") + 1 }
+	settle := func(t *testing.T, p *project, tk *task.Task) remote.MergeResult { // ticks until the check is done
+		deadline := time.Now().Add(20 * time.Second)
+		m := p.autoMerge(tk)
+		for strings.Contains(m.Wait, "before_merge_check running") && time.Now().Before(deadline) {
+			time.Sleep(20 * time.Millisecond)
+			m = p.autoMerge(tk)
+		}
+		return m
+	}
 	t.Run("fails", func(t *testing.T) {
 		e, p, head0, after := setup(t, "echo e2e red; false")
 		n := worktrees(e)
 		tk, _ := p.Tasks.Get("T-1")
-		m := p.autoMerge(tk)
+		m := settle(t, p, tk)
 		if m.Checked == "" || m.Merged != "" || m.Err != nil {
 			t.Fatalf("result: %+v", m)
 		}
@@ -487,7 +497,7 @@ func TestAutoMergeBeforeCheck(t *testing.T) {
 		t.Setenv("EXPECT_ROOT", root)
 		n := worktrees(e)
 		tk, _ := p.Tasks.Get("T-1")
-		m := p.autoMerge(tk)
+		m := settle(t, p, tk)
 		if m.Merged == "" || m.Err != nil || taskState(t, e, "T-1") != "in-qa" {
 			t.Fatalf("result: %+v %s", m, taskState(t, e, "T-1"))
 		}
