@@ -135,6 +135,38 @@ func (p *project) runCheck(c *mergeCheck) {
 	}
 }
 
+// settleOther settles a finished check whose task wasn't the one merging (D195): it was blocked,
+// or otherwise left approved, while the check ran. A failure is reverted as usual. A pass keeps
+// the merge, but a task that isn't approved any more isn't announced: the human and the managers
+// are told, and decide.
+func (p *project) settleOther(id string, c *mergeCheck) error {
+	drop := func() {
+		os.Remove(p.checkFile(id))
+		p.checkMu.Lock()
+		delete(p.checks, id)
+		p.checkMu.Unlock()
+	}
+	t, err := p.Tasks.Get(id)
+	if err != nil {
+		drop() // the task is gone: nothing to settle
+		return nil
+	}
+	if t.State == task.Approved {
+		res, _ := p.pendingCheck(t)
+		return res.Err
+	}
+	drop()
+	if c.err != nil {
+		return p.revertMerge(t, c.Head, c.err).Err
+	}
+	_, err = p.Store.Send(&mail.Message{From: mail.Watcher, To: []string{mail.Human}, Cc: p.holders("task.manage"), Kind: "status", Task: id,
+		Subject: fmt.Sprintf("%s's check after merging passed, but it is %s", id, t.State),
+		Body: fmt.Sprintf("The watcher merged %s as %.10s and its check after merging passed, but %s was moved to %s while the check ran, "+
+			"so the merge stays on %s and nothing was announced. Revert it, or send it on to qa, as you decide.\n",
+			id, c.Head, id, t.State, p.Config.Settings.IntegrationBranch)})
+	return err
+}
+
 // pendingCheck settles a merge waiting on its check (D183): still running, wait; passed, tell
 // everyone; failed, revert. A check left by a watcher that stopped runs again. While any merge
 // waits on its check, no other task merges, so each check judges one merge.
@@ -156,6 +188,14 @@ func (p *project) pendingCheck(t *task.Task) (remote.MergeResult, bool) {
 			p.runCheck(c)
 		}
 		if id != t.ID {
+			select {
+			case <-c.done: // D195: its task no longer comes here (blocked meanwhile): settle it now
+				if err := p.settleOther(id, c); err != nil {
+					return remote.MergeResult{Err: err}, true
+				}
+				continue
+			default:
+			}
 			return remote.MergeResult{Wait: fmt.Sprintf("%s's check after merging is running", id)}, true
 		}
 		select {
@@ -216,8 +256,10 @@ func (p *project) revertMerge(t *task.Task, head string, why error) remote.Merge
 	if err != nil {
 		return remote.MergeResult{Err: fmt.Errorf("reverted %s, but filing the bug failed: %w", t.ID, err)}
 	}
-	if _, err := p.Tasks.Block(mail.Watcher, t.ID, fmt.Sprintf("after_merge_check failed; merge reverted; %s filed", bug.ID)); err != nil {
-		return remote.MergeResult{Err: fmt.Errorf("reverted %s and filed %s, but blocking it failed: %w", t.ID, bug.ID, err)}
+	if t.State != task.Blocked { // D195: already blocked while its check ran
+		if _, err := p.Tasks.Block(mail.Watcher, t.ID, fmt.Sprintf("after_merge_check failed; merge reverted; %s filed", bug.ID)); err != nil {
+			return remote.MergeResult{Err: fmt.Errorf("reverted %s and filed %s, but blocking it failed: %w", t.ID, bug.ID, err)}
+		}
 	}
 	if _, err := p.Store.Send(&mail.Message{From: mail.Watcher, To: []string{mail.Human}, Cc: p.holders("task.manage"), Kind: "status", Task: t.ID,
 		Subject: fmt.Sprintf("%s merged and reverted: after_merge_check failed (%s filed)", t.ID, bug.ID),

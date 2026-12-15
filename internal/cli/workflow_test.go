@@ -349,6 +349,82 @@ func TestAutoMergeCheck(t *testing.T) {
 // D183: a slow after_merge_check runs in the background. The tick that merges waits checkGrace,
 // then goes on; until the check ends the task waits, and so does any other merge. A watcher that
 // stopped mid-check runs it again from its file. A pass tells qa; a fail reverts.
+// D195: a task blocked while its check after merging runs (pixme's T-226, blocked by the
+// orchestrator after the merge) no longer comes to autoMerge, so its check was never settled and
+// every other merge waited behind it. The next merge's tick settles it: a failed check is
+// reverted and a bug filed, the task staying blocked; a passing one keeps the merge and says so.
+func TestAutoMergeCheckSettledWhenBlocked(t *testing.T) {
+	defer func(g time.Duration) { checkGrace = g }(checkGrace)
+	checkGrace = 20 * time.Millisecond
+	for _, pass := range []bool{true, false} {
+		t.Run(fmt.Sprint("pass=", pass), func(t *testing.T) {
+			e := gitProject(t)
+			gate := filepath.Join(t.TempDir(), "go")
+			result := "true"
+			if !pass {
+				result = "echo e2e failed; false"
+			}
+			check := fmt.Sprintf("while [ ! -f %s ]; do sleep 0.02; done; %s", gate, result)
+			cfg := filepath.Join(e.root, ".aw", "aw.toml")
+			raw, _ := os.ReadFile(cfg)
+			os.WriteFile(cfg, append(raw, []byte("\n[auto]\nmerge = \"rules\"\nafter_merge_check = \""+strings.ReplaceAll(check, `"`, `\"`)+"\"\n")...), 0o644)
+			e.toReview()
+			e.run("reviewer", "mail", "reply", "latest", "--kind", "approved", "-m", "LGTM")
+			p, err := e.deps("", &bytes.Buffer{}, &bytes.Buffer{}, "").load()
+			if err != nil {
+				t.Fatal(err)
+			}
+			tk, _ := p.Tasks.Get("T-1")
+			if m := p.autoMerge(tk); !strings.Contains(m.Wait, "after_merge_check running") {
+				t.Fatalf("first tick: %+v", m)
+			}
+			if _, err := p.Tasks.Block(mail.Human, "T-1", "hold it"); err != nil {
+				t.Fatal(err)
+			}
+			other := &task.Task{ID: "T-9", Branch: "aw/builder-1/T-9"}
+			if m := p.autoMerge(other); !strings.Contains(m.Wait, "T-1's check after merging is running") {
+				t.Fatalf("while it runs: %+v", m)
+			}
+			os.WriteFile(gate, nil, 0o644)
+			deadline := time.Now().Add(10 * time.Second)
+			m := p.autoMerge(other)
+			for ; strings.Contains(m.Wait, "T-1's check"); m = p.autoMerge(other) {
+				if time.Now().After(deadline) {
+					t.Fatalf("never settled: %+v", m)
+				}
+				time.Sleep(20 * time.Millisecond)
+			}
+			if fs, _ := filepath.Glob(p.checkFile("*")); len(fs) != 0 {
+				t.Fatalf("check file left: %v", fs)
+			}
+			if st := taskState(t, e, "T-1"); st != "blocked" {
+				t.Fatalf("T-1 is %s", st)
+			}
+			_, merged := os.Stat(filepath.Join(e.root, "feature.go"))
+			human := e.latest("") // the human's inbox
+			if pass {
+				if merged != nil || !strings.Contains(human, "T-1") || !strings.Contains(human, "passed") {
+					t.Fatalf("pass: merged=%v human mail:\n%s", merged == nil, human)
+				}
+			} else {
+				if merged == nil {
+					t.Fatal("not reverted")
+				}
+				ts, _ := p.Tasks.List()
+				var bug *task.Task
+				for _, x := range ts {
+					if x.ID != "T-1" && strings.Contains(x.Body, "e2e failed") {
+						bug = x
+					}
+				}
+				if bug == nil || !strings.Contains(human, "reverted") {
+					t.Fatalf("no bug, or the human wasn't told: %+v\n%s", bug, human)
+				}
+			}
+		})
+	}
+}
+
 func TestAutoMergeCheckBackground(t *testing.T) {
 	defer func(g time.Duration) { checkGrace = g }(checkGrace)
 	checkGrace = 20 * time.Millisecond
