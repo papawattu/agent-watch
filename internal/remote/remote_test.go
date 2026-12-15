@@ -1479,6 +1479,32 @@ func TestFoldMailClosedTask(t *testing.T) {
 	}
 }
 
+// D196: mail from an agent that has since left the team (pixme's devops, set to 0) can't be
+// answered. It used to fail "unknown recipient" every pass and stay unread forever; now it's read
+// without the reply, and the other senders are still told.
+func TestFoldMailClosedTaskSenderGone(t *testing.T) {
+	f := setup(t, true)
+	f.task("Add a flag", "Make --x work.\n", "cox-builder-1")
+	f.mailTo("devops", "status", "T-1: deployed", "d\n", "T-1")
+	f.mailTo("orchestrator", "question", "T-1: is this right?", "q\n", "T-1")
+	f.mailTo(mail.Human, "question", "T-1: and this?", "h\n", "T-1") // the human is never gone
+	if _, err := f.d.Tasks.Close(task.Human, "T-1", "done"); err != nil {
+		t.Fatal(err)
+	}
+	if res := f.d.Pass(nil); len(res.Problems) != 0 {
+		t.Fatalf("pass: %+v", res)
+	}
+	if un := f.unread("cox-builder-1"); len(un) != 0 {
+		t.Fatalf("still unread: %+v", un)
+	}
+	if n := len(f.inbox("orchestrator", "status")); n != 1 {
+		t.Fatalf("the orchestrator told %d times", n)
+	}
+	if n := len(f.inbox(mail.Human, "status")); n != 1 {
+		t.Fatalf("the human told %d times", n)
+	}
+}
+
 // D159 (auto-loops A1): max_active counts every project's running Loops in the namespaces, and a
 // task that would start one more waits, with the reason, until one finishes.
 func TestClusterMaxActive(t *testing.T) {

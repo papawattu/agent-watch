@@ -713,7 +713,9 @@ func (d *Dispatcher) closedMail(tasks []*task.Task) error {
 			if m.Task != t.ID {
 				continue
 			}
-			if m.From != mail.Watcher && !told[m.From] {
+			_, inTeam := d.Config.Agent(m.From)
+			gone := m.From != mail.Human && !inTeam // D196: left the team; no one to tell
+			if m.From != mail.Watcher && !gone && !told[m.From] {
 				// Tell the sender first (D156); the message is read only once the reply is sent,
 				// so a failed send is retried next pass.
 				body := fmt.Sprintf("%s finished before %s's next Loop, so it never saw this message or answered it.\n", t.ID, a.Name)
