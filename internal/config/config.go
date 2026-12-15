@@ -202,7 +202,10 @@ type Auto struct {
 	// AfterMergeCheck runs after the watcher merges, e.g. "aw run -- go test ./..."; a failure
 	// reverts the merge (D175). AfterAccept runs after a task is accepted, e.g. "make install".
 	AfterMergeCheck string `toml:"after_merge_check"`
-	AfterAccept     string `toml:"after_accept"`
+	// BeforeMergeCheck runs on a trial merge of an approved branch before the watcher merges it;
+	// a failure merges nothing and sends the task back (D199).
+	BeforeMergeCheck string `toml:"before_merge_check"`
+	AfterAccept      string `toml:"after_accept"`
 }
 
 // Reviewer is the project's default reviewer (D173, D179): its first local agent whose persona

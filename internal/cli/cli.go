@@ -96,6 +96,7 @@ type project struct {
 	gateMap    map[string]*capacity.Gate   // groups' load-aware gates (D180), made once
 	checkMu    sync.Mutex
 	checks     map[string]*mergeCheck // after_merge_checks running in the background, by task (D183)
+	pres       map[string]*preCheck   // before_merge_checks, by task (D199)
 }
 
 // findHome returns $AW_HOME, or the nearest .aw/ with an aw.toml walking up from cwd.

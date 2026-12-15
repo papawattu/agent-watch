@@ -425,6 +425,119 @@ func TestAutoMergeCheckSettledWhenBlocked(t *testing.T) {
 	}
 }
 
+// D199: [auto] before_merge_check runs on a trial merge of the approved branch into the
+// integration branch, in a worktree of its own, before anything merges. It gets AW_TASK,
+// AW_MERGE_HEAD (the trial merge) and AW_HOME, so a check written for after_merge_check runs
+// unchanged, aw run included. A failure merges nothing: the task goes back to its owner as
+// changes-requested with the output. A pass merges; when the real merge's tree is the one
+// checked, after_merge_check is skipped, and when the integration branch moved meanwhile it
+// runs. A slow check runs in the background like D183's, and holds other merges.
+func TestAutoMergeBeforeCheck(t *testing.T) {
+	defer func(g time.Duration) { checkGrace = g }(checkGrace)
+	checkGrace = 200 * time.Millisecond
+	setup := func(t *testing.T, before string) (*env, *project, string, string) {
+		e := gitProject(t)
+		after := filepath.Join(t.TempDir(), "after-ran")
+		cfg := filepath.Join(e.root, ".aw", "aw.toml")
+		raw, _ := os.ReadFile(cfg)
+		esc := func(s string) string { return strings.ReplaceAll(s, `"`, `\"`) }
+		os.WriteFile(cfg, append(raw, []byte("\n[auto]\nmerge = \"rules\"\nbefore_merge_check = \""+esc(before)+"\"\nafter_merge_check = \""+esc("touch "+after)+"\"\n")...), 0o644)
+		e.toReview()
+		e.run("reviewer", "mail", "reply", "latest", "--kind", "approved", "-m", "LGTM")
+		p, err := e.deps("", &bytes.Buffer{}, &bytes.Buffer{}, "").load()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return e, p, e.git(e.root, "rev-parse", "HEAD"), after
+	}
+	worktrees := func(e *env) int { return strings.Count(e.git(e.root, "worktree", "list"), "\n") + 1 }
+	t.Run("fails", func(t *testing.T) {
+		e, p, head0, after := setup(t, "echo e2e red; false")
+		n := worktrees(e)
+		tk, _ := p.Tasks.Get("T-1")
+		m := p.autoMerge(tk)
+		if m.Checked == "" || m.Merged != "" || m.Err != nil {
+			t.Fatalf("result: %+v", m)
+		}
+		if e.git(e.root, "rev-parse", "HEAD") != head0 {
+			t.Fatal("a failed check before merging moved main")
+		}
+		if s := taskState(t, e, "T-1"); s != "changes-requested" {
+			t.Fatalf("task: %s", s)
+		}
+		if got := e.latest("builder-1"); !strings.Contains(got, "Kind: changes-requested") || !strings.Contains(got, "e2e red") {
+			t.Fatalf("owner:\n%s", got)
+		}
+		if _, err := os.Stat(after); err == nil {
+			t.Fatal("after_merge_check ran with nothing merged")
+		}
+		if worktrees(e) != n {
+			t.Fatalf("trial worktree left:\n%s", e.git(e.root, "worktree", "list"))
+		}
+		if fs, _ := filepath.Glob(p.preFile("*")); len(fs) != 0 {
+			t.Fatalf("state left: %v", fs)
+		}
+	})
+	t.Run("passes", func(t *testing.T) {
+		check := `test -f feature.go && test "$AW_TASK" = T-1 && test "$(git rev-parse HEAD)" = "$AW_MERGE_HEAD" && test "$AW_HOME" = "$EXPECT_HOME" && test "$(git rev-parse HEAD^1)" = "$EXPECT_BASE" && test "$(pwd -P)" != "$EXPECT_ROOT"`
+		e, p, head0, after := setup(t, check)
+		t.Setenv("EXPECT_HOME", filepath.Join(e.root, ".aw"))
+		t.Setenv("EXPECT_BASE", head0)
+		root, _ := filepath.EvalSymlinks(e.root)
+		t.Setenv("EXPECT_ROOT", root)
+		n := worktrees(e)
+		tk, _ := p.Tasks.Get("T-1")
+		m := p.autoMerge(tk)
+		if m.Merged == "" || m.Err != nil || taskState(t, e, "T-1") != "in-qa" {
+			t.Fatalf("result: %+v %s", m, taskState(t, e, "T-1"))
+		}
+		if e.git(e.root, "rev-parse", "HEAD^1") != head0 {
+			t.Fatalf("history: %s", e.git(e.root, "log", "--oneline", "-3"))
+		}
+		if _, err := os.Stat(after); err == nil {
+			t.Fatal("after_merge_check ran on the tree already checked")
+		}
+		if worktrees(e) != n {
+			t.Fatalf("trial worktree left:\n%s", e.git(e.root, "worktree", "list"))
+		}
+	})
+	t.Run("background", func(t *testing.T) {
+		gate := filepath.Join(t.TempDir(), "go")
+		e, p, head0, after := setup(t, fmt.Sprintf("while [ ! -f %s ]; do sleep 0.02; done", gate))
+		tk, _ := p.Tasks.Get("T-1")
+		if m := p.autoMerge(tk); !strings.Contains(m.Wait, "before_merge_check running") {
+			t.Fatalf("first tick: %+v", m)
+		}
+		other := &task.Task{ID: "T-9", Branch: "aw/builder-1/T-9"}
+		if m := p.autoMerge(other); !strings.Contains(m.Wait, "T-1's check before merging is running") {
+			t.Fatalf("while it runs: %+v", m)
+		}
+		if e.git(e.root, "rev-parse", "HEAD") != head0 {
+			t.Fatal("merged while the check ran")
+		}
+		e.commit(e.root, "other.txt", "x\n", "main moves on") // the checked tree is no longer the merge's
+		os.WriteFile(gate, nil, 0o644)
+		deadline := time.Now().Add(10 * time.Second)
+		m := p.autoMerge(tk)
+		for ; m.Wait != ""; m = p.autoMerge(tk) {
+			if time.Now().After(deadline) {
+				t.Fatalf("never settled: %+v", m)
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		for m.Merged == "" && m.Err == nil && time.Now().Before(deadline) { // the after check's turn
+			time.Sleep(20 * time.Millisecond)
+			m = p.autoMerge(tk)
+		}
+		if _, err := os.Stat(filepath.Join(e.root, "feature.go")); err != nil {
+			t.Fatalf("not merged: %+v", m)
+		}
+		if _, err := os.Stat(after); err != nil {
+			t.Fatal("main moved since the check, but after_merge_check didn't run")
+		}
+	})
+}
+
 func TestAutoMergeCheckBackground(t *testing.T) {
 	defer func(g time.Duration) { checkGrace = g }(checkGrace)
 	checkGrace = 20 * time.Millisecond

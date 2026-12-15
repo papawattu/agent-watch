@@ -104,6 +104,13 @@ With `rules`, an `approved` task is merged by the watcher, sent as `devops` or a
 - if the task has `paths`, the diff stays inside them;
 - `aw merge` finds no conflicts. A conflict sends `changes-requested` as today (D12).
 
+**The check before merging (D199):** `[auto] before_merge_check`, if set, runs before anything merges. The watcher makes a trial merge of the approved branch into the integration branch in a worktree of its own (`.aw/state/pre-merge/<task>.tree`, removed afterwards) and runs the check there, with `AW_TASK`, `AW_MERGE_HEAD` (the trial merge) and `AW_HOME` (the project's `.aw`, so `aw run` works from the trial worktree). A check written for `after_merge_check` runs unchanged.
+- **It fails:** nothing is merged. The task goes back to its owner as `changes-requested` with the check's output, and the managers get a copy. A remote builder's next round starts from that mail.
+- **It passes:** the merge goes ahead. If the real merge's tree is the tree the check passed on, `after_merge_check` is skipped. If the integration branch moved meanwhile, it runs as usual.
+- It runs in the background like the check after merging, one at a time, and holds other merges while it runs. A file in `.aw/state/pre-merge/` records it, so a restart runs it again, and a pass on the same branch tip isn't repeated. A new round (a new tip) is checked afresh. A trial merge that conflicts runs no check: the real merge reports the conflict.
+
+Why: pixme's T-226 and T-229 merged with tests that a run on the cluster had already shown failing, because the reviewer approved before that warning reached the orchestrator. Each cost a revert and a follow-up task.
+
 **The check after merging:** `[auto] after_merge_check` runs once the merge is done, for example `aw run -- go test ./...` (D154, on the cluster).
 - **It passes:** the task goes to qa as today. With no qa agent, the watcher sends `qa-passed` and `accepted`.
 - **It fails:** aw reverts the merge commit (`git revert -m 1`). It files a `bug` task, with the check's output, that depends on nothing and goes to the front of the queue. The task goes to `blocked`, and the human is told.
@@ -134,6 +141,7 @@ merge   = "rules"                   # human | rules
 protect = ["internal/cli/init.go"]  # added to the defaults
 approve_wait = "30m"
 max_plan_bytes = 8192
+before_merge_check = ""                   # e.g. the same line as after_merge_check (D199)
 after_merge_check = "aw run -- go test ./..."
 after_accept = ""                   # e.g. "make install"
 ```

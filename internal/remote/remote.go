@@ -104,6 +104,7 @@ type Result struct {
 type MergeResult struct {
 	Merged, Wait, Refused, Conflict string
 	Reverted                        string // D175: the check after merging failed; the bug filed
+	Checked                         string // D199: the check before merging failed; the task sent back
 	Err                             error
 }
 
@@ -363,6 +364,8 @@ func (d *Dispatcher) Pass(loops []coxswain.Loop) Result {
 				res.Moved = append(res.Moved, t.ID+" reverted, "+m.Reverted+" filed")
 			case m.Conflict != "":
 				res.Moved = append(res.Moved, t.ID+" changes-requested")
+			case m.Checked != "":
+				res.Moved = append(res.Moved, t.ID+" changes-requested: "+m.Checked)
 			case m.Merged != "":
 				res.Moved = append(res.Moved, t.ID+" merged "+m.Merged)
 			}
