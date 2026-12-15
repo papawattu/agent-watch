@@ -16,6 +16,7 @@ import (
 	"agent-watch/internal/names"
 	"agent-watch/internal/persona"
 	"agent-watch/internal/runtime"
+	"agent-watch/internal/task"
 	"agent-watch/internal/usage"
 )
 
@@ -35,6 +36,11 @@ type Settings struct {
 	StallCheck   Duration `toml:"stall_check"`   // how often screens are captured for that
 	WaitingAlert Duration `toml:"waiting_alert"` // at a permission prompt this long = tell the human
 	TaskStale    Duration `toml:"task_stale"`    // an open, unblocked task unchanged this long = tell the orchestrator
+
+	// Fewer wake-ups (D204): mail of these kinds, and mail where the agent is only on cc, sends no
+	// 📬 (nil = status and done); and mail to an idle agent waits this long for more (default 20s).
+	NudgeSkip  *[]string `toml:"nudge_skip"`
+	NudgeDelay Duration  `toml:"nudge_delay"`
 
 	PlansExclude []string `toml:"plans_exclude"` // globs (relative to the project root) the plan views skip
 
@@ -290,6 +296,9 @@ func Parse(data []byte, personas map[string]*persona.Persona) (*Config, error) {
 	if m := f.Settings.MaxReminders; m != nil && *m < 0 {
 		return nil, fmt.Errorf("settings: max_reminders must be >= 0, got %d", *m)
 	}
+	if err := checkNudgeSkip(f.Settings.NudgeSkip); err != nil { // D204
+		return nil, err
+	}
 	if h := f.Settings.ContextHandoff; h != nil && (*h < 0 || *h > 99) {
 		return nil, fmt.Errorf("settings: context_handoff is a percentage from 1 to 99, or 0 for off; got %d", *h)
 	}
@@ -520,7 +529,37 @@ func Parse(data []byte, personas map[string]*persona.Persona) (*Config, error) {
 	return c, nil
 }
 
+// checkNudgeSkip refuses a nudge_skip kind that isn't a mail kind, or whose mail moves a task to
+// its recipient, who has to act on it (D204): such mail always wakes them.
+func checkNudgeSkip(kinds *[]string) error {
+	if kinds == nil {
+		return nil
+	}
+	for _, k := range *kinds {
+		if k == "" {
+			return fmt.Errorf("settings: nudge_skip: empty kind")
+		}
+		if err := mail.ValidKind(k); err != nil {
+			return fmt.Errorf("settings: nudge_skip: %w", err)
+		}
+		if task.MovesTask(k) {
+			return fmt.Errorf("settings: nudge_skip: %s moves a task to its recipient, who must act on it, so it always wakes them", k)
+		}
+	}
+	return nil
+}
+
+// DefaultNudgeSkip is nudge_skip when aw.toml doesn't set it (D204, Q4).
+var DefaultNudgeSkip = []string{"status", "done"}
+
 func applyDefaults(s *Settings) {
+	if s.NudgeSkip == nil {
+		skip := slices.Clone(DefaultNudgeSkip)
+		s.NudgeSkip = &skip
+	}
+	if s.NudgeDelay.D == 0 {
+		s.NudgeDelay.D = 20 * time.Second
+	}
 	if s.PollMS == 0 {
 		s.PollMS = 500
 	}

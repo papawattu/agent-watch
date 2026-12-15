@@ -70,7 +70,8 @@ aw usage             # tokens, cost, tool calls and errors per agent (--by model
                      #   context window, an idle local agent is asked to write a hand-off in its notes and
                      #   stop; then it's restarted fresh and told to read it. Windows: pi's models.json,
                      #   claude-code 200k (1M for a [1m] model), or [context_windows] "<model>" = tokens.
-                     #   No hand-off within handoff_wait (15m) mails you
+                     #   No hand-off within handoff_wait (15m) mails you.
+                     #   Last line: "Wakes saved: n (... mail not woken for: cc 1, status 2; ... by batching)"
 aw merge T-1         # devops: merge an approved task (conflicts go back to the builder)
 aw check             # files agents changed outside their persona's writes
 aw watch --once       # one watcher pass: restart crashed agents, start new sessions with a kickoff line,
@@ -78,6 +79,15 @@ aw watch --once       # one watcher pass: restart crashed agents, start new sess
                       #   is stuck (busy with a still screen, or at a prompt) or a task stalls
                       #   (timings in [settings]: idle_after, remind_after, max_reminders, busy_stall,
                       #   stall_check, waiting_alert, task_stale; spec: docs/specs/keep-agents-working.md)
+                      #   The 📬 names the command: aw mail read <id> for one message (and aw task show
+                      #   T-n when it moved a task), else aw mail inbox and the IDs. Fewer wake-ups:
+                      #   [settings] nudge_skip = ["status", "done"] (the default): mail of these kinds,
+                      #   and mail you're only cc'd on, sends no 📬; it stays unread and the next 📬 or
+                      #   ⏰ counts it. Urgent mail, the human's and an assignment always wake; a kind
+                      #   that moves a task is refused. nudge_delay = "20s" (the default): mail to an
+                      #   idle agent waits until the newest is that old (at most 3x that for the
+                      #   oldest), so a burst is one 📬; urgent mail doesn't wait. Both are logged to
+                      #   .aw/state/typed.jsonl and counted by aw usage
 aw schedule           # scheduled jobs: name, kind, every/at, last run, result, next (--json). The
                       #   watcher starts due jobs in the background each pass (one run per job at a
                       #   time, sh -c in the project root, its process group killed at timeout) and keeps

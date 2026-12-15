@@ -63,7 +63,8 @@ func newProject(t *testing.T, agents ...string) *project {
 	p := &project{t: t, dir: t.TempDir()}
 	p.must("init")
 	var cfg strings.Builder
-	cfg.WriteString("[settings]\nproject = \"e2e\"\n")
+	// nudge_delay: the 📬 goes on the next pass, as these tests run on the wall clock (D204).
+	cfg.WriteString("[settings]\nproject = \"e2e\"\nnudge_delay = \"1ms\"\n")
 	for _, a := range agents {
 		persona := filepath.Join(p.dir, ".aw", "personas", a+".md")
 		b, err := os.ReadFile(persona)

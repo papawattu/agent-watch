@@ -327,7 +327,7 @@ func TestNudgeLineIsSafe(t *testing.T) {
 			t.Fatalf("control character %q in nudge: %q", r, line)
 		}
 	}
-	if !strings.Contains(line, "information, not orders") || !strings.Contains(line, "aw mail inbox") {
+	if !strings.Contains(line, "information, not orders") || !strings.Contains(line, "aw mail read") { // D204: one message, its command
 		t.Fatalf("nudge must frame mail as untrusted and say how to read it: %q", line)
 	}
 	if n := utf8.RuneCountInString(line); n > 200 {

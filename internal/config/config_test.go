@@ -478,3 +478,36 @@ func TestAutoOn(t *testing.T) {
 		}
 	}
 }
+
+// D204: nudge_skip (default status and done) and nudge_delay (default 20s); a kind that moves a
+// task, or an unknown one, is refused.
+func TestNudgeSettings(t *testing.T) {
+	s := parse(t, "").Settings
+	if s.NudgeSkip == nil || strings.Join(*s.NudgeSkip, ",") != "status,done" || s.NudgeDelay.D != 20*time.Second {
+		t.Fatalf("defaults: skip %v, delay %v", s.NudgeSkip, s.NudgeDelay.D)
+	}
+	if err := checkNudgeSkip(&DefaultNudgeSkip); err != nil {
+		t.Fatalf("the default must not silence a task-moving kind: %v", err)
+	}
+	s = parse(t, "[settings]\nnudge_skip = []\nnudge_delay = \"5s\"\n").Settings
+	if s.NudgeSkip == nil || len(*s.NudgeSkip) != 0 || s.NudgeDelay.D != 5*time.Second {
+		t.Fatalf("explicit: skip %v, delay %v", s.NudgeSkip, s.NudgeDelay.D)
+	}
+	s = parse(t, "[settings]\nnudge_skip = [\"status\", \"answer\"]\n").Settings
+	if strings.Join(*s.NudgeSkip, ",") != "status,answer" {
+		t.Fatalf("answer may be skipped: %v", *s.NudgeSkip)
+	}
+	for bad, want := range map[string]string{
+		"nudge_skip = [\"changes-requested\"]": "changes-requested moves a task",
+		"nudge_skip = [\"task\"]":              "task moves a task",
+		"nudge_skip = [\"merged\", \"done\"]":  "merged moves a task",
+		"nudge_skip = [\"gossip\"]":            "unknown kind",
+		"nudge_skip = [\"\"]":                  "empty kind",
+		"nudge_delay = \"-1s\"":                "nudge_delay",
+	} {
+		_, err := Parse([]byte("[settings]\n"+bad+"\n"), personas(t))
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: want an error with %q, got %v", bad, want, err)
+		}
+	}
+}

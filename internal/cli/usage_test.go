@@ -176,3 +176,33 @@ func TestWatchBudgetFromConfig(t *testing.T) {
 		t.Fatalf("once a day:\n%s", out)
 	}
 }
+
+// D204: aw usage says how many wakes the watcher saved, from the wake log.
+func TestUsageWakesSaved(t *testing.T) {
+	e := usageEnv(t)
+	typed := filepath.Join(e.root, ".aw", "state", "typed.jsonl")
+	os.WriteFile(typed, []byte(`{"at":"2026-12-05T08:59:30Z","agent":"orchestrator","kind":"skip","detail":"status"}`+"\n"+
+		`{"at":"2026-12-05T08:59:40Z","agent":"orchestrator","kind":"batch","detail":"2"}`+"\n"+
+		`{"at":"2026-12-05T08:59:40Z","agent":"orchestrator","kind":"mail","detail":"question"}`+"\n"), 0o644)
+	if out := e.run("", "usage"); !strings.Contains(out, "Wakes saved: 2 (1 mail not woken for: status 1; 1 by batching)") {
+		t.Fatalf("usage:\n%s", out)
+	}
+	if out := e.run("", "usage", "--by", "wake"); strings.Contains(out, "\nskip") || strings.Contains(out, "\nbatch") {
+		t.Fatalf("skip and batch aren't wakes:\n%s", out)
+	}
+}
+
+// D204: nudge_skip and nudge_delay reach the watcher.
+func TestNudgeSettingsWiring(t *testing.T) {
+	e := gitProject(t)
+	os.WriteFile(filepath.Join(e.root, ".aw", "aw.toml"), []byte("[team]\norchestrator = 1\n"), 0o644)
+	w := e.project().watcher(e.deps("", &bytes.Buffer{}, &bytes.Buffer{}, ""))
+	if strings.Join(w.NudgeSkip, ",") != "status,done" || w.NudgeDelay != 20*time.Second {
+		t.Fatalf("defaults: %v %v", w.NudgeSkip, w.NudgeDelay)
+	}
+	os.WriteFile(filepath.Join(e.root, ".aw", "aw.toml"), []byte("[team]\norchestrator = 1\n[settings]\nnudge_skip = []\nnudge_delay = \"3s\"\n"), 0o644)
+	w = e.project().watcher(e.deps("", &bytes.Buffer{}, &bytes.Buffer{}, ""))
+	if len(w.NudgeSkip) != 0 || w.NudgeDelay != 3*time.Second {
+		t.Fatalf("set: %v %v", w.NudgeSkip, w.NudgeDelay)
+	}
+}

@@ -176,6 +176,13 @@ var moves = map[string]move{
 	"blocked":           {[]string{New, Assigned, InProgress, InReview, ChangesRequested, Approved, InQA, QAPassed, QAFailed}, Blocked},
 }
 
+// MovesTask reports whether mail of kind moves a task (or, as task, hands one over), so its
+// recipient has to act on it: the watcher always wakes them for it (D204).
+func MovesTask(kind string) bool {
+	_, ok := moves[kind]
+	return ok || kind == "task"
+}
+
 // Next returns the state a message of kind moves a task in state to.
 // moves is false for kinds that don't change state. A refused move returns an error saying why.
 func Next(state, kind string) (to string, moved bool, err error) {

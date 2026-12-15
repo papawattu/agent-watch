@@ -295,6 +295,7 @@ Agents won't check their mail on their own, so the harness nudges them:
 - When unread mail the agent hasn't been told about is waiting, and the agent's hook status is `idle`, the watcher sends a single line by `send-keys`: `📬 New mail from orchestrator: "Implement /users pagination". Run: aw mail read latest`
 - It never sends keys unless the agent is `idle` (`nudge = "always"` also nudges busy agents, but never during a permission prompt, `waiting`). Nudges are never typed into an exited pane. After a restart, still-unread mail is nudged again, because the new session has no memory of it. The subject is reduced to one line of printable text, at most 60 characters.
 - Nudges are combined: if 3 messages arrive, the agent gets one line.
+- Fewer wake-ups (D204): the line names the exact command (`aw mail read <id>`, plus `aw task show T-n` when the mail moved a task; `aw mail inbox` and the IDs for several). `nudge_skip` kinds (default `status`, `done`) and cc-only copies send no line of their own: the next 📬 or ⏰ counts them; urgent mail, the human's and task-moving kinds always wake. `nudge_delay` (20s) lets a burst give one line; urgent mail doesn't wait.
 
 ### 6.5 Safety and loop control
 - `X-Aw-Hops` goes up by one on each reply. Past `max_hops` (default 10) the message is delivered to `human` instead.

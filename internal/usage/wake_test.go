@@ -81,3 +81,35 @@ func TestWakeLog(t *testing.T) {
 		t.Fatalf("one line per wake:\n%s", raw)
 	}
 }
+
+// D204: the log also records mail not woken for (skip) and delayed batches (batch). They aren't
+// wakes: turns are still attributed to the line typed before them. Saved counts them.
+func TestSavedWakes(t *testing.T) {
+	at := func(h, m int) time.Time { return time.Date(2026, 12, 5, h, m, 0, 0, time.UTC) }
+	wakes := []Wake{
+		{At: at(9, 0), Agent: "a", Kind: "mail", Detail: "question"},
+		{At: at(9, 1), Agent: "a", Kind: "skip", Detail: "status"},
+		{At: at(9, 2), Agent: "a", Kind: "skip", Detail: "cc"},
+		{At: at(9, 3), Agent: "b", Kind: "batch", Detail: "3"},
+		{At: at(9, 3), Agent: "b", Kind: "mail", Detail: "-"},
+		{At: at(10, 0), Agent: "a", Kind: "skip", Detail: "status"},
+	}
+	turns := []Turn{{Agent: "a", Time: at(9, 2)}, {Agent: "b", Time: at(9, 4)}}
+	Attribute(turns, wakes, nil)
+	if turns[0].Wake != "mail: question" || turns[1].Wake != "mail: -" {
+		t.Fatalf("skip and batch records aren't wakes: %+v", turns)
+	}
+	s := Saved(wakes, time.Time{})
+	if s.Total() != 5 || s.Skipped["status"] != 2 || s.Skipped["cc"] != 1 || s.Batched != 2 {
+		t.Fatalf("saved: %+v", s)
+	}
+	if got := s.String(); got != "Wakes saved: 5 (3 mail not woken for: cc 1, status 2; 2 by batching)" {
+		t.Fatalf("line: %q", got)
+	}
+	if s := Saved(wakes, at(9, 30)); s.Total() != 1 || s.Batched != 0 {
+		t.Fatalf("since: %+v", s)
+	}
+	if s := Saved(wakes[:1], time.Time{}); s.String() != "" {
+		t.Fatalf("nothing saved, no line: %q", s.String())
+	}
+}

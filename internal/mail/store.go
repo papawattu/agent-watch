@@ -55,6 +55,14 @@ type Entry struct {
 // Path is the message's file.
 func (e Entry) Path() string { return e.path }
 
+// Sent is when the message was delivered, to the nanosecond (the Date header keeps seconds).
+func (e Entry) Sent() time.Time {
+	if e.sentAt.IsZero() {
+		return e.Message.Date
+	}
+	return e.sentAt
+}
+
 func (s *Store) now() time.Time {
 	if s.Now != nil {
 		return s.Now()

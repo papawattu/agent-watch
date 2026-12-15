@@ -7,9 +7,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -459,7 +462,7 @@ func Money(cost float64, known bool) string {
 type Wake struct {
 	At     time.Time `json:"at"`
 	Agent  string    `json:"agent"`
-	Kind   string    `json:"kind"` // kickoff | restart | mail | work | prompt
+	Kind   string    `json:"kind"` // kickoff | restart | mail | work | prompt; skip | batch (D204, not typed)
 	Detail string    `json:"detail,omitempty"`
 	Task   string    `json:"task,omitempty"`
 }
@@ -470,6 +473,66 @@ func (w Wake) Label() string {
 		return w.Kind + ": " + w.Detail
 	}
 	return w.Kind
+}
+
+// Typed says whether aw typed something for this record. The log also keeps wakes saved (D204):
+// "skip" is a message an idle agent wasn't woken for (Detail: its kind, or "cc"), "batch" a 📬
+// held by nudge_delay that went out for several messages (Detail: how many).
+func (w Wake) Typed() bool { return w.Kind != "skip" && w.Kind != "batch" }
+
+// SavedWakes counts the wakes the watcher saved (D204): messages not woken for, by kind (or cc),
+// and the wakes batching saved (a batch of n is n-1).
+type SavedWakes struct {
+	Skipped map[string]int
+	Batched int
+}
+
+func (s SavedWakes) Total() int {
+	n := s.Batched
+	for _, c := range s.Skipped {
+		n += c
+	}
+	return n
+}
+
+// String is aw usage's line, "" when nothing was saved.
+func (s SavedWakes) String() string {
+	if s.Total() == 0 {
+		return ""
+	}
+	var parts []string
+	if len(s.Skipped) > 0 {
+		var kinds []string
+		n := 0
+		for _, k := range slices.Sorted(maps.Keys(s.Skipped)) {
+			kinds = append(kinds, fmt.Sprintf("%s %d", k, s.Skipped[k]))
+			n += s.Skipped[k]
+		}
+		parts = append(parts, fmt.Sprintf("%d mail not woken for: %s", n, strings.Join(kinds, ", ")))
+	}
+	if s.Batched > 0 {
+		parts = append(parts, fmt.Sprintf("%d by batching", s.Batched))
+	}
+	return fmt.Sprintf("Wakes saved: %d (%s)", s.Total(), strings.Join(parts, "; "))
+}
+
+// Saved counts the wakes saved at or after from (zero = all).
+func Saved(wakes []Wake, from time.Time) SavedWakes {
+	s := SavedWakes{Skipped: map[string]int{}}
+	for _, w := range wakes {
+		if w.At.Before(from) {
+			continue
+		}
+		switch w.Kind {
+		case "skip":
+			s.Skipped[w.Detail]++
+		case "batch":
+			if n, err := strconv.Atoi(w.Detail); err == nil && n > 1 {
+				s.Batched += n - 1
+			}
+		}
+	}
+	return s
 }
 
 // LogWake appends one wake to the log at path.
@@ -523,7 +586,9 @@ type Window struct {
 func Attribute(turns []Turn, wakes []Wake, windows []Window) {
 	byAgent := map[string][]Wake{}
 	for _, w := range wakes {
-		byAgent[w.Agent] = append(byAgent[w.Agent], w)
+		if w.Typed() { // D204: a saved wake isn't one
+			byAgent[w.Agent] = append(byAgent[w.Agent], w)
+		}
 	}
 	for _, ws := range byAgent {
 		sort.SliceStable(ws, func(i, j int) bool { return ws[i].At.Before(ws[j].At) })

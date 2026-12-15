@@ -143,7 +143,16 @@ func usageCmd(d Deps) *cobra.Command {
 			if r.Skipped > 0 {
 				fmt.Fprintf(tw, "(%d transcript lines didn't parse)\n", r.Skipped)
 			}
-			return tw.Flush()
+			if err := tw.Flush(); err != nil {
+				return err
+			}
+			// D204: the wakes the watcher saved (mail not woken for, batches), from the wake log.
+			if wakes, err := usage.ReadWakes(p.wakeLog()); err == nil {
+				if line := usage.Saved(wakes, from).String(); line != "" {
+					fmt.Fprintln(w, line)
+				}
+			}
+			return nil
 		},
 	}
 	c.Flags().StringVar(&since, "since", "all", "hour, today, 7d, all, or a duration such as 24h")

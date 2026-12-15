@@ -42,12 +42,16 @@ func (p *project) watcher(d Deps) *watch.Watcher {
 		StallCheck:   s.StallCheck.D,
 		WaitingAlert: s.WaitingAlert.D,
 		TaskStale:    s.TaskStale.D,
+		NudgeDelay:   s.NudgeDelay.D,
 		WakeLog:      p.wakeLog(),
 		SyncQA:       p.Manager.SyncQA,
 		Usage:        p.usageFeed(d),
 		DailyBudget:  s.DailyBudget,
 		BurnAlert:    s.BurnAlert,
 		BurnFor:      s.BurnFor.D,
+	}
+	if s.NudgeSkip != nil { // D204
+		w.NudgeSkip = *s.NudgeSkip
 	}
 	if s.ContextHandoff != nil && *s.ContextHandoff > 0 { // D131
 		w.ContextHandoff, w.HandoffWait = *s.ContextHandoff, s.HandoffWait.D

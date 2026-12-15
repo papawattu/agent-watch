@@ -990,3 +990,19 @@ func TestCloseHumanCreatedAndDuplicate(t *testing.T) {
 		t.Fatalf("the human closing theirs: %+v %v", got, err)
 	}
 }
+
+// D204: the kinds whose mail moves a task to its recipient (or hands one over), so they always
+// wake it: every kind in the transition table, and task (an assignment).
+func TestMovesTask(t *testing.T) {
+	for _, k := range []string{"review-request", "changes-requested", "approved", "merged", "qa-passed", "qa-failed",
+		"accepted", "rejected", "blocked", "task"} {
+		if !MovesTask(k) {
+			t.Errorf("%s moves a task", k)
+		}
+	}
+	for _, k := range []string{"", "status", "done", "question", "answer", "request", "spec", "design", "bug", "groom"} {
+		if MovesTask(k) {
+			t.Errorf("%s doesn't move a task", k)
+		}
+	}
+}

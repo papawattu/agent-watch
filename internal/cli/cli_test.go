@@ -430,6 +430,7 @@ func TestWatchOnce(t *testing.T) {
 		!strings.Contains(e.tmux.Sent["aw-architect"][0], "👋 You are architect") {
 		t.Fatalf("kickoff pass:\n%s\nsent %v", out, e.tmux.Sent)
 	}
+	e.clk = e.clk.Add(20 * time.Second) // D204: nudge_delay
 	if out := e.run("", "watch", "--once"); !strings.Contains(out, "nudged architect") || len(e.tmux.Sent["aw-architect"]) != 2 {
 		t.Fatalf("nudge pass:\n%s\nsent %v", out, e.tmux.Sent)
 	}
@@ -451,8 +452,9 @@ func TestWatchWorkNudgeFromConfig(t *testing.T) {
 	e.run("orchestrator", "task", "new", "-s", "Design the API", "-m", "x")
 	e.run("orchestrator", "task", "assign", "T-1", "architect")
 	e.run("architect", "status", "idle")
-	e.run("", "watch", "--once") // kickoff
-	e.run("", "watch", "--once") // the assignment mail
+	e.run("", "watch", "--once")        // kickoff
+	e.clk = e.clk.Add(20 * time.Second) // D204: nudge_delay
+	e.run("", "watch", "--once")        // the assignment mail
 	e.clk = e.clk.Add(2 * time.Minute)
 	out := e.run("", "watch", "--once")
 	sent := e.tmux.Sent["aw-architect"]
