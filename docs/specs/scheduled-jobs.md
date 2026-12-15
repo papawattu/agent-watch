@@ -312,6 +312,6 @@ The evidence S3 is meant to collect. These were found by hand, by Claude watchin
 4. **The summary:** daily at 08:00 replacing the digest (proposed), or as well as the digest? Should the managers get a copy?
 5. **Groom's power:** may the orchestrator close tasks it created, and merge duplicates, without asking (proposed), or only propose?
 6. **Order:** the scheduler and cleanup first (proposed), or the summary first, since it's what you see?
-7. **Scaling down:** stop idle local agents automatically after 30 minutes (proposed), or only propose it in the summary at first?
+7. **Scaling down:** stop idle local agents automatically after 30 minutes (proposed), or only propose it in the summary at first? **Decided (human, 2026-12-15): automatic, both ways.** Scaling down doesn't take an agent out of the work: when work arrives for it, it's scaled up again (S10's Up rule).
 8. **Notes compaction:** may the job ask agents to compact their own notes without asking you (proposed: it only removes history already in the board and git), and shall I send the one-off compaction mail to pixme's reviewer, product-owner and qa now?
 9. **Tune's reach:** proposals only (proposed), or may it apply slot changes within a range you set?
