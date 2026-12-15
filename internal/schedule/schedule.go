@@ -43,6 +43,9 @@ type Record struct {
 	Exit   int       `json:"exit"`
 	Tail   string    `json:"tail,omitempty"`
 	PID    int       `json:"pid,omitempty"` // the process running it, while it runs
+	// Group is the job's own process group while it runs (D194): what a later watcher stops if
+	// the process running it died first, so a job never outlives its watcher unseen.
+	Group int `json:"group,omitempty"`
 }
 
 // State is schedule.json.
@@ -266,8 +269,11 @@ func (r *Runner) Tick() (started, finished []string, err error) {
 		if rec.PID != os.Getpid() && Alive(rec.PID) {
 			continue // aw schedule run has it
 		}
-		rec.Result, rec.End, rec.Exit, rec.PID = Interrupted, now, -1, 0
 		rec.Tail = "interrupted: the process running it stopped before it finished"
+		if rec.Group > 0 && syscall.Kill(-rec.Group, syscall.SIGKILL) == nil { // D194
+			rec.Tail += "; its leftover processes were stopped"
+		}
+		rec.Result, rec.End, rec.Exit, rec.PID, rec.Group = Interrupted, now, -1, 0, 0
 		lines = append(lines, Line{Job: name, Start: rec.Start, End: now, Result: Interrupted, Exit: -1})
 		finished = append(finished, name+" "+Interrupted)
 		changed = true
@@ -285,7 +291,7 @@ func (r *Runner) Tick() (started, finished []string, err error) {
 		r.wg.Add(1)
 		go func() {
 			defer r.wg.Done()
-			ru.out = execute(r.Root, ru.job, nil)
+			ru.out = execute(r.Root, ru.job, nil, r.grouped(ru.job.Name, ru.start))
 			close(ru.done)
 		}()
 	}
@@ -353,9 +359,29 @@ func (r *Runner) RunNow(name string, out io.Writer) (*Record, error) {
 	if err != nil {
 		return nil, err
 	}
-	o := execute(r.Root, j, out)
+	o := execute(r.Root, j, out, r.grouped(name, start))
 	rec := &Record{Start: start, End: start.Add(o.took), Result: o.result, Exit: o.exit, Tail: o.tail}
 	return rec, r.put(name, rec, o.bytes)
+}
+
+// grouped records a started run's process group in its record (D194), if the record is still
+// that run's.
+func (r *Runner) grouped(name string, start time.Time) func(int) {
+	return func(pgid int) {
+		unlock, err := lock(r.StateDir)
+		if err != nil {
+			return
+		}
+		defer unlock()
+		st, err := Load(r.StateDir)
+		if err != nil {
+			return
+		}
+		if rec := st.Jobs[name]; rec != nil && rec.Result == Running && rec.Start.Equal(start) && rec.PID == os.Getpid() {
+			rec.Group = pgid
+			save(r.StateDir, st)
+		}
+	}
 }
 
 // Record records a built-in job's run, such as the digest's.
@@ -410,7 +436,8 @@ func (t *tail) String() string {
 var waitDelay = 5 * time.Second
 
 // execute runs j with sh -c in root, in its own process group, which is killed at the timeout.
-func execute(root string, j config.ScheduleJob, out io.Writer) outcome {
+// started, if set, is told the group once it exists.
+func execute(root string, j config.ScheduleJob, out io.Writer, started func(pgid int)) outcome {
 	began := time.Now()
 	ctx, cancel := context.WithTimeout(context.Background(), j.Timeout.D)
 	defer cancel()
@@ -426,7 +453,13 @@ func execute(root string, j config.ScheduleJob, out io.Writer) outcome {
 		w = io.MultiWriter(t, out)
 	}
 	c.Stdout, c.Stderr = w, w
-	err := c.Run()
+	err := c.Start()
+	if err == nil {
+		if started != nil {
+			started(c.Process.Pid)
+		}
+		err = c.Wait()
+	}
 	o := outcome{result: OK, tail: t.String(), bytes: t.n, took: time.Since(began)}
 	var ee *exec.ExitError
 	switch {

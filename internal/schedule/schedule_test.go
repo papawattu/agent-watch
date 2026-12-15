@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -235,6 +236,54 @@ func TestRunningAndInterrupted(t *testing.T) {
 		t.Fatalf("after aw schedule run died: started %q finished %q", s, f)
 	}
 	r3.Wait()
+}
+
+// D194: a running job's record names its process group, and a run whose watcher died is stopped
+// with its group when the next watcher marks it interrupted, rather than left running unseen.
+func TestInterruptedStopsGroup(t *testing.T) {
+	fx := newFixture(t)
+	gate := filepath.Join(fx.root, "go")
+	j := job("slow", "while [ ! -f "+gate+" ]; do sleep 0.02; done", time.Hour, "")
+	r := fx.runner(j)
+	fx.tick(r)
+	var rec *Record
+	for deadline := time.Now().Add(3 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		if rec = fx.record("slow"); rec.Group > 0 || time.Now().After(deadline) {
+			break
+		}
+	}
+	if rec.Group <= 0 || !Alive(rec.Group) {
+		t.Fatalf("no live group recorded: %+v", rec)
+	}
+	os.WriteFile(gate, nil, 0o644)
+	r.Wait()
+
+	// A watcher died mid-run: its PID is gone, its job's group lives on.
+	dead := exec.Command("true")
+	dead.Run()
+	orphan := exec.Command("sleep", "30")
+	orphan.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if err := orphan.Start(); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- orphan.Wait() }()
+	defer orphan.Process.Kill()
+	st, _ := Load(fx.state)
+	st.Jobs["slow"] = &Record{Start: fx.now, Result: Running, PID: dead.Process.Pid, Group: orphan.Process.Pid}
+	save(fx.state, st)
+	fx.now = fx.now.Add(time.Minute) // not due again yet
+	if s, f := fx.tick(fx.runner(j)); f != "slow interrupted" || s != "" {
+		t.Fatalf("started %q finished %q", s, f)
+	}
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("the orphaned job's group survived")
+	}
+	if rec := fx.record("slow"); rec.Group != 0 || !strings.Contains(rec.Tail, "leftover processes were stopped") {
+		t.Fatalf("record: %+v", rec)
+	}
 }
 
 // D192: a job past its timeout is killed with its whole process group.
