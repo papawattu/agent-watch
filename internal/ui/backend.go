@@ -68,6 +68,14 @@ type Snapshot struct {
 	Endpoints []EndpointRow
 	// Queue is the remote agents' queued tasks in the dispatcher's order, with why each waits (D167).
 	Queue []QueueRow
+	// Decisions are what only the human can decide (D198), as last worked out by the summary or
+	// aw decisions.
+	Decisions []DecisionRow
+}
+
+// DecisionRow is one decision in :decisions (D198): its kind, age, what it is and the command.
+type DecisionRow struct {
+	Kind, Age, Text, Command, Key string
 }
 
 // QueueRow is one task queued for a remote agent (D167): aw queue's row and :queue's.

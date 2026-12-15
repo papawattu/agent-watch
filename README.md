@@ -92,10 +92,25 @@ aw schedule           # scheduled jobs: name, kind, every/at, last run, result, 
                       #     timeout = "30m"             # the default
                       #     on_fail = "mail"            # summary (default: recorded only), mail (you),
                       #                                 #   or task (filed with the output)
-                      #     [schedule.digest]           # empty: the daily digest outside auto mode too
+                      #     [schedule.summary]          # the daily summary; on in auto mode, and with
+                      #     at = "08:00"                #   this table outside it ([schedule.digest]
+                      #                                 #   is its old name); at: local, default 08:00
+                      #   The summary (the built-in job "summary", which replaced the digest) mails
+                      #   you, and only you: "Needs you (n)", each decision with its age and command
+                      #   (see aw decisions), then the blocked tasks, the Loop work since the last
+                      #   summary (dispatched, to review, merged, reverted, failed) and yesterday's
+                      #   Loop tokens. A missed 08:00 (watcher down) sends one summary when it's back.
                       #   spec: docs/specs/scheduled-jobs.md
 aw schedule run vulncheck   # run a job now in the foreground, recorded the same way (refused while
-                      #   it runs elsewhere); aw schedule run digest mails today's digest so far
+                      #   it runs elsewhere); aw schedule run summary mails the summary so far
+aw decisions          # what only you can decide, each with its command and how long it's been open
+                      #   (--json): push (the integration branch ahead of its upstream: git push),
+                      #   merge (refused by [auto] protect: aw merge T-n), plan (stopped by a rule and
+                      #   still waiting: aw loop approve|reject), PR (open on GitHub, its head already
+                      #   merged: gh pr close n; gh is only read, and only for a github.com origin).
+                      #   Worked out afresh each time; .aw/state/decisions.json keeps first-seen times,
+                      #   so an open decision shows its age, and drops what's settled. TUI: :decisions
+                      #   (the last list worked out)
 aw down               # stop the team and the watcher
 aw restart [agent...] # stop and start the team or named agents; the watcher (and a TUI in its session) keeps running
 ```

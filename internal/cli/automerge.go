@@ -38,6 +38,7 @@ func (p *project) autoMerge(t *task.Task) remote.MergeResult {
 	for _, f := range strings.Fields(string(out)) {
 		for _, g := range p.Config.Auto.Protect {
 			if auto.Match(g, f) {
+				p.noteRefusal(t, f, g) // D198: a decision in the summary
 				return remote.MergeResult{Refused: fmt.Sprintf("%s's branch %s touches %s (protected: %s), so aw won't merge it by itself. "+
 					"Merge it yourself with `aw merge %s` if it's right.", t.ID, t.Branch, f, g, t.ID)}
 			}

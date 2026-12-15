@@ -20,6 +20,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"agent-watch/internal/agent"
+	"agent-watch/internal/decisions"
 	"agent-watch/internal/mail"
 	"agent-watch/internal/plan"
 	"agent-watch/internal/task"
@@ -169,6 +170,13 @@ func (b *tuiBackend) Load() (ui.Snapshot, error) {
 	}
 	if s.Queue, err = queueRows(p, tasks); err != nil {
 		s.Problems = append(s.Problems, "queue not shown: "+err.Error())
+	}
+	if ds, err := decisions.Stored(filepath.Join(p.Home, "state")); err != nil { // D198: no git or gh per refresh
+		s.Problems = append(s.Problems, "decisions not shown: "+err.Error())
+	} else {
+		for _, d := range ds {
+			s.Decisions = append(s.Decisions, ui.DecisionRow{Kind: d.Kind, Age: decisions.Age(now.Sub(d.Since)), Text: d.Text, Command: d.Command, Key: d.Key})
+		}
 	}
 	sts, err := p.Manager.Status()
 	if err != nil {

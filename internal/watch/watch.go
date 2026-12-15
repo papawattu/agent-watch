@@ -5,6 +5,7 @@ package watch
 
 import (
 	"agent-watch/internal/coxswain"
+	"agent-watch/internal/decisions"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -112,12 +113,16 @@ type Watcher struct {
 	// poll) and hands a passing one to the plan deciders, then to the human after ApproveWait.
 	Approve     string
 	ApproveWait time.Duration
-	// Digest turns on the daily digest to the human (D177, auto mode). DayTokens reports the Loop
-	// tokens spent on a local day; nil = not shown.
-	Digest    bool
+	// Summary turns on the daily summary to the human at SummaryAt ("HH:MM" local, "" = 08:00):
+	// D198, replacing D177's digest. DayTokens reports the Loop tokens spent on a local day; nil =
+	// not shown. Decide is where the summary's decisions come from, and where a plan stopped by a
+	// rule is recorded as one; nil = no decisions.
+	Summary   bool
+	SummaryAt string
 	DayTokens func(day time.Time) (int64, error)
-	// Schedule runs [schedule]'s command jobs in the background (D192), and records the digest's
-	// runs as the built-in job "digest"; nil = none.
+	Decide    *decisions.Sources
+	// Schedule runs [schedule]'s command jobs in the background (D192), and records the summary's
+	// runs as the built-in job "summary"; nil = none.
 	Schedule *schedule.Runner
 	// LoopMailTo, if set, gets the Loop event mail the human would get (D177, auto mode); a plan
 	// stopped by a rule still goes to the human.
@@ -301,8 +306,10 @@ type state struct {
 	// outage already reported, and when Loops were last listed.
 	Loops     map[string][]string `json:"loops,omitempty"`
 	LoopsInit bool                `json:"loops_init,omitempty"`
-	// Day is the Loop work logged for the digest (D177).
-	Day *dayLog `json:"day,omitempty"`
+	// Day is the Loop work logged since the last summary (D177, D198), and SummaryLast when that
+	// summary went (or when the watcher first counted from).
+	Day         *dayLog   `json:"day,omitempty"`
+	SummaryLast time.Time `json:"summary_last,omitzero"`
 	// Accepted are accepted tasks after_accept has seen (D176); AcceptedInit marks the first look.
 	Accepted     []string `json:"accepted,omitempty"`
 	AcceptedInit bool     `json:"accepted_init,omitempty"`
@@ -427,7 +434,7 @@ func (w *Watcher) Tick() (Report, error) {
 	if err := w.spend(st, now, &r); err != nil {
 		return r, err
 	}
-	if err := w.digest(st, now, tasks, &r); err != nil {
+	if err := w.summary(st, now, tasks, &r); err != nil {
 		return r, err
 	}
 	if w.Schedule != nil { // D192: starts and collects only; the jobs run in the background
@@ -439,33 +446,52 @@ func (w *Watcher) Tick() (Report, error) {
 	return r, w.save(st)
 }
 
-// dayLog is one local day's Loop work, for the digest (D177).
+// dayLog is the Loop work since the last summary (D177, D198); Date is the local day it began.
 type dayLog struct {
 	Date                                            string   `json:"date"`
 	Dispatched, Delivered, Merged, Reverted, Failed []string `json:",omitempty"`
 }
 
-// digest logs this pass's Loop work and, when the local day turns, mails the human the last
-// day's digest (D177).
-func (w *Watcher) digest(st *state, now time.Time, tasks []*task.Task, r *Report) error {
-	if !w.Digest {
+func (w *Watcher) summaryAt() string {
+	if w.SummaryAt == "" {
+		return "08:00"
+	}
+	return w.SummaryAt
+}
+
+// summary logs this pass's Loop work and, once summary_at has come since the last summary,
+// mails the human the summary of the time since (D198). A watcher down past summary_at sends one
+// when it's back, not one per day missed.
+func (w *Watcher) summary(st *state, now time.Time, tasks []*task.Task, r *Report) error {
+	if !w.Summary {
 		return nil
 	}
-	today := now.Local().Format("2006-01-02")
-	if st.Day != nil && st.Day.Date != today {
-		err := w.sendDigest(st.Day, tasks)
-		if w.Schedule != nil { // D192: the digest is the built-in job "digest"
-			if rerr := w.Schedule.Record("digest", now, w.Now(), err); rerr != nil && err == nil {
+	if st.SummaryLast.IsZero() { // first look: count from now, or from the digest's day log
+		st.SummaryLast = now
+		if st.Day != nil {
+			if day, err := time.ParseInLocation("2006-01-02", st.Day.Date, time.Local); err == nil && day.Before(now) {
+				st.SummaryLast = day
+			}
+		}
+	}
+	if schedule.LastAt(w.summaryAt(), now).After(st.SummaryLast) {
+		d := st.Day
+		if d == nil {
+			d = &dayLog{}
+		}
+		err := w.sendSummary(d, tasks, st.SummaryLast, now, now.Local().AddDate(0, 0, -1))
+		if w.Schedule != nil { // D192: the summary is a built-in job
+			if rerr := w.Schedule.Record("summary", now, w.Now(), err); rerr != nil && err == nil {
 				r.ScheduleErr = rerr.Error()
 			}
 		}
 		if err != nil {
 			return err
 		}
-		st.Day = nil
+		st.Day, st.SummaryLast = nil, now
 	}
 	if st.Day == nil {
-		st.Day = &dayLog{Date: today}
+		st.Day = &dayLog{Date: now.Local().Format("2006-01-02")}
 	}
 	d := st.Day
 	for _, x := range r.Dispatched {
@@ -485,10 +511,9 @@ func (w *Watcher) digest(st *state, now time.Time, tasks []*task.Task, r *Report
 	return nil
 }
 
-// DigestNow mails the human the digest of the local day so far (aw schedule run digest, D192).
-// The watcher's log of the day is left as it is, so the full day's digest still goes when the
-// day turns.
-func (w *Watcher) DigestNow() error {
+// SummaryNow mails the human the summary so far (aw schedule run summary, D198). The watcher's
+// log is left as it is, so the next summary still covers the whole time since the last.
+func (w *Watcher) SummaryNow() error {
 	st, err := w.load()
 	if err != nil {
 		return err
@@ -499,47 +524,74 @@ func (w *Watcher) DigestNow() error {
 			return err
 		}
 	}
-	today := w.Now().Local().Format("2006-01-02")
-	d := st.Day
-	if d == nil || d.Date != today {
-		d = &dayLog{Date: today}
+	now := w.Now()
+	d, since := st.Day, st.SummaryLast
+	if d == nil {
+		d = &dayLog{}
 	}
-	return w.sendDigest(d, tasks)
+	if since.IsZero() {
+		n := now.Local()
+		since = time.Date(n.Year(), n.Month(), n.Day(), 0, 0, 0, 0, time.Local)
+	}
+	return w.sendSummary(d, tasks, since, now, now)
 }
 
-func (w *Watcher) sendDigest(d *dayLog, tasks []*task.Task) error {
+// sendSummary mails the human: the decisions only they can make, each with its command and age;
+// the blocked tasks; the Loop work since; and tokensDay's Loop tokens. No copy to the managers.
+func (w *Watcher) sendSummary(d *dayLog, tasks []*task.Task, since, now, tokensDay time.Time) error {
 	var b strings.Builder
-	line := func(label string, xs []string) {
-		if len(xs) > 0 {
-			fmt.Fprintf(&b, "%s: %s\n", label, strings.Join(xs, ", "))
+	if w.Decide != nil {
+		l, err := w.Decide.Current(now)
+		if err != nil {
+			l.Notes = append(l.Notes, "decisions not worked out: "+err.Error())
 		}
+		b.WriteString(decisions.Format(l, now))
+		b.WriteString("\n")
 	}
-	line("Dispatched", d.Dispatched)
-	line("Delivered", d.Delivered)
-	line("Merged", d.Merged)
-	line("Reverted", d.Reverted)
-	line("Failed", d.Failed)
-	if b.Len() == 0 {
-		b.WriteString("No Loop work.\n")
-	}
-	if w.DayTokens != nil {
-		if day, err := time.ParseInLocation("2006-01-02", d.Date, time.Local); err == nil {
-			if n, err := w.DayTokens(day.Add(12 * time.Hour)); err == nil {
-				fmt.Fprintf(&b, "Loop tokens: %s\n", capacity.Tokens(n))
-			}
-		}
-	}
-	var needs []string
+	var blocked []string
 	for _, t := range tasks {
 		if t.State == task.Blocked {
-			needs = append(needs, fmt.Sprintf("  %s %s (blocked)", t.ID, t.Title))
+			x := t.ID + " " + t.Title
+			if !t.Updated.IsZero() {
+				x += " (" + decisions.Age(now.Sub(t.Updated)) + ")"
+			}
+			blocked = append(blocked, x)
 		}
 	}
-	if len(needs) > 0 {
-		fmt.Fprintf(&b, "\nNeeds you:\n%s\n", strings.Join(needs, "\n"))
+	if len(blocked) > 0 {
+		fmt.Fprintf(&b, "Blocked (%d): %s\n", len(blocked), strings.Join(blocked, "; "))
+	}
+	var done []string
+	part := func(label string, xs []string) {
+		if len(xs) > 0 {
+			ids := make([]string, len(xs))
+			for i, x := range xs {
+				ids[i] = x
+				if label == "dispatched" {
+					ids[i], _, _ = strings.Cut(x, " ") // "T-1 loop-name"
+				}
+			}
+			done = append(done, fmt.Sprintf("%d %s (%s)", len(xs), label, strings.Join(ids, ", ")))
+		}
+	}
+	part("dispatched", d.Dispatched)
+	part("to review", d.Delivered)
+	part("merged", d.Merged)
+	part("reverted", d.Reverted)
+	part("failed", d.Failed)
+	if len(done) == 0 {
+		done = []string{"no Loop work"}
+	}
+	fmt.Fprintf(&b, "Done since %s: %s\n", since.Local().Format("2006-01-02 15:04"), strings.Join(done, ", "))
+	if w.DayTokens != nil {
+		n := tokensDay.Local()
+		noon := time.Date(n.Year(), n.Month(), n.Day(), 12, 0, 0, 0, time.Local)
+		if tok, err := w.DayTokens(noon); err == nil {
+			fmt.Fprintf(&b, "Loop tokens %s: %s\n", noon.Format("2006-01-02"), capacity.Tokens(tok))
+		}
 	}
 	_, err := w.Store.Send(&mail.Message{From: mail.Watcher, To: []string{mail.Human}, Kind: "status",
-		Subject: "digest " + d.Date, Body: b.String()})
+		Subject: "summary " + now.Local().Format("2006-01-02"), Body: b.String()})
 	return err
 }
 
@@ -1812,6 +1864,13 @@ func (w *Watcher) watchLoops(st *state, now time.Time, r *Report) error {
 				switch deciders := w.planDeciders(); {
 				case reason != "":
 					to, what = []string{mail.Human}, "plan stopped by a rule"
+					if w.Decide != nil { // D198: a decision for the summary until the plan is decided
+						if err := decisions.Note(w.Decide.StateDir, "plan:"+ref, decisions.Pending{Kind: decisions.Plan, Event: e.key, At: now,
+							Text:    l.Name + " stopped: " + reason,
+							Command: "aw loop approve " + ref + " | aw loop reject " + ref + " --reason ..."}); err != nil {
+							return fmt.Errorf("recording the stopped plan: %w", err)
+						}
+					}
 					body = "Loop " + ref + "\nGoal: " + l.Goal + "\n\naw's rules kept this plan from the orchestrator: " + reason + ". Decide on it yourself.\n\n" + e.body
 				case len(deciders) > 0:
 					to = deciders

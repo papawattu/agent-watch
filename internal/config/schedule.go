@@ -16,10 +16,12 @@ type Schedule struct {
 	// Quiet is "HH:MM-HH:MM" local: jobs that use an LLM wait outside it (none yet; command jobs
 	// ignore it).
 	Quiet string
-	// Digest is set by an empty [schedule.digest]: the daily digest (D177) is sent even outside
-	// auto mode. In auto mode it's sent anyway.
-	Digest bool
-	Jobs   []ScheduleJob // command jobs, sorted by name
+	// Summary is set by [schedule.summary] (or [schedule.digest], its old name): the daily
+	// summary to the human (D198, replacing D177's digest) is sent even outside auto mode. In
+	// auto mode it's sent anyway. SummaryAt is its at ("HH:MM" local; "" = 08:00).
+	Summary   bool
+	SummaryAt string
+	Jobs      []ScheduleJob // command jobs, sorted by name
 }
 
 // ScheduleJob is one [schedule.<name>] command job.
@@ -32,9 +34,17 @@ type ScheduleJob struct {
 	OnFail  string   `toml:"on_fail"` // summary (default: recorded only) | mail (the human) | task (filed with the output)
 }
 
+// SummaryTime is when the daily summary goes: at in [schedule.summary], default 08:00 local.
+func (s Schedule) SummaryTime() string {
+	if s.SummaryAt == "" {
+		return "08:00"
+	}
+	return s.SummaryAt
+}
+
 // FutureBuiltins are the spec's built-in jobs that aren't built yet: a table with one of these
 // names and no run is an error that says so.
-var FutureBuiltins = []string{"cleanup", "groom", "lessons", "health", "summary", "trim", "tune", "scale", "mail"}
+var FutureBuiltins = []string{"cleanup", "groom", "lessons", "health", "trim", "tune", "scale", "mail"}
 
 var (
 	jobName = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]*$`)
@@ -79,11 +89,17 @@ func parseSchedule(md toml.MetaData, raw map[string]toml.Primitive) (Schedule, e
 		if err := md.PrimitiveDecode(prim, &j); err != nil {
 			return s, fmt.Errorf("schedule.%s: %w", name, err)
 		}
-		if name == "digest" {
-			if j.Every.D != 0 || j.At != "" || j.Run != "" || j.Timeout.D != 0 || j.OnFail != "" {
-				return s, fmt.Errorf("schedule.digest: the digest is sent when the local day turns and takes no settings yet (an empty [schedule.digest] turns it on outside auto mode)")
+		if name == "summary" || name == "digest" { // D198: digest is the summary's old name
+			if _, both := raw["summary"]; name == "digest" && both {
+				return s, fmt.Errorf("schedule.digest is the old name of schedule.summary; keep one")
 			}
-			s.Digest = true
+			if j.Every.D != 0 || j.Run != "" || j.Timeout.D != 0 || j.OnFail != "" {
+				return s, fmt.Errorf("schedule.%s: the summary takes only at = \"HH:MM\" (local, default 08:00); an empty table turns it on outside auto mode", name)
+			}
+			if _, _, ok := ParseClock(j.At); j.At != "" && !ok {
+				return s, fmt.Errorf("schedule.%s: at must be HH:MM (24-hour, local), got %q", name, j.At)
+			}
+			s.Summary, s.SummaryAt = true, j.At
 			continue
 		}
 		if j.Run == "" {

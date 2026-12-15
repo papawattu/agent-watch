@@ -3,11 +3,13 @@ package watch
 import (
 	"errors"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"agent-watch/internal/coxswain"
+	"agent-watch/internal/decisions"
 	"agent-watch/internal/mail"
 	"agent-watch/internal/persona"
 	"agent-watch/internal/task"
@@ -565,6 +567,8 @@ func TestAutoApproveRouting(t *testing.T) {
 	c.set("bad", func(l *coxswain.Loop) { l.Phase = "Implementing" })
 	fx.w.Loops, fx.w.LoopAlerts = c.list, []string{"approval"}
 	fx.w.Approve, fx.w.ApproveWait = "orchestrator", 30*time.Minute
+	stops := t.TempDir()
+	fx.w.Decide = &decisions.Sources{StateDir: stops}
 	peekErr := errors.New("plan peek pod did not run (phase=Pending)")
 	fx.w.CheckPlan = func(l coxswain.Loop) (string, string, error) {
 		if peekErr != nil {
@@ -603,6 +607,16 @@ func TestAutoApproveRouting(t *testing.T) {
 	}
 	if ms := human(fx, "loop bad"); !strings.Contains(ms[0].Body, "max_plan_bytes") {
 		t.Fatalf("names the rule: %s", ms[0].Body)
+	}
+	// D198: the stopped plan is a decision for the summary, with both commands; the clean one isn't.
+	noGit := func(...string) (string, error) { return "", errors.New("no git") }
+	l, err := decisions.Sources{StateDir: stops, Git: noGit}.Current(fx.clk.t)
+	if err != nil || len(l.Decisions) != 1 {
+		t.Fatalf("decisions: %v %+v", err, l)
+	}
+	if d := l.Decisions[0]; d.Kind != decisions.Plan || !strings.HasSuffix(d.Key, "/bad") || !strings.Contains(d.Text, "max_plan_bytes") ||
+		!strings.Contains(d.Command, "aw loop approve "+strings.TrimPrefix(d.Key, "plan:")) || !strings.Contains(d.Command, "aw loop reject ") {
+		t.Fatalf("the stopped plan: %+v", d)
 	}
 	if ms := fx.inbox("orchestrator"); len(ms) == 0 || !strings.Contains(ms[len(ms)-1].Body, `".github/workflows/ci.yml"`) {
 		t.Fatalf("the orchestrator is told what the plan mentions (D197)")
@@ -668,18 +682,34 @@ func TestAfterAccept(t *testing.T) {
 	}
 }
 
-// D177 (auto-loops A7): in auto mode the watcher keeps a log of the day's Loop work and mails
-// the human one digest when the local day turns: dispatched, delivered, merged, reverted,
-// failed, the day's Loop tokens, and what needs the human (blocked tasks). Loop event mail goes
-// to the orchestrator instead of the human, except a plan stopped by a rule.
-func TestDigest(t *testing.T) {
+// D177 (auto-loops A7), D198 (scheduled-jobs S6): the daily summary replaces the digest. Loop
+// event mail goes to the orchestrator in auto mode, not the human. At summary_at (08:00 local)
+// The human, and only the human, gets the decisions only they can make with their commands and
+// ages, then what's blocked and the Loop work since the last summary. A missed time sends one
+// summary, not one per day missed; a watcher upgraded from the digest sends its first at once.
+func TestSummary(t *testing.T) {
 	fx, c := loopFixture(t)
 	c.loops = nil
-	fx.w.Digest = true
+	fx.clk.t = time.Date(2026, 12, 3, 9, 0, 0, 0, time.Local)
+	fx.w.Summary = true // SummaryAt "" = 08:00
 	fx.w.LoopMailTo = []string{"orchestrator"}
-	fx.w.DayTokens = func(day time.Time) (int64, error) { return 1_500_000, nil }
+	var tokensDay time.Time
+	fx.w.DayTokens = func(day time.Time) (int64, error) { tokensDay = day; return 1_500_000, nil }
 	var tasks []*task.Task
 	fx.w.Tasks = func() ([]*task.Task, error) { return tasks, nil }
+	ahead := "2\n"
+	fx.w.Decide = &decisions.Sources{StateDir: filepath.Join(fx.m.Home, "state"), Branch: "main",
+		Git: func(args ...string) (string, error) {
+			switch strings.Join(args, " ") {
+			case "rev-parse --abbrev-ref --symbolic-full-name main@{upstream}":
+				return "origin/main\n", nil
+			case "rev-list --count origin/main..main":
+				return ahead, nil
+			case "log --format=%s origin/main..main":
+				return "Merge T-2: Thing (aw/t-2)\n", nil
+			}
+			return "", errors.New("unexpected git")
+		}}
 	moves := []RemoteResult{
 		{Dispatched: []string{"T-1 cox-t-1-1"}},
 		{Moved: []string{"T-1 review-request", "T-2 merged abc123", "T-3 reverted, T-9 filed"}},
@@ -694,40 +724,93 @@ func TestDigest(t *testing.T) {
 	}
 	fx.tick()
 	c.set("l1", func(l *coxswain.Loop) { l.Phase = "Implementing" })
-	fx.clk.t = fx.clk.t.Add(time.Minute)
+	fx.clk.Add(time.Minute)
 	fx.tick()
 	c.set("l1", func(l *coxswain.Loop) {
 		l.Phase, l.FailedReason, l.FailedMessage, l.FailedAt = "Failed", "Error", "boom", fx.clk.t
 	})
-	fx.clk.t = fx.clk.t.Add(time.Minute)
+	fx.clk.Add(time.Minute)
 	fx.tick()
-	if ms := human(fx, "loop l1"); len(ms) != 0 {
-		t.Fatalf("Loop event mail went to the human in auto mode: %+v", ms)
-	}
 	if n := len(inbox(fx, "orchestrator", "loop l1")); n != 1 {
 		t.Fatalf("the orchestrator got %d Loop event mails", n)
 	}
-	if ms := human(fx, "digest"); len(ms) != 0 {
-		t.Fatal("a digest before the day turned")
-	}
-	tasks = []*task.Task{{ID: "T-3", Title: "Thing", State: task.Blocked}}
-	fx.clk.t = fx.clk.t.Add(24 * time.Hour)
+	// Midnight passes: no mail yet (the digest went then); 07:59 neither.
+	tasks = []*task.Task{{ID: "T-3", Title: "Thing", State: task.Blocked, Updated: time.Date(2026, 12, 3, 6, 0, 0, 0, time.Local)}}
+	fx.clk.t = time.Date(2026, 12, 4, 0, 30, 0, 0, time.Local)
 	fx.tick()
-	ms := human(fx, "digest")
-	if len(ms) != 1 {
-		t.Fatalf("digests: %d", len(ms))
+	fx.clk.t = time.Date(2026, 12, 4, 7, 59, 0, 0, time.Local)
+	fx.tick()
+	if ms := human(fx, "summary"); len(ms) != 0 {
+		t.Fatalf("a summary before 08:00: %s", ms[0].Body)
 	}
-	for _, want := range []string{"Dispatched: T-1", "Delivered: T-1", "Merged: T-2", "Reverted: T-3", "Failed: ", "l1", "1.5M", "T-3 Thing (blocked)"} {
-		if !strings.Contains(ms[0].Body, want) {
-			t.Errorf("digest lacks %q:\n%s", want, ms[0].Body)
+	fx.clk.t = time.Date(2026, 12, 4, 8, 0, 0, 0, time.Local)
+	fx.tick()
+	ms := human(fx, "summary")
+	if len(ms) != 1 || ms[0].Subject != "summary 2026-12-04" {
+		t.Fatalf("summaries: %d", len(ms))
+	}
+	body := ms[0].Body
+	t.Logf("summary:\n%s", body)
+	for _, want := range []string{"Needs you (1):\n", "push", "new", "main is 2 commits ahead of origin/main (T-2 merged)", "git push origin main",
+		"Blocked (1): T-3 Thing (26h)", "Done since 2026-12-03 09:00:", "1 dispatched (T-1)", "1 to review (T-1)", "1 merged (T-2)",
+		"1 reverted (T-3 reverted, T-9 filed)", "1 failed (l1)", "Loop tokens 2026-12-03: 1.5M"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("summary lacks %q:\n%s", want, body)
 		}
 	}
-	fx.clk.t = fx.clk.t.Add(time.Hour)
+	if !strings.HasPrefix(body, "Needs you") {
+		t.Errorf("the decisions come first:\n%s", body)
+	}
+	if tokensDay.Format("2006-01-02") != "2026-12-03" {
+		t.Errorf("tokens of %s, want yesterday's", tokensDay)
+	}
+	if n := len(inbox(fx, "orchestrator", "summary")); n != 0 {
+		t.Fatalf("the managers get no copy: %d", n)
+	}
+	fx.clk.Add(time.Hour)
 	fx.tick()
-	fx.clk.t = fx.clk.t.Add(24 * time.Hour)
+	if n := len(human(fx, "summary")); n != 1 {
+		t.Fatalf("one summary a day: %d", n)
+	}
+	// A quiet day: still a summary, and the open push shows its age, not as new.
+	tasks = nil
+	fx.clk.t = time.Date(2026, 12, 5, 8, 0, 30, 0, time.Local)
 	fx.tick()
-	if ms := human(fx, "digest"); len(ms) != 2 || !strings.Contains(ms[1].Body, "No Loop work") {
-		t.Fatalf("a quiet day still gets its digest: %d", len(ms))
+	ms = human(fx, "summary")
+	if len(ms) != 2 || !strings.Contains(ms[1].Body, "no Loop work") || !strings.Contains(ms[1].Body, "push  24h") || strings.Contains(ms[1].Body, "Blocked") {
+		t.Fatalf("a quiet day's summary (%d):\n%s", len(ms), ms[len(ms)-1].Body)
+	}
+	// Down from 07:00 on the 6th until 11:00 on the 9th: one summary when it's back.
+	fx.clk.t = time.Date(2026, 12, 9, 11, 0, 0, 0, time.Local)
+	ahead = "0\n"
+	fx.tick()
+	fx.clk.Add(time.Minute)
+	fx.tick()
+	ms = human(fx, "summary")
+	if len(ms) != 3 || !strings.Contains(ms[2].Body, "Needs you: nothing.") {
+		t.Fatalf("after missing three: %d\n%s", len(ms), ms[len(ms)-1].Body)
+	}
+}
+
+// D198: a watcher state from the digest (a day log, no summary yet) counts from that day's start,
+// so the first summary isn't a day late.
+func TestSummaryFromDigestState(t *testing.T) {
+	fx := setup(t, "[team]\norchestrator = 1\n")
+	fx.clk.t = time.Date(2026, 12, 4, 9, 0, 0, 0, time.Local)
+	fx.w.Summary = true
+	os.MkdirAll(filepath.Dir(fx.w.StateFile), 0o755)
+	os.WriteFile(fx.w.StateFile, []byte(`{"agents":{},"day":{"date":"2026-12-04","Merged":["T-5"]}}`), 0o644)
+	fx.tick()
+	if ms := human(fx, "summary"); len(ms) != 1 || !strings.Contains(ms[0].Body, "1 merged (T-5)") || !strings.Contains(ms[0].Body, "Done since 2026-12-04 00:00") {
+		t.Fatalf("first summary after the upgrade: %+v", ms)
+	}
+	// With no state at all, the first summary waits for 08:00.
+	fx2 := setup(t, "[team]\norchestrator = 1\n")
+	fx2.clk.t = time.Date(2026, 12, 4, 9, 0, 0, 0, time.Local)
+	fx2.w.Summary = true
+	fx2.tick()
+	if ms := human(fx2, "summary"); len(ms) != 0 {
+		t.Fatal("a new watcher mails a summary at once")
 	}
 }
 

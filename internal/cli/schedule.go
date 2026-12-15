@@ -11,6 +11,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"agent-watch/internal/config"
 	"agent-watch/internal/mail"
 	"agent-watch/internal/schedule"
 	"agent-watch/internal/task"
@@ -35,9 +36,9 @@ func (p *project) scheduler(now func() time.Time) *schedule.Runner {
 		}}
 }
 
-// digestOn reports whether the watcher sends the daily digest (D177): in auto mode, or with an
-// empty [schedule.digest] (D192).
-func (p *project) digestOn() bool { return p.Config.AutoOn() || p.Config.Schedule.Digest }
+// summaryOn reports whether the watcher sends the daily summary (D198, D177's digest): in auto
+// mode, or with [schedule.summary] (D192).
+func (p *project) summaryOn() bool { return p.Config.AutoOn() || p.Config.Schedule.Summary }
 
 // ScheduleRow is one job in aw schedule.
 type ScheduleRow struct {
@@ -55,13 +56,17 @@ func scheduleRows(p *project, now time.Time) ([]ScheduleRow, error) {
 		return nil, err
 	}
 	rows := []ScheduleRow{}
-	if p.digestOn() {
-		row := ScheduleRow{Job: "digest", Kind: "built-in", When: "daily, when the day turns"}
-		if rec := st.Jobs["digest"]; rec != nil {
+	if p.summaryOn() {
+		at := p.Config.Schedule.SummaryTime()
+		row := ScheduleRow{Job: "summary", Kind: "built-in", When: "daily at " + at}
+		rec := st.Jobs["summary"]
+		if rec == nil {
+			rec = st.Jobs["digest"] // D198: its runs under its old name
+		}
+		if rec != nil {
 			row.Last, row.Result = rec.Start, rec.Result
 		}
-		n := now.Local()
-		row.Next = time.Date(n.Year(), n.Month(), n.Day()+1, 0, 0, 0, 0, time.Local)
+		row.Next = schedule.Next(config.ScheduleJob{Name: "summary", At: at}, rec, now)
 		rows = append(rows, row)
 	}
 	for _, j := range p.Config.Schedule.Jobs {
@@ -141,25 +146,25 @@ func scheduleCmd(d Deps) *cobra.Command {
 			}
 			out := cmd.OutOrStdout()
 			r := p.scheduler(d.Now)
-			if args[0] == "digest" {
-				if !p.digestOn() {
-					return errors.New("the digest is off: it's sent in auto mode, or with an empty [schedule.digest] in aw.toml")
+			if args[0] == "summary" || args[0] == "digest" { // D198: digest is its old name
+				if !p.summaryOn() {
+					return errors.New("the summary is off: it's sent in auto mode, or with [schedule.summary] in aw.toml")
 				}
 				start := d.Now()
-				err := p.watcher(d).DigestNow()
-				if rerr := r.Record("digest", start, d.Now(), err); rerr != nil && err == nil {
+				err := p.watcher(d).SummaryNow()
+				if rerr := r.Record("summary", start, d.Now(), err); rerr != nil && err == nil {
 					err = rerr
 				}
 				if err != nil {
 					return err
 				}
-				fmt.Fprintln(out, "digest: mailed the human today's digest so far")
+				fmt.Fprintln(out, "summary: mailed the human the summary so far")
 				return nil
 			}
 			if _, ok := r.Job(args[0]); !ok {
 				names := []string{}
-				if p.digestOn() {
-					names = append(names, "digest")
+				if p.summaryOn() {
+					names = append(names, "summary")
 				}
 				for _, j := range p.Config.Schedule.Jobs {
 					names = append(names, j.Name)

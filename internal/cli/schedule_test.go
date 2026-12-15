@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func (e *env) appendConfig(s string) {
@@ -41,7 +42,7 @@ func TestScheduleCommands(t *testing.T) {
 	e.fails("", "broken: failed (exit 4)", "schedule", "run", "broken")
 	e.fails("builder-1", "for the human", "schedule", "run", "hello")
 	e.fails("", "no scheduled job \"nope\" (jobs: broken, hello)", "schedule", "run", "nope")
-	e.fails("", "the digest is off", "schedule", "run", "digest")
+	e.fails("", "the summary is off", "schedule", "run", "summary")
 	var rows []ScheduleRow
 	if err := json.Unmarshal([]byte(e.run("", "schedule", "--json")), &rows); err != nil || len(rows) != 2 ||
 		rows[0].Job != "broken" || rows[0].Result != "failed" || rows[1].Result != "ok" || rows[1].Next.IsZero() {
@@ -63,17 +64,32 @@ func TestScheduleCommands(t *testing.T) {
 		t.Fatalf("schedule.jsonl has %d lines:\n%s", n, log)
 	}
 
-	e.appendConfig("[schedule.digest]\n")
-	if out := e.run("", "schedule"); !strings.Contains(out, "digest") || !strings.Contains(out, "built-in") {
-		t.Fatalf("digest not listed:\n%s", out)
+	// D198: the summary, the digest's successor, is the built-in job; a stored "digest" run is
+	// its last run until it runs as "summary".
+	e.appendConfig("[schedule.summary]\nat = \"07:30\"\n")
+	if out := e.run("", "schedule"); !strings.Contains(out, "summary") || !strings.Contains(out, "built-in") || !strings.Contains(out, "daily at 07:30") ||
+		!strings.Contains(out, "never ran") {
+		t.Fatalf("summary not listed:\n%s", out)
 	}
-	if out := e.run("", "schedule", "run", "digest"); !strings.Contains(out, "digest: mailed") {
-		t.Fatalf("digest run:\n%s", out)
+	if err := e.project().scheduler(time.Now).Record("digest", e.clk, e.clk, nil); err != nil {
+		t.Fatal(err)
 	}
-	if out := e.run("", "mail", "inbox"); !strings.Contains(out, "digest ") {
-		t.Fatalf("no digest mail:\n%s", out)
+	if out := e.run("", "schedule"); strings.Contains(out, "never ran") {
+		t.Fatalf("the digest's stored run isn't read:\n%s", out)
 	}
-	if out := e.run("", "schedule"); !strings.Contains(out, "built-in") || !strings.Contains(out, " ok ") {
-		t.Fatalf("digest's run not recorded:\n%s", out)
+	if out := e.run("", "schedule", "run", "summary"); !strings.Contains(out, "summary: mailed") {
+		t.Fatalf("summary run:\n%s", out)
+	}
+	if out := e.run("", "mail", "inbox"); !strings.Contains(out, "summary ") {
+		t.Fatalf("no summary mail:\n%s", out)
+	}
+	if out := e.latest(""); !strings.Contains(out, "Needs you") || !strings.Contains(out, "Done since") {
+		t.Fatalf("the summary mail:\n%s", out)
+	}
+	if out := e.run("", "schedule", "run", "digest"); !strings.Contains(out, "summary: mailed") {
+		t.Fatalf("digest is still a name for it:\n%s", out)
+	}
+	if out := e.run("", "schedule", "--json"); !strings.Contains(out, `"job":"summary"`) || strings.Contains(out, `"job":"digest"`) {
+		t.Fatalf("summary's run not recorded:\n%s", out)
 	}
 }

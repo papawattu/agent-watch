@@ -131,7 +131,7 @@ func lock(stateDir string) (func(), error) {
 }
 
 // lastAt is the latest local time HH:MM at or before now.
-func lastAt(at string, now time.Time) time.Time {
+func LastAt(at string, now time.Time) time.Time {
 	h, m, _ := config.ParseClock(at)
 	n := now.In(time.Local)
 	t := time.Date(n.Year(), n.Month(), n.Day(), h, m, 0, 0, time.Local)
@@ -152,7 +152,7 @@ func Due(j config.ScheduleJob, rec *Record, now time.Time) bool {
 	if j.Every.D > 0 {
 		return last.IsZero() || !now.Before(last.Add(j.Every.D))
 	}
-	return last.Before(lastAt(j.At, now))
+	return last.Before(LastAt(j.At, now))
 }
 
 // Next is when j is next due: now if it's due.
@@ -163,7 +163,7 @@ func Next(j config.ScheduleJob, rec *Record, now time.Time) time.Time {
 	if j.Every.D > 0 {
 		return rec.Start.Add(j.Every.D)
 	}
-	t := lastAt(j.At, now)
+	t := LastAt(j.At, now)
 	return time.Date(t.Year(), t.Month(), t.Day()+1, t.Hour(), t.Minute(), 0, 0, time.Local)
 }
 
@@ -384,7 +384,7 @@ func (r *Runner) grouped(name string, start time.Time) func(int) {
 	}
 }
 
-// Record records a built-in job's run, such as the digest's.
+// Record records a built-in job's run, such as the summary's.
 func (r *Runner) Record(name string, start, end time.Time, runErr error) error {
 	rec := &Record{Start: start, End: end, Result: OK}
 	if runErr != nil {

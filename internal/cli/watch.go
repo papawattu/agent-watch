@@ -74,14 +74,14 @@ func (p *project) watcher(d Deps) *watch.Watcher {
 	if p.Config.AutoOn() { // D177: Loop event mail to the managers
 		w.LoopMailTo = p.holders("task.manage")
 	}
-	if p.digestOn() { // D177: the daily digest; D192: or with [schedule.digest]
-		w.Digest = true
+	if p.summaryOn() { // D198: the daily summary (D177's digest); D192: or with [schedule.summary]
+		w.Summary, w.SummaryAt, w.Decide = true, p.Config.Schedule.SummaryTime(), p.decide(d)
 		if p.Cluster.Loops.TokensPerDay > 0 && p.stateDir != "" {
 			path := filepath.Join(p.stateDir, "loop-tokens.json")
 			w.DayTokens = func(day time.Time) (int64, error) { return capacity.SpentToday(path, day) }
 		}
 	}
-	if len(p.Config.Schedule.Jobs) > 0 || w.Digest { // D192
+	if len(p.Config.Schedule.Jobs) > 0 || w.Summary { // D192
 		w.Schedule = p.scheduler(d.Now)
 	}
 	if line := p.Config.Auto.AfterAccept; line != "" { // D176

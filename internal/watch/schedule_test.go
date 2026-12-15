@@ -11,8 +11,8 @@ import (
 )
 
 // D192: the tick only starts due jobs and collects finished ones: a job that runs for a while
-// doesn't hold the tick, isn't started twice, and is reported when it ends. The digest is
-// recorded as the built-in job "digest", and what it sends is unchanged (TestDigest).
+// doesn't hold the tick, isn't started twice, and is reported when it ends. The summary is
+// recorded as the built-in job "summary" (D198, the digest's successor; TestSummary).
 func TestScheduleInTick(t *testing.T) {
 	fx := setup(t, "[team]\norchestrator = 1\n")
 	gate := filepath.Join(t.TempDir(), "go")
@@ -20,7 +20,7 @@ func TestScheduleInTick(t *testing.T) {
 	fx.w.Schedule = &schedule.Runner{Root: fx.m.Root, StateDir: state, Now: fx.clk.Now,
 		Jobs: []config.ScheduleJob{{Name: "slow", Run: "while [ ! -f " + gate + " ]; do sleep 0.02; done",
 			Every: config.Duration{D: time.Hour}, Timeout: config.Duration{D: time.Minute}, OnFail: "summary"}}}
-	fx.w.Digest = true
+	fx.w.Summary = true
 	defer fx.w.Schedule.Wait()
 	defer os.WriteFile(gate, nil, 0o644)
 	began := time.Now()
@@ -39,10 +39,10 @@ func TestScheduleInTick(t *testing.T) {
 	if r := fx.tick(); len(r.JobsFinished) != 1 || r.JobsFinished[0] != "slow ok" {
 		t.Fatalf("finished: %v", r.JobsFinished)
 	}
-	fx.clk.Add(24 * time.Hour) // the day turns: the digest goes, and is recorded
+	fx.clk.Add(24 * time.Hour) // 08:00 has passed: the summary goes, and is recorded
 	r := fx.tick()
 	st, err := schedule.Load(state)
-	if err != nil || st.Jobs["digest"] == nil || st.Jobs["digest"].Result != schedule.OK || len(human(fx, "digest")) != 1 {
-		t.Fatalf("digest: %v %+v %q", err, st.Jobs["digest"], r.ScheduleErr)
+	if err != nil || st.Jobs["summary"] == nil || st.Jobs["summary"].Result != schedule.OK || len(human(fx, "summary")) != 1 {
+		t.Fatalf("summary: %v %+v %q", err, st.Jobs["summary"], r.ScheduleErr)
 	}
 }
