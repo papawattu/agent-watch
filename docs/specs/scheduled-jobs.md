@@ -1,6 +1,6 @@
 # Spec: scheduled jobs — cleanup, grooming, lessons and a summary for the human
 
-**Status:** proposed, waiting for the human's decisions (see Open questions). Step 1 of the Order, the scheduler, is built (D192, Cycle 92): `[schedule]` command jobs, `schedule.json`/`schedule.jsonl`, `aw schedule` and `aw schedule run`, and the digest as the built-in job `digest`. Author: Claude, 2026-12-14, after the first day of pixme in auto mode. **Builds on** [auto-loops](auto-loops.md) (the daily digest D177, Loop cleanup D178, the background check D183) and [lessons](lessons.md) (4d, decided, not built yet).
+**Status:** decided (2026-12-15, see Open questions). Step 1 of the Order, the scheduler, is built (D192, Cycle 92): `[schedule]` command jobs, `schedule.json`/`schedule.jsonl`, `aw schedule` and `aw schedule run`, and the digest as the built-in job `digest`. Author: Claude, 2026-12-14, after the first day of pixme in auto mode. **Builds on** [auto-loops](auto-loops.md) (the daily digest D177, Loop cleanup D178, the background check D183) and [lessons](lessons.md) (4d, decided, not built yet).
 
 ## Problem
 
@@ -262,8 +262,8 @@ on_fail = "task"               # "task" files one with the output; "mail" tells 
 ## Order (one cycle each)
 
 1. **The scheduler:** `[schedule]`, `schedule.json`, due and missed runs, background runs, `aw schedule` and `aw schedule run`. Command jobs only. The existing digest becomes the first built-in job, unchanged.
-2. **`cleanup`,** dry run and arming, the kinds in S1 except scratchpads.
-3. **`summary`:** decisions with their commands, deduplicated with ages, `aw decisions`, `:decisions`. It replaces the digest.
+2. **`summary`:** decisions with their commands, deduplicated with ages, `aw decisions`, `:decisions`. It replaces the digest.
+3. **`cleanup`,** dry run and arming, the kinds in S1 except scratchpads. Its dry run is asked through the summary.
 4. **`health`.**
 5. **`groom`:** aw's findings, the orchestrator's mail, `--duplicate-of`.
 6. **`lessons`:** 4d itself (needs 4c), plus the operational evidence in S3.
@@ -306,12 +306,12 @@ The evidence S3 is meant to collect. These were found by hand, by Claude watchin
 
 ## Open questions (for the human)
 
-1. **Arming cleanup:** a dry run, then a yes for each kind (proposed), or on from the start for aw's own files?
-2. **Scratchpads:** 11 GB under `/tmp/claude-1000/s` belong to Claude Code sessions, including other projects'. Leave them out (proposed: report only), or opt in at 7 days?
-3. **PRs from Loops:** keep it a decision for you (proposed), or let aw close a PR once its branch is merged into main?
-4. **The summary:** daily at 08:00 replacing the digest (proposed), or as well as the digest? Should the managers get a copy?
-5. **Groom's power:** may the orchestrator close tasks it created, and merge duplicates, without asking (proposed), or only propose?
-6. **Order:** the scheduler and cleanup first (proposed), or the summary first, since it's what you see?
+1. **Arming cleanup:** a dry run, then a yes for each kind (proposed), or on from the start for aw's own files? **Decided (human, 2026-12-15): a dry run, then a yes for each kind.**
+2. **Scratchpads:** 11 GB under `/tmp/claude-1000/s` belong to Claude Code sessions, including other projects'. Leave them out (proposed: report only), or opt in at 7 days? **Decided (human, 2026-12-15): report only.**
+3. **PRs from Loops:** keep it a decision for you (proposed), or let aw close a PR once its branch is merged into main? **Decided (human, 2026-12-15): the human's call; the summary gives the `gh pr close` line.**
+4. **The summary:** daily at 08:00 replacing the digest (proposed), or as well as the digest? Should the managers get a copy? **Decided (human, 2026-12-15): daily at 08:00, replacing the digest; no copy to the managers.**
+5. **Groom's power:** may the orchestrator close tasks it created, and merge duplicates, without asking (proposed), or only propose? **Decided (human, 2026-12-15): yes for tasks the orchestrator created and for duplicates; tasks the human created are only proposed for closing.**
+6. **Order:** the scheduler and cleanup first (proposed), or the summary first, since it's what you see? **Decided (human, 2026-12-15): the summary next (the scheduler is built), then cleanup, whose dry run is asked through the summary.**
 7. **Scaling down:** stop idle local agents automatically after 30 minutes (proposed), or only propose it in the summary at first? **Decided (human, 2026-12-15): automatic, both ways.** Scaling down doesn't take an agent out of the work: when work arrives for it, it's scaled up again (S10's Up rule).
-8. **Notes compaction:** may the job ask agents to compact their own notes without asking you (proposed: it only removes history already in the board and git), and shall I send the one-off compaction mail to pixme's reviewer, product-owner and qa now?
-9. **Tune's reach:** proposals only (proposed), or may it apply slot changes within a range you set?
+8. **Notes compaction:** may the job ask agents to compact their own notes without asking you (proposed: it only removes history already in the board and git), and shall I send the one-off compaction mail to pixme's reviewer, product-owner and qa now? **Decided (human, 2026-12-15): yes, and the one-off mail went out on 2026-12-15 (to the reviewer only: product-owner and qa were under 16 KB).**
+9. **Tune's reach:** proposals only (proposed), or may it apply slot changes within a range you set? **Decided (human, 2026-12-15): proposals only.**
