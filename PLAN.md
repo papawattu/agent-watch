@@ -235,7 +235,7 @@ human ──request──▶ product-owner ──spec──▶ orchestrator ─�
 ```
 
 Task states: `new → assigned → in-progress → in-review ⇄ changes-requested → approved → in-qa (on merged) → qa-passed → accepted` (+ `qa-failed`, `blocked`, `rejected`, `closed`). `accepted`, `rejected` and `closed` are final. `blocked` remembers where it came from, and `unblock` returns the task there. When a task fails QA it stays open, linked to the bug tasks qa files (`parent`/`bugs`), and goes back to `in-qa` once every bug is merged, closed or rejected. The full transition table is in `docs/tdd/LOG.md` (cycle 7).
-Mail kinds: `request, spec, design, task, question, answer, review-request, changes-requested, approved, merged, qa-passed, qa-failed, bug, done, accepted, rejected, blocked, status`, and `groom` (the watcher's backlog findings to the orchestrator, D202).
+Mail kinds: `request, spec, design, task, question, answer, review-request, changes-requested, approved, merged, qa-passed, qa-failed, bug, done, accepted, rejected, blocked, status`, `groom` (the watcher's backlog findings to the orchestrator, D202), `lessons` (the watcher's daily digest to the coach) and `lesson` (a lesson filed, to the human) (D203).
 
 **Bugs** are tasks with `type: bug`. qa (and the product-owner) can file them with `aw task report` (the `task.report` capability). They start as `new`, with reproduction steps, expected vs actual behaviour and the failing test. The orchestrator triages and assigns them like any other task.
 

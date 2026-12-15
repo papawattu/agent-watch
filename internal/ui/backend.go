@@ -71,6 +71,13 @@ type Snapshot struct {
 	// Decisions are what only the human can decide (D198), as last worked out by the summary or
 	// aw decisions.
 	Decisions []DecisionRow
+	// Lessons are the lessons in .aw/lessons (D203).
+	Lessons []LessonRow
+}
+
+// LessonRow is one lesson in :lessons (D203).
+type LessonRow struct {
+	ID, State, Target, By, Age, Summary string
 }
 
 // DecisionRow is one decision in :decisions (D198): its kind, age, what it is and the command.

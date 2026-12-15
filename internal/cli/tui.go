@@ -178,6 +178,13 @@ func (b *tuiBackend) Load() (ui.Snapshot, error) {
 			s.Decisions = append(s.Decisions, ui.DecisionRow{Kind: d.Kind, Age: decisions.Age(now.Sub(d.Since)), Text: d.Text, Command: d.Command, Key: d.Key})
 		}
 	}
+	if ls, err := p.lessonStore(b.d).List(); err != nil { // D203
+		s.Problems = append(s.Problems, "lessons not shown: "+err.Error())
+	} else {
+		for _, l := range ls {
+			s.Lessons = append(s.Lessons, ui.LessonRow{ID: l.ID, State: l.State, Target: l.Target, By: l.By, Age: decisions.Age(now.Sub(l.Created)), Summary: l.Summary})
+		}
+	}
 	sts, err := p.Manager.Status()
 	if err != nil {
 		return s, err
@@ -268,7 +275,7 @@ func (b *tuiBackend) Prompt(name, text string) error {
 	}
 	quiet := b.d
 	quiet.Stderr = nil // the TUI owns the screen
-	b.p.logPrompt(quiet, name)
+	b.p.logPrompt(quiet, name, text)
 	return nil
 }
 

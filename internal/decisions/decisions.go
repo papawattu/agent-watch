@@ -40,9 +40,11 @@ const (
 	// Groom is the groom job's (D202): a finding on the task board the orchestrator didn't
 	// settle within [groom] escalate, or any finding when no agent holds task.manage.
 	Groom = "groom"
+	// Lesson is a lesson the coach filed (D203): the human accepts or rejects each one.
+	Lesson = "lesson"
 )
 
-var order = []string{Push, Merge, Plan, Cleanup, Groom, PR}
+var order = []string{Push, Merge, Plan, Cleanup, Groom, PR, Lesson}
 
 // Decision is one thing the human has to decide. Key is stable across days ("push",
 // "merge:T-230", "plan:ns/name", "pr:605"); Since is when it was first seen.
@@ -90,6 +92,8 @@ type Sources struct {
 	// Groom is the groom job's decisions (D202): its findings still open and past escalate; nil =
 	// none.
 	Groom func() ([]Decision, error)
+	// Lessons are the proposed lessons (D203); nil = none.
+	Lessons func() ([]Decision, error)
 }
 
 func pendingPath(dir string) string { return filepath.Join(dir, "pending.json") }
@@ -215,6 +219,13 @@ func (s Sources) Current(now time.Time) (List, error) {
 			note(Groom, "groom", err)
 		}
 		ds = append(ds, gr...)
+	}
+	if s.Lessons != nil {
+		ls, err := s.Lessons()
+		if err != nil {
+			note(Lesson, "lessons", err)
+		}
+		ds = append(ds, ls...)
 	}
 	if s.GH != nil {
 		prs, err := s.prs()

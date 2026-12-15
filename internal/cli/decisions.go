@@ -29,6 +29,7 @@ func (p *project) decide(d Deps) *decisions.Sources {
 	if p.groomOn() { // D202
 		s.Groom = p.groomDecisions(d)
 	}
+	s.Lessons = p.lessonDecisions(d) // D203
 	if url, err := git("remote", "get-url", "origin"); err == nil && strings.Contains(url, "github.com") {
 		s.GH = func(args ...string) (string, error) { return d.gh(p.Root, args) }
 	}

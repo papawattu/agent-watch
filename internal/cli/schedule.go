@@ -12,6 +12,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"agent-watch/internal/config"
+	"agent-watch/internal/lessons"
 	"agent-watch/internal/mail"
 	"agent-watch/internal/schedule"
 	"agent-watch/internal/task"
@@ -102,6 +103,22 @@ func scheduleRows(p *project, now time.Time) ([]ScheduleRow, error) {
 		}
 		if rec == nil || rec.Result != schedule.Running {
 			row.Next = schedule.Next(config.ScheduleJob{Name: "groom", Every: config.Duration{D: every}}, rec, now)
+		}
+		rows = append(rows, row)
+	}
+	if p.lessonsOn() { // D203: due a period after the last digest; the job looks hourly
+		every := p.Config.Schedule.LessonsEvery()
+		row := ScheduleRow{Job: "lessons", Kind: "built-in", When: "every " + shortDuration(every)}
+		if rec := st.Jobs["lessons"]; rec != nil {
+			row.Last, row.Result = rec.Start, rec.Result
+		}
+		ls, err := lessons.LoadState(filepath.Join(p.Home, "state"))
+		if err != nil {
+			return nil, err
+		}
+		row.Next = now
+		if !ls.Last.IsZero() && ls.Last.Add(every).After(now) {
+			row.Next = ls.Last.Add(every)
 		}
 		rows = append(rows, row)
 	}

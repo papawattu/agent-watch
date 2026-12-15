@@ -39,10 +39,10 @@ func (p *project) usageSources(claudeHome string) ([]usage.Source, error) {
 
 func (p *project) wakeLog() string { return filepath.Join(p.Home, "state", "typed.jsonl") }
 
-// logPrompt records a line the human typed into an agent (D75). The line was sent, so a log
-// failure only warns.
-func (p *project) logPrompt(d Deps, agent string) {
-	if err := usage.LogWake(p.wakeLog(), usage.Wake{At: d.Now(), Agent: agent, Kind: "prompt"}); err != nil && d.Stderr != nil {
+// logPrompt records a line the human typed into an agent (D75), with its text, so the lessons
+// digest can find the same fix typed twice (D203). The line was sent, so a log failure only warns.
+func (p *project) logPrompt(d Deps, agent, text string) {
+	if err := usage.LogWake(p.wakeLog(), usage.Wake{At: d.Now(), Agent: agent, Kind: "prompt", Detail: text}); err != nil && d.Stderr != nil {
 		fmt.Fprintf(d.Stderr, "aw: sent, but the wake log failed: %v\n", err)
 	}
 }

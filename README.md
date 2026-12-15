@@ -85,7 +85,7 @@ aw schedule           # scheduled jobs: name, kind, every/at, last run, result, 
                       #   line per run). A missed run (watcher down) runs once; a run cut off by a
                       #   restart is "interrupted" and runs again when due. In aw.toml:
                       #     [schedule]
-                      #     quiet = "22:00-07:00"       # groom's mail waits outside these (local);
+                      #     quiet = "22:00-07:00"       # groom's and lessons' mail wait outside these (local);
                       #                                 #   command jobs ignore it
                       #     [schedule.vulncheck]        # any name: a command job
                       #     every = "168h"              # or at = "03:00" (local, daily); exactly one
@@ -112,7 +112,7 @@ aw decisions          # what only you can decide, each with its command and how 
                       #   Worked out afresh each time; .aw/state/decisions.json keeps first-seen times,
                       #   so an open decision shows its age, and drops what's settled. TUI: :decisions
                       #   (the last list worked out). cleanup: a dry run to approve, and what only you
-                      #   may remove (see aw cleanup)
+                      #   may remove (see aw cleanup). lesson: a lesson waiting for you (see aw lesson)
 aw cleanup            # remove what aw made and no longer uses (human only; --dry-run, --json):
                       #   worktrees  .aw/worktrees/<agent> of an agent gone from the team or now remote,
                       #              clean and with no commits outside main and the remote branches
@@ -192,6 +192,43 @@ aw groom              # what on the task board needs deciding, found now (--json
                       #     escalate = "24h"
                       #     [schedule.groom]
                       #     every = "6h"                # or off = true
+aw lessons digest     # what the team's tokens, mail and checks did since the last review (--json; mails
+                      #   nobody), built without a model, each section only when it has something:
+                      #   tokens by agent and by what woke them (top 5), failed tool calls, replies
+                      #   under 15 words with no task, threads over 6 messages (with IDs), merges the
+                      #   check after merging reverted (with the bug, and "judged false" once the bug
+                      #   is closed or rejected, or the task merged again unchanged), tasks the check
+                      #   before merging sent back, aw's retries (maxSteps doubled, infrastructure
+                      #   retries, review Loops that failed twice), lines you typed (aw prompt, the
+                      #   TUI) or mail you sent more than once, the last review's own tokens (turns
+                      #   woken by the lessons mail), and lessons waiting for you or rejected since.
+                      #   Not in it yet: refused sends (aw doesn't log them), flaky tests (aw keeps no
+                      #   check output that reruns), time held behind a full endpoint (not recorded)
+aw lessons read [--thread] <id>   # a message the digest names, from any mailbox (for the coach)
+aw lessons review     # mail the digest now (human only). The built-in job "lessons" (every 24h; on
+                      #   in auto mode, and with [schedule.lessons] outside it; off = true turns it
+                      #   off) looks hourly and, a period after the last digest and outside
+                      #   [schedule] quiet, mails one --kind lessons digest at Normal priority to the
+                      #   agent named coach, else the task.manage holders; an empty one isn't mailed.
+                      #   .aw/state/lessons.json keeps when it last went out
+aw lesson new --target persona:builder -s "Builders re-ask the architect" -m "Evidence: m12, m40. Change: ..." [--patch f.diff]
+                      #   file a lesson (any agent); you're mailed (--kind lesson). Targets:
+                      #   persona:<name>, protocol, skill, settings, tools, aw (agent-watch itself).
+                      #   Kept as .aw/lessons/L-<n>.md (front matter: id, state, target, created_by,
+                      #   created, decided, outcome) with the patch beside it as L-<n>.diff; a patch
+                      #   may change only files under .aw/ (personas, aw.toml), not aw's own state
+aw lesson list|show L-3   # the lessons (--json), or one with its evidence and patch. TUI: :lessons
+aw lesson accept L-3  # (human only) apply the patch with git apply: one touching anything outside
+                      #   .aw/ is refused and the lesson stays proposed; one that doesn't apply
+                      #   changes nothing and says why (the lesson is accepted, for you to do by hand);
+                      #   applied, the agent takes it at its next restart. A lesson about aw is added to
+                      #   the backlog section of agent-watch's plan, [lessons] aw_backlog = "<path to
+                      #   agent-watch's PLAN.md>", or kept in .aw/lessons only without it
+aw lesson reject L-3 -m "why"   # (human only). Proposed lessons are decisions (aw decisions, the summary)
+                      #   The coach: a built-in persona (model claude-sonnet-5-5, no capabilities, writes
+                      #   nothing) that reads the digest and files lessons. No team has it by default
+                      #   and aw init doesn't write it: add coach = 1 to [team] (copy the built-in to
+                      #   .aw/personas/coach.md to edit it). spec: docs/specs/lessons.md
 aw task close T-4 --duplicate-of T-3   # close a task as a duplicate of an open one (task.manage).
                       #   An agent may close a task it or another agent created; only you close a
                       #   task you created: an agent is refused and told to propose it to you

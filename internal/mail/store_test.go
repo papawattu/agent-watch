@@ -380,8 +380,8 @@ func TestUnknownKindRefused(t *testing.T) {
 	if err := ValidKind(""); err != nil {
 		t.Errorf("empty kind should be allowed: %v", err)
 	}
-	if len(Kinds) != 19 {
-		t.Errorf("want the 18 kinds from PLAN §5.7 and groom (D202), got %d", len(Kinds))
+	if len(Kinds) != 21 {
+		t.Errorf("want the 18 kinds from PLAN §5.7, groom (D202), lessons and lesson (D203), got %d", len(Kinds))
 	}
 }
 

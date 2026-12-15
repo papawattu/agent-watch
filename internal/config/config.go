@@ -144,6 +144,7 @@ type Config struct {
 	Cleanup  Cleanup  // [cleanup]: the cleanup job's settings (D200)
 	Health   Health   // [health]: the health job's thresholds (D201)
 	Groom    Groom    // [groom]: the groom job's thresholds (D202)
+	Lessons  Lessons  // [lessons]: where aw lessons are filed (D203)
 	Coxswain *Coxswain
 	Run      *Run
 	UI       UI
@@ -190,6 +191,7 @@ type file struct {
 	Cleanup        Cleanup                   `toml:"cleanup"`
 	Health         Health                    `toml:"health"`
 	Groom          Groom                     `toml:"groom"`
+	Lessons        Lessons                   `toml:"lessons"`
 }
 
 // Auto is [auto] in aw.toml (docs/specs/auto-loops.md).
@@ -504,7 +506,7 @@ func Parse(data []byte, personas map[string]*persona.Persona) (*Config, error) {
 		return nil, err
 	}
 	groomDefaults(&f.Groom) // D202
-	c := &Config{Auto: f.Auto, Schedule: sched, Cleanup: f.Cleanup, Health: f.Health, Groom: f.Groom, Settings: f.Settings, Prices: f.Prices, ContextWindows: f.ContextWindows, UI: f.UI, Coxswain: f.Coxswain,
+	c := &Config{Auto: f.Auto, Schedule: sched, Cleanup: f.Cleanup, Health: f.Health, Groom: f.Groom, Lessons: f.Lessons, Settings: f.Settings, Prices: f.Prices, ContextWindows: f.ContextWindows, UI: f.UI, Coxswain: f.Coxswain,
 		Endpoints: f.Endpoints, Pools: f.Pools, Run: run}
 	for _, a := range agents {
 		c.Agents = append(c.Agents, *a)

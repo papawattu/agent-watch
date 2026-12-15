@@ -325,6 +325,10 @@ func (s *Store) scan(box string, dirs ...string) ([]Entry, error) {
 	return out, nil
 }
 
+// Sent returns what box sent, oldest first. Every message is in its sender's sent folder once,
+// so the sent folders of every mailbox are all the mail (the lessons digest, D203).
+func (s *Store) Sent(box string) ([]Entry, error) { return s.scan(box, "sent") }
+
 // Get finds an inbox message by unique ID prefix, or "latest".
 func (s *Store) Get(box, ref string) (Entry, error) {
 	es, err := s.List(box, false)

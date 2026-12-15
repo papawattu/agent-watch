@@ -80,6 +80,11 @@ func (p *project) jobs(d Deps) *schedule.Runner {
 			Timeout: config.Duration{D: 10 * time.Minute}, OnFail: "summary"})
 		r.Builtins["groom"] = func(w io.Writer) error { return p.groomJob(d, w) }
 	}
+	if p.lessonsOn() { // D203: looks hourly; mails a digest once a period, outside quiet hours
+		r.Jobs = append(r.Jobs, config.ScheduleJob{Name: "lessons", Every: config.Duration{D: p.lessonsCheck()},
+			Timeout: config.Duration{D: 10 * time.Minute}, OnFail: "summary"})
+		r.Builtins["lessons"] = func(w io.Writer) error { return p.lessonsJob(d, w, false) }
+	}
 	if p.cleanupOn() {
 		r.Jobs = append(r.Jobs, config.ScheduleJob{Name: "cleanup", At: p.Config.Schedule.CleanupTime(),
 			Timeout: config.Duration{D: 30 * time.Minute}, OnFail: "mail"})

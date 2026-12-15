@@ -89,7 +89,7 @@ func TestBuiltins(t *testing.T) {
 		}
 	}
 	sort.Strings(got)
-	want := "architect,builder,devops,orchestrator,product-owner,qa,reviewer"
+	want := "architect,builder,coach,devops,orchestrator,product-owner,qa,reviewer" // coach: D203
 	if strings.Join(got, ",") != want {
 		t.Fatalf("builtins = %v, want %s", got, want)
 	}
@@ -171,7 +171,7 @@ func TestLoadOverridesAndAdds(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if ps["qa"].Description != "custom qa" || ps["security"] == nil || ps["builder"] == nil || len(ps) != 8 {
+	if ps["qa"].Description != "custom qa" || ps["security"] == nil || ps["builder"] == nil || len(ps) != 9 {
 		t.Fatalf("load result: %d personas, qa=%+v", len(ps), ps["qa"])
 	}
 
@@ -180,7 +180,7 @@ func TestLoadOverridesAndAdds(t *testing.T) {
 		t.Fatalf("expected error naming broken.md, got %v", err)
 	}
 
-	if ps, err := Load(filepath.Join(dir, "missing")); err != nil || len(ps) != 7 {
+	if ps, err := Load(filepath.Join(dir, "missing")); err != nil || len(ps) != 8 {
 		t.Fatalf("missing dir should give builtins: %d %v", len(ps), err)
 	}
 }
@@ -281,5 +281,22 @@ func TestSkills(t *testing.T) {
 	}
 	if _, err := Parse(doc("skills: [agent-watch, nope]")); err == nil || !strings.Contains(err.Error(), `"nope"`) {
 		t.Fatalf("unknown skill: want error naming nope, got %v", err)
+	}
+}
+
+// D203: the coach reads and files lessons; it has no capability and may write nothing.
+func TestCoachPersona(t *testing.T) {
+	ps, err := Builtins()
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := ps["coach"]
+	if c == nil || len(c.Capabilities) != 0 || !c.Readonly || len(c.Writes) != 0 || c.Model != "claude-sonnet-5-5" {
+		t.Fatalf("coach: %+v", c)
+	}
+	for _, want := range []string{"aw lesson new --target", "aw lessons read", "aw lesson list", "never change anything yourself", "Accept or reject lessons: only the human can"} {
+		if !strings.Contains(c.Body, want) {
+			t.Errorf("coach.md lacks %q", want)
+		}
 	}
 }

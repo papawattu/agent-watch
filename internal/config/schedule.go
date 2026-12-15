@@ -39,7 +39,12 @@ type Schedule struct {
 	Groom       bool
 	GroomPeriod Duration
 	GroomOff    bool
-	Jobs        []ScheduleJob // command jobs, sorted by name
+	// Lessons is set by [schedule.lessons]: the built-in lessons job (D203) runs even outside
+	// auto mode, mailing a digest every LessonsPeriod ("" = 24h), unless LessonsOff.
+	Lessons       bool
+	LessonsPeriod Duration
+	LessonsOff    bool
+	Jobs          []ScheduleJob // command jobs, sorted by name
 }
 
 // ScheduleJob is one [schedule.<name>] command job.
@@ -84,6 +89,14 @@ func (s Schedule) GroomEvery() time.Duration {
 	return s.GroomPeriod.D
 }
 
+// LessonsEvery is how often the lessons digest goes out: every in [schedule.lessons], default 24h.
+func (s Schedule) LessonsEvery() time.Duration {
+	if s.LessonsPeriod.D == 0 {
+		return 24 * time.Hour
+	}
+	return s.LessonsPeriod.D
+}
+
 // InQuiet reports whether t is in the quiet hours (local time, from inclusive, to exclusive; a
 // range may span midnight), when LLM work waits (D202). No quiet hours: never.
 func (s Schedule) InQuiet(t time.Time) bool {
@@ -103,7 +116,7 @@ func (s Schedule) InQuiet(t time.Time) bool {
 
 // FutureBuiltins are the spec's built-in jobs that aren't built yet: a table with one of these
 // names and no run is an error that says so.
-var FutureBuiltins = []string{"lessons", "trim", "tune", "scale", "mail"}
+var FutureBuiltins = []string{"trim", "tune", "scale", "mail"}
 
 var (
 	jobName = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]*$`)
@@ -190,6 +203,20 @@ func parseSchedule(md toml.MetaData, raw map[string]toml.Primitive) (Schedule, e
 				return s, fmt.Errorf("schedule.groom: the built-in groom job takes only every (default 6h) or off = true; its thresholds are in [groom]")
 			}
 			s.Groom, s.GroomPeriod, s.GroomOff = true, gj.Every, gj.Off
+			continue
+		}
+		if name == "lessons" { // D203: built in
+			var lj struct {
+				ScheduleJob
+				Off bool `toml:"off"`
+			}
+			if err := md.PrimitiveDecode(prim, &lj); err != nil {
+				return s, fmt.Errorf("schedule.lessons: %w", err)
+			}
+			if lj.At != "" || lj.Run != "" || lj.Timeout.D != 0 || lj.OnFail != "" {
+				return s, fmt.Errorf("schedule.lessons: the built-in lessons job takes only every (default 24h) or off = true")
+			}
+			s.Lessons, s.LessonsPeriod, s.LessonsOff = true, lj.Every, lj.Off
 			continue
 		}
 		j := ScheduleJob{Name: name}

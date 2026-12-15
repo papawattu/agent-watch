@@ -53,10 +53,11 @@ func promptCmd(d Deps) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if err := p.Tmux.SendText(session, strings.Join(args[1:], " ")); err != nil {
+			text := strings.Join(args[1:], " ")
+			if err := p.Tmux.SendText(session, text); err != nil {
 				return err
 			}
-			p.logPrompt(d, args[0])
+			p.logPrompt(d, args[0], text)
 			return nil
 		},
 	}

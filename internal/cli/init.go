@@ -70,6 +70,11 @@ logs/
 watcher.sock
 `
 
+// optionalPersonas are built-in personas no team has by default, so aw init doesn't write them:
+// the coach (D203) joins with coach = 1 in [team], from the built-in, or from personas/coach.md
+// once it's copied there to edit.
+var optionalPersonas = map[string]bool{"coach.md": true}
+
 func initCmd(d Deps) *cobra.Command {
 	return &cobra.Command{
 		Use:   "init",
@@ -94,6 +99,9 @@ func initCmd(d Deps) *cobra.Command {
 				return err
 			}
 			for _, n := range names {
+				if optionalPersonas[n] {
+					continue
+				}
 				b, err := fs.ReadFile(builtins, n)
 				if err != nil {
 					return err
