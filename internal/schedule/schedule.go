@@ -186,6 +186,10 @@ type Runner struct {
 	// the output for on_fail = "task" and returns its ID.
 	Mail func(subject, body string) error
 	File func(title, body string) (string, error)
+	// Builtins are built-in jobs run in this process (cleanup, D200), by the name of their entry in
+	// Jobs (which has no run): due, recorded, run one at a time and run now like command jobs.
+	// What they write is their output; an error or a panic is a failed run.
+	Builtins map[string]func(out io.Writer) error
 
 	mu      sync.Mutex
 	running map[string]*run
@@ -291,7 +295,7 @@ func (r *Runner) Tick() (started, finished []string, err error) {
 		r.wg.Add(1)
 		go func() {
 			defer r.wg.Done()
-			ru.out = execute(r.Root, ru.job, nil, r.grouped(ru.job.Name, ru.start))
+			ru.out = r.exec(ru.job, nil, r.grouped(ru.job.Name, ru.start))
 			close(ru.done)
 		}()
 	}
@@ -309,8 +313,12 @@ func (r *Runner) Tick() (started, finished []string, err error) {
 
 // failure is a failed run's report: the output's tail first, and what matters on the last line.
 func failure(j config.ScheduleJob, o outcome) string {
-	return fmt.Sprintf("%s\n\nScheduled job %s: %s (exit %d) after %s. It ran: %s\n",
-		strings.TrimRight(o.tail, "\n"), j.Name, o.result, o.exit, o.took.Round(time.Second), j.Run)
+	ran := "It ran: " + j.Run
+	if j.Run == "" {
+		ran = "It's built into aw."
+	}
+	return fmt.Sprintf("%s\n\nScheduled job %s: %s (exit %d) after %s. %s\n",
+		strings.TrimRight(o.tail, "\n"), j.Name, o.result, o.exit, o.took.Round(time.Second), ran)
 }
 
 func (r *Runner) onFail(ru *run) error {
@@ -359,7 +367,7 @@ func (r *Runner) RunNow(name string, out io.Writer) (*Record, error) {
 	if err != nil {
 		return nil, err
 	}
-	o := execute(r.Root, j, out, r.grouped(name, start))
+	o := r.exec(j, out, r.grouped(name, start))
 	rec := &Record{Start: start, End: start.Add(o.took), Result: o.result, Exit: o.exit, Tail: o.tail}
 	return rec, r.put(name, rec, o.bytes)
 }
@@ -430,6 +438,39 @@ func (t *tail) String() string {
 		return "…" + string(t.buf)
 	}
 	return string(t.buf)
+}
+
+// exec runs a job: a built-in's function, or the command.
+func (r *Runner) exec(j config.ScheduleJob, out io.Writer, started func(pgid int)) outcome {
+	if f := r.Builtins[j.Name]; f != nil {
+		return builtin(f, out)
+	}
+	return execute(r.Root, j, out, started)
+}
+
+// builtin runs a built-in job's function, its output kept like a command's. A panic fails the run
+// rather than the watcher.
+func builtin(f func(io.Writer) error, out io.Writer) (o outcome) {
+	began := time.Now()
+	t := &tail{}
+	var w io.Writer = t
+	if out != nil {
+		w = io.MultiWriter(t, out)
+	}
+	err := func() (err error) {
+		defer func() {
+			if p := recover(); p != nil {
+				err = fmt.Errorf("panic: %v", p)
+			}
+		}()
+		return f(w)
+	}()
+	o = outcome{result: OK, tail: t.String(), bytes: t.n, took: time.Since(began)}
+	if err != nil {
+		o.result, o.exit = Failed, 1
+		o.tail = strings.TrimRight(o.tail, "\n") + "\n" + err.Error()
+	}
+	return o
 }
 
 // waitDelay is how long a finished job's leftover children may hold its output open.

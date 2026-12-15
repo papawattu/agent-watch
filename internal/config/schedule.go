@@ -21,7 +21,13 @@ type Schedule struct {
 	// auto mode it's sent anyway. SummaryAt is its at ("HH:MM" local; "" = 08:00).
 	Summary   bool
 	SummaryAt string
-	Jobs      []ScheduleJob // command jobs, sorted by name
+	// Cleanup is set by [schedule.cleanup]: the built-in cleanup job (D200) runs even outside
+	// auto mode, daily at CleanupAt ("" = 03:00), unless CleanupOff (off = true), which turns it
+	// off in auto mode too.
+	Cleanup    bool
+	CleanupAt  string
+	CleanupOff bool
+	Jobs       []ScheduleJob // command jobs, sorted by name
 }
 
 // ScheduleJob is one [schedule.<name>] command job.
@@ -42,9 +48,17 @@ func (s Schedule) SummaryTime() string {
 	return s.SummaryAt
 }
 
+// CleanupTime is when the cleanup job runs: at in [schedule.cleanup], default 03:00 local.
+func (s Schedule) CleanupTime() string {
+	if s.CleanupAt == "" {
+		return "03:00"
+	}
+	return s.CleanupAt
+}
+
 // FutureBuiltins are the spec's built-in jobs that aren't built yet: a table with one of these
 // names and no run is an error that says so.
-var FutureBuiltins = []string{"cleanup", "groom", "lessons", "health", "trim", "tune", "scale", "mail"}
+var FutureBuiltins = []string{"groom", "lessons", "health", "trim", "tune", "scale", "mail"}
 
 var (
 	jobName = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]*$`)
@@ -84,6 +98,23 @@ func parseSchedule(md toml.MetaData, raw map[string]toml.Primitive) (Schedule, e
 		}
 		if !jobName.MatchString(name) {
 			return s, fmt.Errorf("schedule: %q is not a job name (lower-case letters, digits, - and _)", name)
+		}
+		if name == "cleanup" { // D200: built in
+			var cj struct {
+				ScheduleJob
+				Off bool `toml:"off"`
+			}
+			if err := md.PrimitiveDecode(prim, &cj); err != nil {
+				return s, fmt.Errorf("schedule.cleanup: %w", err)
+			}
+			if cj.Every.D != 0 || cj.Run != "" || cj.Timeout.D != 0 || cj.OnFail != "" {
+				return s, fmt.Errorf("schedule.cleanup: the built-in cleanup job takes only at = \"HH:MM\" (local, default 03:00) or off = true; its settings are in [cleanup]")
+			}
+			if _, _, ok := ParseClock(cj.At); cj.At != "" && !ok {
+				return s, fmt.Errorf("schedule.cleanup: at must be HH:MM (24-hour, local), got %q", cj.At)
+			}
+			s.Cleanup, s.CleanupAt, s.CleanupOff = true, cj.At, cj.Off
+			continue
 		}
 		j := ScheduleJob{Name: name}
 		if err := md.PrimitiveDecode(prim, &j); err != nil {

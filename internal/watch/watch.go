@@ -121,6 +121,9 @@ type Watcher struct {
 	SummaryAt string
 	DayTokens func(day time.Time) (int64, error)
 	Decide    *decisions.Sources
+	// CleanupLine is the cleanup job's totals since a time, for the summary ("" = nothing to
+	// say); nil = cleanup is off (D200).
+	CleanupLine func(since time.Time) string
 	// Schedule runs [schedule]'s command jobs in the background (D192), and records the summary's
 	// runs as the built-in job "summary"; nil = none.
 	Schedule *schedule.Runner
@@ -583,6 +586,11 @@ func (w *Watcher) sendSummary(d *dayLog, tasks []*task.Task, since, now, tokensD
 		done = []string{"no Loop work"}
 	}
 	fmt.Fprintf(&b, "Done since %s: %s\n", since.Local().Format("2006-01-02 15:04"), strings.Join(done, ", "))
+	if w.CleanupLine != nil { // D200
+		if l := w.CleanupLine(since); l != "" {
+			b.WriteString(l + "\n")
+		}
+	}
 	if w.DayTokens != nil {
 		n := tokensDay.Local()
 		noon := time.Date(n.Year(), n.Month(), n.Day(), 12, 0, 0, 0, time.Local)

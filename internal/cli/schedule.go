@@ -69,6 +69,18 @@ func scheduleRows(p *project, now time.Time) ([]ScheduleRow, error) {
 		row.Next = schedule.Next(config.ScheduleJob{Name: "summary", At: at}, rec, now)
 		rows = append(rows, row)
 	}
+	if p.cleanupOn() { // D200
+		at := p.Config.Schedule.CleanupTime()
+		row := ScheduleRow{Job: "cleanup", Kind: "built-in", When: "daily at " + at}
+		rec := st.Jobs["cleanup"]
+		if rec != nil {
+			row.Last, row.Result = rec.Start, rec.Result
+		}
+		if rec == nil || rec.Result != schedule.Running {
+			row.Next = schedule.Next(config.ScheduleJob{Name: "cleanup", At: at}, rec, now)
+		}
+		rows = append(rows, row)
+	}
 	for _, j := range p.Config.Schedule.Jobs {
 		row := ScheduleRow{Job: j.Name, Kind: "command", When: "at " + j.At}
 		if j.Every.D > 0 {
@@ -145,7 +157,7 @@ func scheduleCmd(d Deps) *cobra.Command {
 				return err
 			}
 			out := cmd.OutOrStdout()
-			r := p.scheduler(d.Now)
+			r := p.jobs(d)
 			if args[0] == "summary" || args[0] == "digest" { // D198: digest is its old name
 				if !p.summaryOn() {
 					return errors.New("the summary is off: it's sent in auto mode, or with [schedule.summary] in aw.toml")
@@ -166,7 +178,7 @@ func scheduleCmd(d Deps) *cobra.Command {
 				if p.summaryOn() {
 					names = append(names, "summary")
 				}
-				for _, j := range p.Config.Schedule.Jobs {
+				for _, j := range r.Jobs {
 					names = append(names, j.Name)
 				}
 				return fmt.Errorf("no scheduled job %q (jobs: %s)", args[0], strings.Join(names, ", "))

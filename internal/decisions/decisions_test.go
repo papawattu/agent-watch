@@ -163,3 +163,39 @@ func TestAge(t *testing.T) {
 		}
 	}
 }
+
+// D200: the cleanup job's decisions (a dry run to approve, what only the human may remove) join
+// the list after the plans and before the PRs, keep their first-seen time, and go when cleanup
+// no longer lists them. A cleanup state that can't be read is a note.
+func TestCleanupDecisions(t *testing.T) {
+	dir := t.TempDir()
+	now := time.Date(2026, 12, 15, 8, 0, 0, 0, time.UTC)
+	var cl []Decision
+	var clErr error
+	s := Sources{StateDir: dir, Branch: "main", Git: fakeGit{}.run,
+		GH: func(...string) (string, error) {
+			return "[{\"number\":7,\"headRefName\":\"x\",\"headRefOid\":\"abc\"}]", nil
+		},
+		Cleanup: func() ([]Decision, error) { return cl, clErr }}
+	s.Git = fakeGit{"merge-base --is-ancestor abc main": ""}.run
+	Note(dir, "plan:ns/l", Pending{Kind: Plan, Text: "stopped", Command: "aw loop approve ns/l", At: now})
+	cl = []Decision{{Kind: Cleanup, Key: "cleanup:arm", Text: "first run: remove 1 worktree (2 KB)", Command: "aw cleanup --approve"},
+		{Kind: Cleanup, Key: "cleanup:worktree:b", Text: "worktree .aw/worktrees/b has changes", Command: "git -C .aw/worktrees/b status"}}
+	l, err := s.Current(now)
+	if err != nil || keys(l.Decisions) != "plan:ns/l cleanup:arm cleanup:worktree:b pr:7" {
+		t.Fatalf("order: %v %s", err, keys(l.Decisions))
+	}
+	if out := Format(l, now); !strings.Contains(out, "cleanup  new  first run: remove 1 worktree (2 KB)") || !strings.Contains(out, "aw cleanup --approve") {
+		t.Fatalf("format:\n%s", out)
+	}
+	cl = cl[1:]
+	l, _ = s.Current(now.Add(26 * time.Hour))
+	if keys(l.Decisions) != "plan:ns/l cleanup:worktree:b pr:7" || !l.Decisions[1].Since.Equal(now) {
+		t.Fatalf("a day later: %+v", l.Decisions)
+	}
+	clErr = errors.New("cleanup.json: bad")
+	l, _ = s.Current(now.Add(27 * time.Hour))
+	if len(l.Notes) != 1 || !strings.Contains(l.Notes[0], "cleanup not checked") {
+		t.Fatalf("notes: %v", l.Notes)
+	}
+}

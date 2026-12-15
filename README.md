@@ -110,7 +110,37 @@ aw decisions          # what only you can decide, each with its command and how 
                       #   merged: gh pr close n; gh is only read, and only for a github.com origin).
                       #   Worked out afresh each time; .aw/state/decisions.json keeps first-seen times,
                       #   so an open decision shows its age, and drops what's settled. TUI: :decisions
-                      #   (the last list worked out)
+                      #   (the last list worked out). cleanup: a dry run to approve, and what only you
+                      #   may remove (see aw cleanup)
+aw cleanup            # remove what aw made and no longer uses (human only; --dry-run, --json):
+                      #   worktrees  .aw/worktrees/<agent> of an agent gone from the team or now remote,
+                      #              clean and with no commits outside main and the remote branches
+                      #   branches   local aw/* merged into main, with no task or one finished > keep;
+                      #              never one checked out anywhere (git branch -d)
+                      #   prune      git's entries for aw's worktrees whose folder is gone, never others'
+                      #   mail       aw mail purge's rules on every mailbox, older than mail_keep
+                      #   logs       .aw/state/*.jsonl over log_max rotated into state/old/ (gzipped);
+                      #              old/ files older than log_keep removed
+                      #   runs       .aw/state/runs/*.json older than keep
+                      #   What needs you instead (a worktree with changes or unpushed commits, an
+                      #   unmerged branch of a finished task, scratchpads in /tmp/claude-<uid>/s older
+                      #   than 7 days, which aw never removes) is listed with its command, and in aw
+                      #   decisions and the summary. Each kind does nothing until you arm it: a run of
+                      #   a kind not armed is a dry run, asked in the summary ("first run: remove 2
+                      #   worktrees (180 MB), delete 211 branches ..."); then
+aw cleanup --approve [kind...]  # arms the kinds (none: every kind in the dry run) and removes what
+                      #   the dry run listed, each checked again first. Armed kinds then run alone in
+                      #   the built-in job "cleanup" (daily at 03:00; on in auto mode, and with
+                      #   [schedule.cleanup] outside it; off = true turns it off), and the summary shows
+                      #   the totals ("Cleanup: 2 worktrees (180 MB), 14 branches, 1 log rotated").
+                      #   .aw/state/cleanup.json keeps the armed kinds and the last dry run. In aw.toml:
+                      #     [cleanup]
+                      #     keep = "7d"                 # finished tasks' merged branches, aw run records
+                      #     mail_keep = "72h"           # aw mail purge's --older-than
+                      #     log_max = "10MB"            # rotate a jsonl log over this
+                      #     log_keep = "30d"            # remove rotated logs older than this
+                      #     [schedule.cleanup]
+                      #     at = "03:00"                # or off = true
 aw down               # stop the team and the watcher
 aw restart [agent...] # stop and start the team or named agents; the watcher (and a TUI in its session) keeps running
 ```

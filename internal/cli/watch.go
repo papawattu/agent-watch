@@ -14,6 +14,7 @@ import (
 
 	"agent-watch/internal/agent"
 	"agent-watch/internal/capacity"
+	"agent-watch/internal/cleanup"
 	"agent-watch/internal/config"
 	"agent-watch/internal/coxswain"
 	"agent-watch/internal/remote"
@@ -81,8 +82,12 @@ func (p *project) watcher(d Deps) *watch.Watcher {
 			w.DayTokens = func(day time.Time) (int64, error) { return capacity.SpentToday(path, day) }
 		}
 	}
-	if len(p.Config.Schedule.Jobs) > 0 || w.Summary { // D192
-		w.Schedule = p.scheduler(d.Now)
+	if p.cleanupOn() && w.Summary { // D200: the cleanup job's totals in the summary
+		state := filepath.Join(p.Home, "state")
+		w.CleanupLine = func(since time.Time) string { return cleanup.Line(state, since) }
+	}
+	if len(p.Config.Schedule.Jobs) > 0 || w.Summary || p.cleanupOn() { // D192; D200: cleanup is built in
+		w.Schedule = p.jobs(d)
 	}
 	if line := p.Config.Auto.AfterAccept; line != "" { // D176
 		w.AfterAccept = func() (string, error) { return runHook(p.Root, line) }

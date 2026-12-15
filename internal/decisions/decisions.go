@@ -34,9 +34,12 @@ const (
 	Merge = "merge"
 	Plan  = "plan"
 	PR    = "PR"
+	// Cleanup is the cleanup job's (D200): a dry run to approve, or an item only the human may
+	// remove.
+	Cleanup = "cleanup"
 )
 
-var order = []string{Push, Merge, Plan, PR}
+var order = []string{Push, Merge, Plan, Cleanup, PR}
 
 // Decision is one thing the human has to decide. Key is stable across days ("push",
 // "merge:T-230", "plan:ns/name", "pr:605"); Since is when it was first seen.
@@ -78,6 +81,9 @@ type Sources struct {
 	// Tasks and Loops tell whether a recorded merge or plan is still open; nil = kept as recorded.
 	Tasks func() ([]*task.Task, error)
 	Loops func() ([]coxswain.Loop, error)
+	// Cleanup is the cleanup job's decisions (D200): its dry run to approve and what only the
+	// human may remove, as of its last run; nil = none.
+	Cleanup func() ([]Decision, error)
 }
 
 func pendingPath(dir string) string { return filepath.Join(dir, "pending.json") }
@@ -190,6 +196,13 @@ func (s Sources) Current(now time.Time) (List, error) {
 		return l, err
 	}
 	ds = append(ds, rec...)
+	if s.Cleanup != nil {
+		cl, err := s.Cleanup()
+		if err != nil {
+			note(Cleanup, "cleanup", err)
+		}
+		ds = append(ds, cl...)
+	}
 	if s.GH != nil {
 		prs, err := s.prs()
 		if err != nil {

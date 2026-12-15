@@ -4,6 +4,9 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -394,5 +397,54 @@ func TestRunNow(t *testing.T) {
 	}
 	if err := r.Record("digest", fx.now, fx.now, nil); err != nil || fx.record("digest").Result != OK || len(fx.lines()) != 2 {
 		t.Fatalf("a built-in's record: %v %+v", err, fx.record("digest"))
+	}
+}
+
+// D200: a built-in job (cleanup) is a Go function the runner calls in the background like a
+// command job: due by its at, recorded with its output's tail, run once at a time, runnable now;
+// an error or a panic is a failed run with on_fail, not a crashed watcher.
+func TestBuiltinJob(t *testing.T) {
+	fx := newFixture(t)
+	gate := make(chan struct{})
+	calls := 0
+	var fail error
+	j := job("cleanup", "", 0, "03:00")
+	j.OnFail = "mail"
+	r := fx.runner(j)
+	r.Builtins = map[string]func(io.Writer) error{"cleanup": func(w io.Writer) error {
+		calls++
+		<-gate
+		fmt.Fprintln(w, "cleanup: 2 worktrees (180 MB)")
+		return fail
+	}}
+	if s, _ := fx.tick(r); s != "cleanup" {
+		t.Fatalf("not started: %q", s)
+	}
+	if s, f := fx.tick(r); s != "" || f != "" {
+		t.Fatalf("while it runs: %q %q", s, f)
+	}
+	close(gate)
+	r.Wait()
+	if _, f := fx.tick(r); f != "cleanup ok" {
+		t.Fatalf("finished: %q", f)
+	}
+	if rec := fx.record("cleanup"); rec.Result != OK || !strings.Contains(rec.Tail, "2 worktrees") || calls != 1 {
+		t.Fatalf("record: %+v, %d calls", rec, calls)
+	}
+	fx.now = fx.now.Add(24 * time.Hour)
+	fail = errors.New("boom")
+	if _, f := fx.tickDone(r); f != "cleanup failed" || len(fx.mails) != 1 || !strings.Contains(fx.mails[0], "boom") ||
+		!strings.Contains(fx.mails[0], "Scheduled job cleanup: failed") {
+		t.Fatalf("failed: %q %q", f, fx.mails)
+	}
+	r.Builtins["cleanup"] = func(io.Writer) error { panic("bad") }
+	fx.now = fx.now.Add(24 * time.Hour)
+	if _, f := fx.tickDone(r); f != "cleanup failed" || !strings.Contains(fx.record("cleanup").Tail, "panic: bad") {
+		t.Fatalf("panic: %q %+v", f, fx.record("cleanup"))
+	}
+	var out bytes.Buffer
+	r.Builtins["cleanup"] = func(w io.Writer) error { fmt.Fprintln(w, "now"); return nil }
+	if rec, err := r.RunNow("cleanup", &out); err != nil || rec.Result != OK || out.String() != "now\n" {
+		t.Fatalf("run now: %v %+v %q", err, rec, out.String())
 	}
 }

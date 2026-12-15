@@ -39,7 +39,8 @@ type env struct {
 }
 
 func newEnv(t *testing.T) *env {
-	return &env{t: t, root: t.TempDir(), vars: map[string]string{}, tmux: tmuxtest.New(),
+	// D200: Claude Code's scratchpads are read (never removed) under CLAUDE_CODE_TMPDIR; never the real /tmp.
+	return &env{t: t, root: t.TempDir(), vars: map[string]string{"CLAUDE_CODE_TMPDIR": t.TempDir()}, tmux: tmuxtest.New(),
 		clk: time.Date(2026, 12, 3, 9, 0, 0, 0, time.UTC), path: []string{"claude", "bash"}}
 }
 

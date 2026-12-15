@@ -125,19 +125,7 @@ An agent purges its own inbox. The human purges the human inbox, the agents it n
 			if err != nil {
 				return err
 			}
-			rule := mail.PurgeRule{OlderThan: age}
-			if !keepFinished {
-				done := map[string]bool{}
-				rule.Finished = func(id string) bool {
-					f, ok := done[id]
-					if !ok {
-						t, err := p.Tasks.Get(id)
-						f = err == nil && !t.Open()
-						done[id] = f
-					}
-					return f
-				}
-			}
+			rule := p.purgeRule(age, keepFinished)
 			out := cmd.OutOrStdout()
 			now := d.Now()
 			var total purgeTally
@@ -160,6 +148,25 @@ An agent purges its own inbox. The human purges the human inbox, the agents it n
 	f.BoolVar(&all, "all", false, "every mailbox in the project (human only)")
 	f.BoolVar(&dry, "dry-run", false, "list what would be marked read and change nothing")
 	return c
+}
+
+// purgeRule is aw mail purge's rule (D169): unread and older than age (0 = off), or, unless
+// keepFinished, about a closed, accepted or rejected task. The cleanup job uses it too (D200).
+func (p *project) purgeRule(age time.Duration, keepFinished bool) mail.PurgeRule {
+	rule := mail.PurgeRule{OlderThan: age}
+	if !keepFinished {
+		done := map[string]bool{}
+		rule.Finished = func(id string) bool {
+			f, ok := done[id]
+			if !ok {
+				t, err := p.Tasks.Get(id)
+				f = err == nil && !t.Open()
+				done[id] = f
+			}
+			return f
+		}
+	}
+	return rule
 }
 
 // purgeBox marks box's stale unread mail read (or with dry only lists it) and prints its line.

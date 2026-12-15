@@ -24,7 +24,8 @@ func (p *project) decide(d Deps) *decisions.Sources {
 		}
 		return string(out), nil
 	}
-	s := &decisions.Sources{StateDir: filepath.Join(p.Home, "state"), Branch: p.Config.Settings.IntegrationBranch, Git: git, Tasks: p.Tasks.List}
+	s := &decisions.Sources{StateDir: filepath.Join(p.Home, "state"), Branch: p.Config.Settings.IntegrationBranch, Git: git, Tasks: p.Tasks.List,
+		Cleanup: p.cleanupDecisions} // D200
 	if url, err := git("remote", "get-url", "origin"); err == nil && strings.Contains(url, "github.com") {
 		s.GH = func(args ...string) (string, error) { return d.gh(p.Root, args) }
 	}

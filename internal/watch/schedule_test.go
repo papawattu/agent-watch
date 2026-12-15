@@ -3,6 +3,7 @@ package watch
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -44,5 +45,29 @@ func TestScheduleInTick(t *testing.T) {
 	st, err := schedule.Load(state)
 	if err != nil || st.Jobs["summary"] == nil || st.Jobs["summary"].Result != schedule.OK || len(human(fx, "summary")) != 1 {
 		t.Fatalf("summary: %v %+v %q", err, st.Jobs["summary"], r.ScheduleErr)
+	}
+}
+
+// D200: the summary carries the cleanup job's totals since the last summary, one line, and
+// nothing when cleanup has nothing to say.
+func TestSummaryCleanupLine(t *testing.T) {
+	fx := setup(t, "[team]\norchestrator = 1\n")
+	fx.w.Summary = true
+	line := "Cleanup: 2 worktrees (180 MB), 14 branches, 1 log rotated"
+	var since []time.Time
+	fx.w.CleanupLine = func(s time.Time) string { since = append(since, s); return line }
+	fx.tick()
+	first := fx.clk.Now()
+	fx.clk.Add(24 * time.Hour)
+	fx.tick()
+	ms := human(fx, "summary")
+	if len(ms) != 1 || !strings.Contains(ms[0].Body, "\n"+line+"\n") || len(since) != 1 || !since[0].Equal(first) {
+		t.Fatalf("summary: %d %v\n%v", len(ms), since, ms)
+	}
+	line = ""
+	fx.clk.Add(24 * time.Hour)
+	fx.tick()
+	if ms := human(fx, "summary"); len(ms) != 2 || strings.Contains(ms[1].Body, "Cleanup") {
+		t.Fatalf("no line: %v", ms)
 	}
 }
