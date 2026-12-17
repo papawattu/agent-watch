@@ -147,6 +147,13 @@ type Watcher struct {
 	// AfterAccept runs [auto] after_accept (D176); nil = off. Its output goes in a failure mail.
 	AfterAccept func() (string, error)
 	CheckPlan   func(l coxswain.Loop) (stop, note string, err error)
+	// Refill (D205): while fewer than RefillMin open tasks hold builder work for RefillAfter (0 =
+	// 30m), the product owner is asked for the next work, reminded after RefillRemind (0 = 2h),
+	// and the human told after RefillEscalate (0 = never). RefillMin 0 = off.
+	RefillMin      int
+	RefillAfter    time.Duration
+	RefillRemind   time.Duration
+	RefillEscalate time.Duration
 	// FoldMail folds a remote agent's unread mail into its next Loop's goal (D156); nil = on,
 	// false = D144 only (one reply, then the message marked read).
 	FoldMail *bool
@@ -259,6 +266,7 @@ type Report struct {
 	Budget          string              // the day's budget mail, when sent this pass (D77)
 	Burning         []string            // agents reported burning this pass
 	Handoff         map[string]string   // agent -> "asked N%" | "restarted" | "late" this pass (D131)
+	Refill          string              // "asked" | "reminded" | "escalated": the dry board's mail this pass (D205)
 	WakeLogErr      string              // writing the wake log failed (D75); typing went ahead
 	State           string              // a damaged state file this pass found and fixed (D132)
 	Bounced         []string            // remote agent/message id: told the sender it can't be read (D144)
@@ -305,6 +313,10 @@ type agentState struct {
 	// for, so its next session's first line says so.
 	HandoffTo   string `json:"handoff_to,omitempty"`
 	HandedOffTo string `json:"handed_off_to,omitempty"`
+	// D206: why the hand-off was asked when it isn't the context's size ("compact": the harness
+	// couldn't compact it); and why it was restarted, for its next session's first line.
+	HandoffWhy   string `json:"handoff_why,omitempty"`
+	HandedOffWhy string `json:"handed_off_why,omitempty"`
 	// D151: why its mail or work nudge is held back (its endpoint is full), while it is.
 	Held string `json:"held,omitempty"`
 }
@@ -339,6 +351,8 @@ type state struct {
 	RemoteProblems []string `json:"remote_problems,omitempty"`
 	// RemoteWaiting is each task waiting for a cluster slot, and why, as last reported (D159).
 	RemoteWaiting map[string]string `json:"remote_waiting,omitempty"`
+	// Dry is the task board's current dry spell, if any (D205).
+	Dry *dryState `json:"dry,omitempty"`
 }
 
 func or(d, def time.Duration) time.Duration {
@@ -445,6 +459,9 @@ func (w *Watcher) Tick() (Report, error) {
 	}
 	if w.Tasks != nil {
 		if err := w.staleTasks(st, tasks, now, &r); err != nil {
+			return r, err
+		}
+		if err := w.refill(st, tasks, now, &r); err != nil {
 			return r, err
 		}
 	}
@@ -865,12 +882,13 @@ func (w *Watcher) keep(name string, as *agentState, tasks []*task.Task, now time
 			line, kind = sess.Restart, "restart"
 			if line != "" && as.HandedOffTo != "" { // D136: restarted for a harness switch
 				line = w.switchLine(name, as.HandedOffTo)
-			} else if line != "" && as.HandedOff > 0 { // D131: restarted for a hand-off
-				line = w.handoffLine(name, as.HandedOff)
+			} else if line != "" && (as.HandedOff > 0 || as.HandedOffWhy != "") { // D131, D206: restarted for a hand-off
+				line = w.handoffLine(name, as.HandedOff, as.HandedOffWhy)
 			}
 		}
 		if line == "" { // kickoff: "" in the persona: nothing to send, so nothing to wait for
 			as.Kicked, as.KickedAt, as.HandedOff, as.HandedOffTo = sess.ID, now, 0, ""
+			as.HandedOffWhy = ""
 		} else {
 			if !w.mayNudge(name) {
 				return nil // no mail or work nudge before the session's first line
@@ -885,6 +903,7 @@ func (w *Watcher) keep(name string, as *agentState, tasks []*task.Task, now time
 			}
 			w.logWake(r, name, wk, "", "")
 			as.Kicked, as.KickedAt, as.HandedOff, as.HandedOffTo = sess.ID, now, 0, ""
+			as.HandedOffWhy = ""
 			as.KickLine, as.KickStamp, as.KickEnter, as.KickTry = oneLine(line, maxLine), stamp, 0, now
 			r.Kicked[name] = kind
 			return nil
@@ -1078,10 +1097,16 @@ func squash(s string) string {
 // is typed into it.
 func (w *Watcher) handoff(name, sess string, as *agentState, now time.Time, r *Report) (bool, error) {
 	if as.HandoffAsked != "" && as.HandoffAsked != sess { // restarted some other way meanwhile
-		as.HandoffAsked, as.HandoffAt, as.HandoffPct, as.HandoffLate, as.HandoffTo = "", time.Time{}, 0, false, ""
+		as.clearHandoff()
+	}
+	// D206: the harness failed to compact this session's context; it would retry after every turn.
+	compactFailed := false
+	if as.HandoffAsked == "" {
+		f := w.Manager.CompactFailedAt(name)
+		compactFailed = !f.IsZero() && f.After(as.KickedAt)
 	}
 	// D136: a hand-off asked for a harness switch finishes here even with context hand-offs off.
-	if as.HandoffAsked == "" && (w.ContextHandoff <= 0 || w.ContextWindow == nil) {
+	if as.HandoffAsked == "" && !compactFailed && (w.ContextHandoff <= 0 || w.ContextWindow == nil) {
 		return false, nil
 	}
 	if as.HandoffAsked != "" {
@@ -1094,7 +1119,7 @@ func (w *Watcher) handoff(name, sess string, as *agentState, now time.Time, r *R
 			if err != nil {
 				return true, err
 			}
-			as.HandedOff, as.HandedOffTo = as.HandoffPct, ""
+			as.HandedOff, as.HandedOffTo, as.HandedOffWhy = as.HandoffPct, "", as.HandoffWhy
 			if p != nil {
 				if _, err := w.Manager.SetHarness(name, p.Override); err != nil {
 					// Not retried every pass: the switch is dropped, the human told, and the next
@@ -1123,7 +1148,7 @@ func (w *Watcher) handoff(name, sess string, as *agentState, now time.Time, r *R
 				}
 				r.Handoff[name] = "restarted"
 			}
-			as.HandoffAsked, as.HandoffAt, as.HandoffPct, as.HandoffLate, as.HandoffTo = "", time.Time{}, 0, false, ""
+			as.clearHandoff()
 			return true, nil
 		}
 		if !as.HandoffLate && now.Sub(as.HandoffAt) >= or(w.HandoffWait, 15*time.Minute) {
@@ -1133,6 +1158,13 @@ func (w *Watcher) handoff(name, sess string, as *agentState, now time.Time, r *R
 				"It's still running. The watcher restarts it with a fresh context once its notes change and it's idle. "+
 				"To restart it now: aw restart %s.\n", name, as.HandoffPct, as.HandoffAt.Local().Format("15:04"), w.notes(name),
 				ago(now.Sub(as.HandoffAt)), name)
+			if as.HandoffWhy == compactWhy { // D206
+				subject = fmt.Sprintf("%s hasn't written its hand-off after a failed compaction", name)
+				body = fmt.Sprintf("%s's harness couldn't compact its context, so at %s the watcher asked it to write a hand-off in its notes (%s) and stop. "+
+					"After %s its notes haven't changed, or it hasn't gone idle since.\n\n"+
+					"It's still running. The watcher restarts it with a fresh context once its notes change and it's idle. "+
+					"To restart it now: aw restart %s.\n", name, as.HandoffAt.Local().Format("15:04"), w.notes(name), ago(now.Sub(as.HandoffAt)), name)
+			}
 			if as.HandoffTo != "" { // D136
 				subject = fmt.Sprintf("%s hasn't written its hand-off for the switch to %s", name, as.HandoffTo)
 				body = fmt.Sprintf("At %s the watcher asked %s to write a hand-off in its notes (%s) before moving it to %s. "+
@@ -1150,22 +1182,26 @@ func (w *Watcher) handoff(name, sess string, as *agentState, now time.Time, r *R
 		}
 		return !as.HandoffLate, nil // once the human knows, mail and work nudges go on
 	}
-	window := w.ContextWindow(name)
-	if window <= 0 || w.turnsErr != nil {
+	if compactFailed {
+		// Asked at its next idle moment, as a context hand-off is (the nudge setting applies).
+		if !w.mayNudge(name) {
+			return false, nil
+		}
+		line := fmt.Sprintf("🧠 Your harness couldn't compact your context and would retry after every turn. Write a hand-off in your notes (%s): "+
+			"your task, what's done, what's next, open questions. Then stop: aw restarts you with a fresh context.", w.notes(name))
+		if err := w.Tmux.SendText(tmux.SessionName(name), oneLine(line, maxLine)); err != nil {
+			return true, err
+		}
+		w.logWake(r, name, "handoff", compactWhy, "")
+		as.HandoffAsked, as.HandoffAt, as.HandoffPct, as.HandoffLate, as.HandoffWhy = sess, now, max(w.contextPct(name, as), 0), false, compactWhy
+		r.Handoff[name] = "asked (compaction failed)"
+		return true, nil
+	}
+	if w.ContextHandoff <= 0 || w.ContextWindow == nil { // a hand-off for a switch only (D136)
 		return false, nil
 	}
-	var used int64 = -1
-	for i := len(w.turns) - 1; i >= 0; i-- {
-		if t := w.turns[i]; t.Agent == name {
-			if t.Time.Before(as.KickedAt) { // the last session's
-				break
-			}
-			used = t.Tokens()
-			break
-		}
-	}
-	pct := int(used * 100 / window)
-	if used < 0 || pct < w.ContextHandoff || !w.mayNudge(name) {
+	pct := w.contextPct(name, as)
+	if pct < 0 || pct < w.ContextHandoff || !w.mayNudge(name) {
 		return false, nil
 	}
 	line := fmt.Sprintf("🧠 Your context is %d%% full. Write a hand-off in your notes (%s): your task and its state, what's done, "+
@@ -1177,6 +1213,36 @@ func (w *Watcher) handoff(name, sess string, as *agentState, now time.Time, r *R
 	as.HandoffAsked, as.HandoffAt, as.HandoffPct, as.HandoffLate = sess, now, pct, false
 	r.Handoff[name] = fmt.Sprintf("asked %d%%", pct)
 	return true, nil
+}
+
+// compactWhy is HandoffWhy for a hand-off asked because the harness couldn't compact the
+// context (D206).
+const compactWhy = "compact"
+
+// clearHandoff forgets a hand-off asked for (D131, D136, D206).
+func (as *agentState) clearHandoff() {
+	as.HandoffAsked, as.HandoffAt, as.HandoffPct, as.HandoffLate, as.HandoffTo, as.HandoffWhy = "", time.Time{}, 0, false, "", ""
+}
+
+// contextPct is how full the agent's context was at its last turn of this session, in percent
+// of its window; -1 when unknown (D131).
+func (w *Watcher) contextPct(name string, as *agentState) int {
+	if w.ContextWindow == nil || w.turnsErr != nil {
+		return -1
+	}
+	window := w.ContextWindow(name)
+	if window <= 0 {
+		return -1
+	}
+	for i := len(w.turns) - 1; i >= 0; i-- {
+		if t := w.turns[i]; t.Agent == name {
+			if t.Time.Before(as.KickedAt) { // the last session's
+				return -1
+			}
+			return int(t.Tokens() * 100 / window)
+		}
+	}
+	return -1
 }
 
 // switchHandoff asks an idle agent with a pending harness switch for a hand-off (D136). The
@@ -1221,8 +1287,12 @@ func (w *Watcher) switchLine(name, to string) string {
 		"then aw task mine and aw mail inbox, and continue where you left off.", to, w.notes(name))
 }
 
-// handoffLine is the first line of a session restarted for a hand-off (D131).
-func (w *Watcher) handoffLine(name string, pct int) string {
+// handoffLine is the first line of a session restarted for a hand-off (D131, D206).
+func (w *Watcher) handoffLine(name string, pct int, why string) string {
+	if why == compactWhy {
+		return fmt.Sprintf("🔁 aw restarted you with a fresh context (the last couldn't be compacted). Read your hand-off in your notes (%s), "+
+			"then aw task mine and aw mail inbox, and continue where you left off.", w.notes(name))
+	}
 	return fmt.Sprintf("🔁 aw restarted you with a fresh context (the last was %d%% full). Read your hand-off in your notes (%s), "+
 		"then aw task mine and aw mail inbox, and continue where you left off.", pct, w.notes(name))
 }

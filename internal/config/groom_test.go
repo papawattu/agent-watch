@@ -16,6 +16,13 @@ func TestGroomConfig(t *testing.T) {
 	if s := c.Schedule; s.Groom || s.GroomOff || s.GroomEvery() != 6*time.Hour {
 		t.Fatalf("schedule defaults: %+v", s)
 	}
+	if g := c.Groom; g.Refill != nil || g.RefillAfter.D != 30*time.Minute || g.RefillRemind.D != 2*time.Hour { // D205
+		t.Fatalf("refill defaults: %+v", g)
+	}
+	if g := parse(t, "[groom]\nrefill = 0\nrefill_after = \"1h\"\nrefill_remind = \"1d\"\n").Groom; g.Refill == nil || *g.Refill != 0 ||
+		g.RefillAfter.D != time.Hour || g.RefillRemind.D != 24*time.Hour {
+		t.Fatalf("refill set: %+v", g)
+	}
 	c = parse(t, "[groom]\nunassigned = \"30m\"\nblocked = \"2d\"\nstale = \"14d\"\nescalate = \"12h\"\n\n[schedule.groom]\nevery = \"3h\"\n")
 	if g := c.Groom; g.Unassigned.D != 30*time.Minute || g.Blocked.D != 48*time.Hour || g.Stale.D != 14*24*time.Hour || g.Escalate.D != 12*time.Hour {
 		t.Fatalf("set: %+v", g)
@@ -29,6 +36,7 @@ func TestGroomConfig(t *testing.T) {
 	for _, tc := range []struct{ doc, want string }{
 		{"[groom]\nstale = \"soon\"\n", "stale"},
 		{"[groom]\nnear = 3\n", "unknown keys: groom.near"},
+		{"[groom]\nrefill = -1\n", "groom: refill is a number of tasks"},
 		{"[schedule.groom]\nrun = \"true\"\n", "schedule.groom: the built-in groom job takes only every"},
 		{"[schedule.groom]\nat = \"03:00\"\n", "schedule.groom: the built-in groom job takes only every"},
 		{"[schedule.groom]\nstale = \"7d\"\n", "unknown keys: schedule.groom.stale"},

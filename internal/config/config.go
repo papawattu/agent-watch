@@ -514,6 +514,9 @@ func Parse(data []byte, personas map[string]*persona.Persona) (*Config, error) {
 	if err := healthDefaults(&f.Health); err != nil { // D201
 		return nil, err
 	}
+	if r := f.Groom.Refill; r != nil && *r < 0 { // D205
+		return nil, fmt.Errorf("groom: refill is a number of tasks, or 0 for off; got %d", *r)
+	}
 	groomDefaults(&f.Groom) // D202
 	c := &Config{Auto: f.Auto, Schedule: sched, Cleanup: f.Cleanup, Health: f.Health, Groom: f.Groom, Lessons: f.Lessons, Settings: f.Settings, Prices: f.Prices, ContextWindows: f.ContextWindows, UI: f.UI, Coxswain: f.Coxswain,
 		Endpoints: f.Endpoints, Pools: f.Pools, Run: run}

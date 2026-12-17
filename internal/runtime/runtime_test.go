@@ -147,6 +147,9 @@ func TestPiStatusExtension(t *testing.T) {
 			t.Errorf("%s -> %s missing:\n%s", event, state, src)
 		}
 	}
+	if !strings.Contains(src, `pi.on("session_compact_failed", (e: any) => { if (!e?.aborted) report("compact-failed"); });`) { // D206
+		t.Errorf("failed compaction not reported:\n%s", src)
+	}
 	if !strings.Contains(src, `const AW = "/usr/local/bin/aw";`) {
 		t.Errorf("aw binary not baked in:\n%s", src)
 	}

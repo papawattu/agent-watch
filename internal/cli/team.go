@@ -303,7 +303,7 @@ var waitingNotifications = map[string]bool{"permission_prompt": true, "elicitati
 func statusCmd(d Deps) *cobra.Command {
 	var notification bool
 	c := &cobra.Command{
-		Use:   "status <" + strings.Join(agent.HookStates, "|") + ">",
+		Use:   "status <" + strings.Join(append(append([]string{}, agent.HookStates...), agent.CompactFailed), "|") + ">",
 		Short: "Report this agent's status (called by runtime hooks)",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -326,6 +326,9 @@ func statusCmd(d Deps) *cobra.Command {
 			me, err := d.me(p)
 			if err != nil {
 				return err
+			}
+			if args[0] == agent.CompactFailed { // D206: recorded beside the status, not as it
+				return p.Manager.NoteCompactFailed(me)
 			}
 			return p.Manager.SetHookStatus(me, args[0])
 		},

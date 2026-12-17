@@ -65,7 +65,10 @@ func (p *project) watcher(d Deps) *watch.Watcher {
 	}
 	w.Groups, w.LoopEndpoint = p.Cluster.Groups, p.Cluster.Loops.Endpoint // D161
 	w.Gates = p.gates()                                                   // D180
-	if len(p.Cluster.Groups) > 0 || len(p.Cluster.Endpoints) > 0 {        // D162: capacity is shared
+	if g := p.Config.Groom; p.groomOn() {                                 // D205: ask for work when the board runs dry
+		w.RefillMin, w.RefillAfter, w.RefillRemind, w.RefillEscalate = p.refillMin(), g.RefillAfter.D, g.RefillRemind.D, g.Escalate.D
+	}
+	if len(p.Cluster.Groups) > 0 || len(p.Cluster.Endpoints) > 0 { // D162: capacity is shared
 		w.OtherBusy = p.others
 	}
 	for name, ep := range p.Cluster.Endpoints {
@@ -297,6 +300,31 @@ func printReport(w io.Writer, r watch.Report) {
 	if r.ScheduleErr != "" {
 		fmt.Fprintf(w, "schedule: %s\n", r.ScheduleErr)
 	}
+}
+
+// refillMin is how many open tasks with builder work keep the board from being dry (D205):
+// [groom] refill, else the team's builder capacity: each local builder, plus each remote
+// builder's [coxswain] max_loops.
+func (p *project) refillMin() int {
+	if r := p.Config.Groom.Refill; r != nil {
+		return *r
+	}
+	n := 0
+	for _, a := range p.Config.Agents {
+		if a.Persona == nil || a.Persona.Name != "builder" {
+			continue
+		}
+		if a.Remote() {
+			loops := 1
+			if x := p.Config.Coxswain; x != nil {
+				loops = max(x.MaxLoops, 1)
+			}
+			n += loops
+		} else {
+			n++
+		}
+	}
+	return n
 }
 
 // contextWindow is a model's context window in tokens, 0 = unknown (D131).

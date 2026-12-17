@@ -628,6 +628,32 @@ func (m *Manager) SetHookStatus(name, status string) error {
 	return fsutil.WriteAtomic(m.statusFile(name), []byte(status+"\n"), 0o644) // D132
 }
 
+// CompactFailed is what a harness reports when it couldn't compact the agent's context (D206):
+// aw status compact-failed. It isn't a hook state, so the agent's status stays as it was.
+const CompactFailed = "compact-failed"
+
+func (m *Manager) compactFile(name string) string {
+	return filepath.Join(m.Home, "state", name+".compact-failed")
+}
+
+// NoteCompactFailed records that the agent's harness failed to compact its context (D206).
+func (m *Manager) NoteCompactFailed(name string) error {
+	if _, ok := m.Config.Agent(name); !ok {
+		return fmt.Errorf("no agent %q in config", name)
+	}
+	return fsutil.WriteAtomic(m.compactFile(name), []byte(time.Now().UTC().Format(time.RFC3339)+"\n"), 0o644)
+}
+
+// CompactFailedAt is when the agent's harness last failed to compact its context; zero when
+// never (D206).
+func (m *Manager) CompactFailedAt(name string) time.Time {
+	fi, err := os.Stat(m.compactFile(name))
+	if err != nil {
+		return time.Time{}
+	}
+	return fi.ModTime()
+}
+
 // HookStatus returns the last status reported for the current session, or "".
 func (m *Manager) HookStatus(name string) string {
 	b, err := os.ReadFile(m.statusFile(name))

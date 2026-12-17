@@ -335,6 +335,9 @@ func piStatusExtension(awBin string) ([]byte, error) {
 		{"ui_prompt_start", "waiting"}, {"ui_prompt_end", "busy"}} {
 		fmt.Fprintf(&b, "\tpi.on(%q, () => report(%q));\n", e[0], e[1])
 	}
+	// D206: a compaction that failed (not one cancelled) is reported, so the watcher can hand the
+	// session off before pi retries it after every turn.
+	b.WriteString("\tpi.on(\"session_compact_failed\", (e: any) => { if (!e?.aborted) report(\"compact-failed\"); });\n")
 	b.WriteString("}\n")
 	return []byte(b.String()), nil
 }

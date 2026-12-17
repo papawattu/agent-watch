@@ -254,6 +254,10 @@ m.default({ on: (e, f) => { on[e] = f; } });
 console.log(Object.keys(on).sort().join(","));
 on["agent_start"]();
 await new Promise(r => setTimeout(r, 300));
+on["session_compact_failed"]({ aborted: true });
+await new Promise(r => setTimeout(r, 300));
+on["session_compact_failed"]({ aborted: false });
+await new Promise(r => setTimeout(r, 300));
 `), 0o644)
 		out, err := exec.Command(node, "--experimental-strip-types", "--no-warnings", harness, ext).CombinedOutput()
 		if err != nil {
@@ -261,11 +265,11 @@ await new Promise(r => setTimeout(r, 300));
 		}
 		return strings.TrimSpace(string(out))
 	}
-	if got := load(aw); got != "agent_settled,agent_start,session_start,ui_prompt_end,ui_prompt_start" {
+	if got := load(aw); got != "agent_settled,agent_start,session_compact_failed,session_start,ui_prompt_end,ui_prompt_start" {
 		t.Fatalf("registered events: %q", got)
 	}
-	if b, _ := os.ReadFile(rec); string(b) != "status busy\n" {
-		t.Fatalf("agent_start must run `aw status busy`, recorded %q", b)
+	if b, _ := os.ReadFile(rec); string(b) != "status busy\nstatus compact-failed\n" {
+		t.Fatalf("agent_start must run `aw status busy`, and only a compaction that failed, not one cancelled, `aw status compact-failed` (D206); recorded %q", b)
 	}
 	pwned := filepath.Join(dir, "pwned")
 	// ESM has no require; getBuiltinModule works there, so a quoting bug would really write the file.

@@ -255,3 +255,96 @@ func TestHandoffEdges(t *testing.T) {
 		t.Fatalf("held by a dropped request: %q", line)
 	}
 }
+
+// compactFailed records a failed compaction for the agent, as aw status compact-failed does, at
+// a time on the test clock.
+func (fx *fixture) compactFailed(agent string, at time.Time) {
+	fx.t.Helper()
+	if err := fx.m.NoteCompactFailed(agent); err != nil {
+		fx.t.Fatal(err)
+	}
+	p := filepath.Join(fx.m.Home, "state", agent+".compact-failed")
+	if err := os.Chtimes(p, at, at); err != nil {
+		fx.t.Fatal(err)
+	}
+}
+
+// H5 (D206): a failed compaction in this session gets a hand-off request at the agent's next
+// idle moment, even with context hand-offs off and its context under the threshold; the
+// restarted session's first line says why. One from before the session doesn't count.
+func TestCompactFailedHandoff(t *testing.T) {
+	fx, turns := handoffFixture(t)
+	fx.w.ContextHandoff = 0
+	fx.writeNotes("architect", "old notes\n")
+	fx.turn(turns, "architect", 1_000, 64_000)                  // 65%
+	fx.compactFailed("architect", fx.clk.Now().Add(-time.Hour)) // the last session's
+	fx.clk.Add(time.Minute)
+	fx.status("architect", "idle")
+	if r := fx.tick(); len(fx.sent("architect")) != 0 || len(r.Handoff) != 0 {
+		t.Fatalf("a failure before this session: %q %+v", fx.sent("architect"), r.Handoff)
+	}
+	fx.clk.Add(time.Minute)
+	fx.compactFailed("architect", fx.clk.Now())
+	fx.status("architect", "busy")
+	if fx.tick(); len(fx.sent("architect")) != 0 {
+		t.Fatalf("asked while busy: %q", fx.sent("architect"))
+	}
+	fx.status("architect", "idle")
+	r := fx.tick()
+	line := one(t, "hand-off request", fx.sent("architect"))
+	if !strings.Contains(line, "couldn't compact") || !strings.Contains(line, fx.notesPath("architect")) || len(line) > maxLine ||
+		r.Handoff["architect"] != "asked (compaction failed)" {
+		t.Fatalf("request %q, report %+v", line, r.Handoff)
+	}
+	if ws := fx.wakes(); ws[len(ws)-1].Kind != "handoff" || ws[len(ws)-1].Detail != "compact" {
+		t.Fatalf("wake: %+v", ws[len(ws)-1])
+	}
+	before := fx.session("architect")
+	fx.clk.Add(time.Minute)
+	fx.status("architect", "idle")
+	if fx.tick(); len(fx.sent("architect")) != 1 {
+		t.Fatalf("asked twice: %q", fx.sent("architect"))
+	}
+	fx.clk.Add(time.Minute)
+	fx.status("architect", "busy")
+	fx.writeNotes("architect", "hand-off\n")
+	fx.clk.Add(time.Minute)
+	fx.status("architect", "idle")
+	if r = fx.tick(); fx.session("architect") == before || r.Handoff["architect"] != "restarted" {
+		t.Fatalf("want a restart, report %+v", r.Handoff)
+	}
+	fx.f.Sent["aw-architect"] = nil
+	fx.clk.Add(time.Minute)
+	fx.status("architect", "idle")
+	fx.tick()
+	line = one(t, "restart line", fx.sent("architect"))
+	if !strings.Contains(line, "couldn't be compacted") || !strings.Contains(line, fx.notesPath("architect")) || strings.Contains(line, "0%") {
+		t.Fatalf("restart line %q", line)
+	}
+	// The failure was the last session's: the new one isn't asked.
+	fx.f.Sent["aw-architect"] = nil
+	fx.clk.Add(time.Minute)
+	fx.status("architect", "idle")
+	if r = fx.tick(); len(r.Handoff) != 0 {
+		t.Fatalf("asked again in the new session: %+v %q", r.Handoff, fx.sent("architect"))
+	}
+}
+
+// H6 (D206): a hand-off asked after a failed compaction that doesn't come is reported to the
+// human as such.
+func TestCompactFailedHandoffLate(t *testing.T) {
+	fx, _ := handoffFixture(t)
+	fx.clk.Add(time.Minute)
+	fx.compactFailed("architect", fx.clk.Now())
+	fx.status("architect", "idle")
+	fx.tick()
+	fx.clk.Add(16 * time.Minute)
+	fx.status("architect", "idle")
+	if r := fx.tick(); r.Handoff["architect"] != "late" {
+		t.Fatalf("report %+v", r.Handoff)
+	}
+	msgs := fx.inbox("human")
+	if len(msgs) != 1 || !strings.Contains(msgs[0].Subject, "failed compaction") || !strings.Contains(msgs[0].Body, "couldn't compact") {
+		t.Fatalf("human mail: %+v", msgs)
+	}
+}
