@@ -308,6 +308,7 @@ func TestCompactFailedHandoff(t *testing.T) {
 	fx.clk.Add(time.Minute)
 	fx.status("architect", "busy")
 	fx.writeNotes("architect", "hand-off\n")
+	fx.tick()
 	fx.clk.Add(time.Minute)
 	fx.status("architect", "idle")
 	if r = fx.tick(); fx.session("architect") == before || r.Handoff["architect"] != "restarted" {
@@ -346,5 +347,50 @@ func TestCompactFailedHandoffLate(t *testing.T) {
 	msgs := fx.inbox("human")
 	if len(msgs) != 1 || !strings.Contains(msgs[0].Subject, "failed compaction") || !strings.Contains(msgs[0].Body, "couldn't compact") {
 		t.Fatalf("human mail: %+v", msgs)
+	}
+}
+
+// H7 (D206): a compaction failing again within an hour of a restart for one isn't handed off
+// again: the human is told once. A failure later than that is handed off as usual.
+func TestCompactFailedAgain(t *testing.T) {
+	fx, _ := handoffFixture(t)
+	fx.clk.Add(time.Minute)
+	fx.compactFailed("architect", fx.clk.Now())
+	fx.status("architect", "idle")
+	fx.tick() // asked
+	fx.clk.Add(time.Minute)
+	fx.status("architect", "busy")
+	fx.writeNotes("architect", "hand-off\n")
+	fx.tick()
+	fx.clk.Add(time.Minute)
+	fx.status("architect", "idle")
+	if r := fx.tick(); r.Handoff["architect"] != "restarted" {
+		t.Fatalf("want a restart: %+v", r.Handoff)
+	}
+	fx.clk.Add(time.Minute)
+	fx.status("architect", "idle")
+	fx.tick() // the new session's first line
+	fx.f.Sent["aw-architect"] = nil
+
+	fx.clk.Add(30 * time.Minute)
+	fx.compactFailed("architect", fx.clk.Now())
+	fx.status("architect", "idle")
+	r := fx.tick()
+	h := one(t, "human mail", fx.inbox("human"))
+	if r.Handoff["architect"] != "compaction failing again" || len(fx.sent("architect")) != 0 ||
+		!strings.Contains(h.Subject, "even after a restart") || !strings.Contains(h.Body, "maxTokens") {
+		t.Fatalf("report %+v, sent %q, mail %+v", r.Handoff, fx.sent("architect"), h)
+	}
+	fx.clk.Add(10 * time.Minute)
+	fx.compactFailed("architect", fx.clk.Now())
+	fx.status("architect", "idle")
+	if fx.tick(); len(fx.inbox("human")) != 1 || len(fx.sent("architect")) != 0 {
+		t.Fatalf("told twice, or asked: %d %q", len(fx.inbox("human")), fx.sent("architect"))
+	}
+	fx.clk.Add(time.Hour)
+	fx.compactFailed("architect", fx.clk.Now())
+	fx.status("architect", "idle")
+	if r = fx.tick(); r.Handoff["architect"] != "asked (compaction failed)" {
+		t.Fatalf("an hour on, handed off again: %+v", r.Handoff)
 	}
 }

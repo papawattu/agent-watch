@@ -1,10 +1,13 @@
 package watch
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"agent-watch/internal/decisions"
 	"agent-watch/internal/mail"
 	"agent-watch/internal/task"
 )
@@ -16,6 +19,7 @@ func refillFixture(t *testing.T) *fixture {
 	fx.w.ReportTo = []string{"orchestrator"}
 	fx.w.RefillMin = 2
 	fx.w.RefillEscalate = 24 * time.Hour
+	fx.w.Decide = &decisions.Sources{StateDir: filepath.Join(fx.m.Home, "state")}
 	return fx
 }
 
@@ -66,9 +70,21 @@ func TestRefill(t *testing.T) {
 	if r.Refill != "escalated" || !strings.Contains(h.Subject, "dry for") || !strings.Contains(h.Body, "product-owner") {
 		t.Fatalf("escalation %q %+v", r.Refill, h)
 	}
+	pend := func() string {
+		b, _ := os.ReadFile(filepath.Join(fx.w.Decide.StateDir, "pending.json"))
+		return string(b)
+	}
+	if p := pend(); !strings.Contains(p, "board:dry") || !strings.Contains(p, "\"kind\": \"board\"") {
+		t.Fatalf("no decision recorded: %s", p)
+	}
 	fx.clk.Add(48 * time.Hour)
 	if fx.tick(); len(fx.inbox(mail.Human)) != 1 || len(fx.inbox("product-owner")) != 2 {
 		t.Fatal("told the human twice")
+	}
+	fx.setTasks(fx.task("T-6", task.New, "", 0), fx.task("T-7", task.New, "", 0))
+	fx.tick()
+	if p := pend(); strings.Contains(p, "board:dry") {
+		t.Fatalf("decision kept after work arrived: %s", p)
 	}
 }
 

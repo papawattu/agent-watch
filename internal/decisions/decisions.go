@@ -42,9 +42,12 @@ const (
 	Groom = "groom"
 	// Lesson is a lesson the coach filed (D203): the human accepts or rejects each one.
 	Lesson = "lesson"
+	// Board is a task board that stayed dry after the product owner was asked and reminded
+	// (D205): the watcher forgets it when work arrives.
+	Board = "board"
 )
 
-var order = []string{Push, Merge, Plan, Cleanup, Groom, PR, Lesson}
+var order = []string{Push, Merge, Plan, Board, Cleanup, Groom, PR, Lesson}
 
 // Decision is one thing the human has to decide. Key is stable across days ("push",
 // "merge:T-230", "plan:ns/name", "pr:605"); Since is when it was first seen.
@@ -159,6 +162,24 @@ func Note(dir, key string, p Pending) error {
 		p.At = old.At
 	}
 	m[key] = &p
+	return writeJSON(pendingPath(dir), m)
+}
+
+// Forget removes what Note recorded under key, if anything (D205).
+func Forget(dir, key string) error {
+	unlock, err := lock(dir)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	m, err := loadPending(dir)
+	if err != nil {
+		return err
+	}
+	if _, ok := m[key]; !ok {
+		return nil
+	}
+	delete(m, key)
 	return writeJSON(pendingPath(dir), m)
 }
 

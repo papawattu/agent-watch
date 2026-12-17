@@ -317,6 +317,10 @@ type agentState struct {
 	// couldn't compact it); and why it was restarted, for its next session's first line.
 	HandoffWhy   string `json:"handoff_why,omitempty"`
 	HandedOffWhy string `json:"handed_off_why,omitempty"`
+	// D206: when it was last restarted after a failed compaction, and when the human was told a
+	// compaction failed again soon after one, so it isn't restarted in a loop.
+	CompactRestartAt time.Time `json:"compact_restart_at,omitzero"`
+	CompactAlerted   time.Time `json:"compact_alerted,omitzero"`
 	// D151: why its mail or work nudge is held back (its endpoint is full), while it is.
 	Held string `json:"held,omitempty"`
 }
@@ -1100,10 +1104,10 @@ func (w *Watcher) handoff(name, sess string, as *agentState, now time.Time, r *R
 		as.clearHandoff()
 	}
 	// D206: the harness failed to compact this session's context; it would retry after every turn.
-	compactFailed := false
+	compactFailed, failedAt := false, time.Time{}
 	if as.HandoffAsked == "" {
-		f := w.Manager.CompactFailedAt(name)
-		compactFailed = !f.IsZero() && f.After(as.KickedAt)
+		failedAt = w.Manager.CompactFailedAt(name)
+		compactFailed = !failedAt.IsZero() && failedAt.After(as.KickedAt)
 	}
 	// D136: a hand-off asked for a harness switch finishes here even with context hand-offs off.
 	if as.HandoffAsked == "" && !compactFailed && (w.ContextHandoff <= 0 || w.ContextWindow == nil) {
@@ -1120,6 +1124,9 @@ func (w *Watcher) handoff(name, sess string, as *agentState, now time.Time, r *R
 				return true, err
 			}
 			as.HandedOff, as.HandedOffTo, as.HandedOffWhy = as.HandoffPct, "", as.HandoffWhy
+			if as.HandoffWhy == compactWhy {
+				as.CompactRestartAt = now
+			}
 			if p != nil {
 				if _, err := w.Manager.SetHarness(name, p.Override); err != nil {
 					// Not retried every pass: the switch is dropped, the human told, and the next
@@ -1182,6 +1189,24 @@ func (w *Watcher) handoff(name, sess string, as *agentState, now time.Time, r *R
 		}
 		return !as.HandoffLate, nil // once the human knows, mail and work nudges go on
 	}
+	if compactFailed && !as.CompactRestartAt.IsZero() && failedAt.Sub(as.CompactRestartAt) < compactAgain {
+		// Failing again soon after a restart: the model can't summarise this agent's context, and
+		// another restart wouldn't change that. The human is told once.
+		if as.CompactAlerted.After(as.CompactRestartAt) {
+			return false, nil
+		}
+		if _, err := w.Store.Send(&mail.Message{From: mail.Watcher, To: []string{mail.Human}, Kind: "status",
+			Subject: fmt.Sprintf("%s's context can't be compacted, even after a restart", name),
+			Body: fmt.Sprintf("aw restarted %s with a fresh context at %s after its harness failed to compact it, and compaction failed again at %s. "+
+				"It isn't restarted again: the model can't summarise this agent's context, and pi retries after every turn.\n\n"+
+				"Check the model's maxTokens in pi's models.json and pi's compaction settings, or move it to another model (aw harness %s ...). "+
+				"To restart it anyway: aw restart %s.\n", name, as.CompactRestartAt.Local().Format("15:04"), failedAt.Local().Format("15:04"), name, name)}); err != nil {
+			return false, err
+		}
+		as.CompactAlerted = now
+		r.Handoff[name] = "compaction failing again"
+		return false, nil
+	}
 	if compactFailed {
 		// Asked at its next idle moment, as a context hand-off is (the nudge setting applies).
 		if !w.mayNudge(name) {
@@ -1218,6 +1243,10 @@ func (w *Watcher) handoff(name, sess string, as *agentState, now time.Time, r *R
 // compactWhy is HandoffWhy for a hand-off asked because the harness couldn't compact the
 // context (D206).
 const compactWhy = "compact"
+
+// compactAgain is how soon after a restart for a failed compaction another failure means
+// restarting won't help (D206).
+const compactAgain = time.Hour
 
 // clearHandoff forgets a hand-off asked for (D131, D136, D206).
 func (as *agentState) clearHandoff() {

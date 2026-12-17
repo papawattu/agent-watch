@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"agent-watch/internal/decisions"
 	"agent-watch/internal/mail"
 	"agent-watch/internal/task"
 )
@@ -56,8 +57,7 @@ func (w *Watcher) refillTo() (to, cc []string) {
 // night is when work is most wanted. Work arriving ends the spell, and the next one starts over.
 func (w *Watcher) refill(st *state, tasks []*task.Task, now time.Time, r *Report) error {
 	if w.RefillMin <= 0 {
-		st.Dry = nil
-		return nil
+		return w.endDry(st)
 	}
 	ready := 0
 	var stuck []string
@@ -75,8 +75,7 @@ func (w *Watcher) refill(st *state, tasks []*task.Task, now time.Time, r *Report
 		}
 	}
 	if ready >= w.RefillMin {
-		st.Dry = nil
-		return nil
+		return w.endDry(st)
 	}
 	if st.Dry == nil {
 		st.Dry = &dryState{Since: now}
@@ -116,8 +115,29 @@ func (w *Watcher) refill(st *state, tasks []*task.Task, now time.Time, r *Report
 				" ago and reminded, and no work has come. Check their inbox and notes (aw peek " + to[0] + "), or give them the next goal.\n"}); err != nil {
 			return fmt.Errorf("refill escalation: %w", err)
 		}
+		if w.Decide != nil { // a decision in aw decisions and the summary until work arrives
+			if err := decisions.Note(w.Decide.StateDir, refillKey, decisions.Pending{Kind: decisions.Board, At: now,
+				Text:    fmt.Sprintf("the task board has had too little builder work since %s; %s didn't refill it", d.Since.Local().Format("Jan 2 15:04"), strings.Join(to, ", ")),
+				Command: "aw peek " + to[0] + " | aw mail send " + to[0] + " -s \"next goal\""}); err != nil {
+				return fmt.Errorf("recording the dry board: %w", err)
+			}
+		}
 		d.Escalated, r.Refill = true, "escalated"
 	}
+	return nil
+}
+
+// refillKey is the dry board's decision key (D205).
+const refillKey = "board:dry"
+
+// endDry ends a dry spell, and forgets its decision if it was escalated.
+func (w *Watcher) endDry(st *state) error {
+	if st.Dry != nil && st.Dry.Escalated && w.Decide != nil {
+		if err := decisions.Forget(w.Decide.StateDir, refillKey); err != nil {
+			return fmt.Errorf("forgetting the dry board: %w", err)
+		}
+	}
+	st.Dry = nil
 	return nil
 }
 
