@@ -2126,8 +2126,14 @@ func (w *Watcher) watchLoops(st *state, now time.Time, r *Report) error {
 				}
 			}
 			st.Loops[ref] = append(st.Loops[ref], e.key)
-			if _, err := w.Store.Send(&mail.Message{From: mail.Watcher, To: to, Kind: "status",
-				Subject: subjectLine("loop "+l.Name+": "+what, 60), Body: body}); err != nil {
+			msg := &mail.Message{From: mail.Watcher, To: to, Kind: "status",
+				Subject: subjectLine("loop "+l.Name+": "+what, 60), Body: body}
+			if e.kind == "approval" && slices.ContainsFunc(to, func(n string) bool { return slices.Contains(w.planDeciders(), n) }) {
+				// D207: a plan decider must be woken for it (nudge_skip holds status mail back,
+				// D204), and at once: the Loop goes on, and can deliver before anyone reads the plan.
+				msg.Priority = "urgent"
+			}
+			if _, err := w.Store.Send(msg); err != nil {
 				return fmt.Errorf("loop mail: %w", err)
 			}
 			r.LoopEvents = append(r.LoopEvents, ref+" "+e.kind)

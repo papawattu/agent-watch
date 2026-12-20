@@ -4021,3 +4021,11 @@ The gap: when a remote task's Loop fails, D118 blocks the task. When the human u
 - **Also:** TestCompactFailedHandoff now ticks between the busy report and the idle one, as TestContextHandoff does: two status writes in one filesystem timestamp tick can reuse the inode and the mtime, so the watcher saw no new report and the test failed about one run in three.
 - **Tests:** TestRefill (the decision recorded at escalate, forgotten when work arrives), TestCompactFailedAgain (told once within the hour, not asked; handed off after it) (watch).
 - **Mutants caught:** the hour ignored; told every pass; the restart time not recorded; the decision not recorded; not forgotten; Forget not deleting.
+
+## Cycle 108: a plan waiting for approval wakes its decider (D207)
+
+- **Why.** Lesson L-2 (pixme's orchestrator, 2026-12-17, accepted 2026-12-20): the watcher's "loop …: awaiting approval" mail is `kind=status`, and since D204 `status` is in the default `nudge_skip`, so it sent the orchestrator no 📬. Plans sat unread up to two days, and T-241's Loop completed and merged with no plan review. The orchestrator's workaround (`aw loop list` on every wake) cost a turn per wake and still left that window.
+- **D207.** When the approval mail goes to a plan decider (a local agent with `loop.approve`, D146; with `approve = "orchestrator"`, D170, the deciders only), it is sent with `X-Aw-Priority: urgent`. Its kind stays `status`: urgent mail is never skipped (D204), and it doesn't wait out `nudge_delay`, which matters here because the Loop doesn't wait for the decision's reader. Capacity priority (D180) is unchanged: it goes by kind. Other Loop events, a plan stopped by a rule (human only) and the approve_wait escalation stay plain `status`.
+- **Tests:** TestApprovalMailWakesDecider (both approve modes: one urgent status mail, and a 📬 for the idle orchestrator one second later, inside nudge_delay, with status in nudge_skip; a later failure mail isn't urgent).
+- **Mutants caught:** the approval mail not urgent (no 📬).
+- **Left for later:** urgent applies to the human's copy too when one message goes to both (D146 mode); the human isn't nudged, so it changes nothing but the header.

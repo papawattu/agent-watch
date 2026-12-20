@@ -823,3 +823,46 @@ func inbox(fx *fixture, box, about string) []*mail.Message {
 	}
 	return out
 }
+
+// D207 (lesson L-2): the mail asking a plan decider to approve a Loop's plan wakes it, though
+// status mail is in nudge_skip (D204), and at once, without waiting out nudge_delay. Other Loop
+// events, and the copy of a plan a rule stopped, still go to the human as plain status mail.
+func TestApprovalMailWakesDecider(t *testing.T) {
+	for _, mode := range []string{"", "orchestrator"} {
+		t.Run("approve="+mode, func(t *testing.T) {
+			fx := setup(t, "[team]\norchestrator = 1\n")
+			for _, a := range fx.w.Manager.Config.Agents {
+				if a.Name == "orchestrator" && !a.Persona.Has(persona.LoopApprove) {
+					a.Persona.Capabilities = append(a.Persona.Capabilities, persona.LoopApprove)
+				}
+			}
+			fx.w.NudgeSkip, fx.w.NudgeDelay, fx.w.Approve = []string{"status", "done"}, 20*time.Second, mode
+			c := &cluster{}
+			c.set("plan", func(l *coxswain.Loop) { l.Phase = "Implementing" })
+			fx.w.Loops, fx.w.LoopAlerts = c.list, []string{"approval", "failed"}
+			fx.spawn("orchestrator")
+			fx.ready("orchestrator")
+			fx.tick()
+			c.set("plan", func(l *coxswain.Loop) { l.Phase = "AwaitingApproval"; l.PlanAttempt = 1 })
+			fx.clk.t = fx.clk.t.Add(time.Minute)
+			fx.tick()
+			fx.clk.t = fx.clk.t.Add(time.Second) // well inside nudge_delay
+			fx.tick()
+			if s := fx.sent("orchestrator"); len(s) != 1 || !strings.Contains(s[0], "📬") || !strings.Contains(s[0], "awaiting approval") {
+				t.Fatalf("the orchestrator is woken for the plan at once: %q", s)
+			}
+			es, err := fx.store.List("orchestrator", false)
+			if err != nil || len(es) != 1 || es[0].Message.Priority != "urgent" || es[0].Message.Kind != "status" {
+				t.Fatalf("one urgent status mail for the orchestrator: %v %+v", err, es[0].Message)
+			}
+			c.set("plan", func(l *coxswain.Loop) { l.Phase = "Failed"; l.FailedReason = "Stalled" })
+			fx.clk.t = fx.clk.t.Add(time.Minute)
+			fx.tick()
+			for _, e := range human(fx, "loop plan: failed") {
+				if e.Priority == "urgent" {
+					t.Fatalf("a failure isn't urgent: %+v", e)
+				}
+			}
+		})
+	}
+}
