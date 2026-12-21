@@ -286,6 +286,7 @@ def run(a):
             break
         time.sleep(30)
         for cid, (ln, t0) in list(active.items()):
+            record_placement(rd, ln)
             st = json.loads(kubectl("get", "loop", ln, "-o", "json").stdout).get("status", {})
             phase = st.get("phase")
             timed_out = time.time() - t0 > a.timeout * 60
@@ -405,9 +406,34 @@ def peek_pod_manifest(loop, base, node_selector=None, tolerations=None):
     }
 
 
-def workspace_diff(loop, base):
-    """git diff base..HEAD from the Loop's workspace PVC, via a read-only peek pod (as kubectl cox plan does)."""
+def resolve_placement(loop, run_dir):
+    """(node_selector, tolerations, source) for the peek pin, preferred in order:
+    the placement recorded during the run (record_placement) — the operator reaps the
+    Loop's pods at its terminal phase, and grade runs after that — then the live pods
+    (a Loop that is still running); then nothing, and workspace_diff logs the fallback."""
+    f = Path(run_dir) / f"{loop}.placement.json"
+    if f.exists():
+        d = json.loads(f.read_text())
+        return (d.get("nodeSelector") or {}, d.get("tolerations") or [],
+                (d.get("source") or "recorded") + " (recorded during run)")
+    return loop_placement(loop)
+
+
+def record_placement(run_dir, loop):
+    """T-114: capture the Loop's pods' node placement into the run dir while the pods are
+    alive (idempotent; the first successful read wins). grade() needs the pin at a point
+    when the pods no longer exist — the operator deletes them at the Loop's terminal phase."""
+    f = Path(run_dir) / f"{loop}.placement.json"
+    if f.exists():
+        return
     sel, tol, source = loop_placement(loop)
+    if source:
+        f.write_text(json.dumps({"nodeSelector": sel, "tolerations": tol, "source": source}))
+
+
+def workspace_diff(loop, base, run_dir=None):
+    """git diff base..HEAD from the Loop's workspace PVC, via a read-only peek pod (as kubectl cox plan does)."""
+    sel, tol, source = resolve_placement(loop, run_dir) if run_dir is not None else loop_placement(loop)
     if source and (sel or tol):
         print(f"{loop}: peek pod pinned from {source} (nodeSelector={sel}, tolerations={len(tol)})", flush=True)
     else:
@@ -447,7 +473,7 @@ def grade(a):
         c = load(r["case"])
         r["diff_lines"] = 0
         try:
-            diff = workspace_diff(r["loop"], c["base"])
+            diff = workspace_diff(r["loop"], c["base"], rd)
         except Exception as e:
             r.update(passed=False, grade_note=f"no workspace diff: {e}"[:300])
             graded.append(r)
