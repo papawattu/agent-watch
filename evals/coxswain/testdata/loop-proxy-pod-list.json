@@ -1,0 +1,397 @@
+{
+    "apiVersion": "v1",
+    "items": [
+        {
+            "apiVersion": "v1",
+            "kind": "Pod",
+            "metadata": {
+                "annotations": {
+                    "coxswain.io/proxy-spec-hash": "d59ce39c4d8fbd2c50cfb71ba6d5bfc6881c41000f1e96deb001bc255434d210",
+                    "kubearmor-policy": "enabled",
+                    "kubearmor-visibility": "process,file,network,capabilities"
+                },
+                "creationTimestamp": "2026-12-18T10:25:25Z",
+                "generation": 1,
+                "labels": {
+                    "app.kubernetes.io/component": "model-proxy",
+                    "coxswain.io/proxy-for": "eval-t107b-base-cox-t28-step-limit"
+                },
+                "name": "eval-t107b-base-cox-t28-step-limit-proxy",
+                "namespace": "aw-coxswain",
+                "ownerReferences": [
+                    {
+                        "apiVersion": "coxswain.wattu.com/v1alpha1",
+                        "blockOwnerDeletion": true,
+                        "controller": true,
+                        "kind": "Loop",
+                        "name": "eval-t107b-base-cox-t28-step-limit",
+                        "uid": "37368ac2-ecbb-437a-a78f-80294c8768cb"
+                    }
+                ],
+                "resourceVersion": "395990498",
+                "uid": "b5e93ca2-cdf9-4cc1-88f8-da77030763cf"
+            },
+            "spec": {
+                "automountServiceAccountToken": false,
+                "containers": [
+                    {
+                        "env": [
+                            {
+                                "name": "MODEL_ENDPOINT",
+                                "value": "http://vllm-qwen36-27b.vllm.svc.cluster.local:8000"
+                            },
+                            {
+                                "name": "MODEL_CRED_FILE",
+                                "value": "/model-creds/.data/model-key"
+                            },
+                            {
+                                "name": "PROXY_PORT_USAGE",
+                                "value": "9090"
+                            },
+                            {
+                                "name": "PROXY_USAGE_FILE",
+                                "value": "/var/lib/proxy-usage/usage.json"
+                            },
+                            {
+                                "name": "LOOP_NAME",
+                                "value": "eval-t107b-base-cox-t28-step-limit"
+                            },
+                            {
+                                "name": "LOOP_NAMESPACE",
+                                "value": "aw-coxswain"
+                            }
+                        ],
+                        "image": "ghcr.io/papawattu/coxswain-model-proxy:v0.3.9",
+                        "imagePullPolicy": "IfNotPresent",
+                        "name": "proxy",
+                        "resources": {
+                            "limits": {
+                                "cpu": "100m",
+                                "ephemeral-storage": "100Mi",
+                                "memory": "128Mi"
+                            },
+                            "requests": {
+                                "cpu": "10m",
+                                "ephemeral-storage": "100Mi",
+                                "memory": "32Mi"
+                            }
+                        },
+                        "securityContext": {
+                            "allowPrivilegeEscalation": false,
+                            "capabilities": {
+                                "drop": [
+                                    "ALL"
+                                ]
+                            },
+                            "readOnlyRootFilesystem": true,
+                            "runAsGroup": 65533,
+                            "runAsNonRoot": true,
+                            "runAsUser": 65533,
+                            "seccompProfile": {
+                                "type": "RuntimeDefault"
+                            }
+                        },
+                        "terminationMessagePath": "/dev/termination-log",
+                        "terminationMessagePolicy": "File",
+                        "volumeMounts": [
+                            {
+                                "mountPath": "/model-creds",
+                                "name": "model-creds",
+                                "readOnly": true
+                            },
+                            {
+                                "mountPath": "/var/lib/proxy-usage",
+                                "name": "proxy-usage"
+                            }
+                        ]
+                    }
+                ],
+                "dnsConfig": {
+                    "options": [
+                        {
+                            "name": "ndots",
+                            "value": "1"
+                        }
+                    ]
+                },
+                "dnsPolicy": "ClusterFirst",
+                "enableServiceLinks": true,
+                "initContainers": [
+                    {
+                        "command": [
+                            "python3",
+                            "-c",
+                            "\nimport errno, os, socket, sys, time\n\n# A fence refuses (REJECT: ECONNREFUSED, or EHOSTUNREACH for an\n# icmp-host-prohibited REJECT) or drops (a timeout).\nFENCED_ERRNOS = {errno.ECONNREFUSED, errno.ETIMEDOUT, errno.EHOSTUNREACH}\nseen_other = set()\n\nnode_ip = os.environ.get(\"NODE_IP\")\nif not node_ip:\n    sys.stderr.write(\"FATAL: NODE_IP not set (downward API status.hostIP missing)\\n\")\n    sys.exit(3)\nbudget = float(os.environ.get(\"FENCE_WAIT_BUDGET_SECONDS\", \"30\"))\n\ndef report(line):\n    print(line, flush=True)\n    try:\n        with open(\"/dev/termination-log\", \"w\") as f:\n            f.write(line + \"\\n\")\n    except Exception:\n        pass\n\nt0 = time.monotonic()\nattempts = 0\nsucceeded = 0\nlast = \"none\"\nblocked_in_a_row = 0\nwhile True:\n    attempts += 1\n    s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)\n    s.settimeout(0.5)\n    try:\n        s.connect((node_ip, 10250))\n        succeeded += 1\n        last = \"connect\"\n        blocked_in_a_row = 0\n    except (ConnectionRefusedError, socket.timeout) as e:\n        last = \"timeout\" if isinstance(e, socket.timeout) else \"refused\"\n        blocked_in_a_row += 1\n    except OSError as e:\n        if e.errno in FENCED_ERRNOS:\n            last = {errno.ECONNREFUSED: \"refused\", errno.ETIMEDOUT: \"timeout\",\n                    errno.EHOSTUNREACH: \"hostunreach\"}.get(e.errno, \"fenced\")\n            blocked_in_a_row += 1\n        else:\n            # Not a NetworkPolicy verdict (for example EPERM from an LSM, or\n            # ENETUNREACH): it must not pass the fence.\n            last = errno.errorcode.get(e.errno, \"errno%d\" % e.errno).lower()\n            blocked_in_a_row = 0\n            if e.errno not in seen_other:\n                seen_other.add(e.errno)\n                print(\"fence-wait: ignoring connect error %s (not a fence)\" % e, flush=True)\n    finally:\n        s.close()\n    elapsed = time.monotonic() - t0\n    if blocked_in_a_row \u003e= 2:\n        report(\"FENCE_UP elapsed=%.2f attempts=%d\" % (elapsed, attempts))\n        sys.exit(0)\n    if elapsed \u003e= budget:\n        # succeeded/last tell the probe what the last attempt was: only\n        # last=connect justifies \"still reachable\" (I278).\n        report(\"FENCE_TIMEOUT elapsed=%.2f attempts=%d succeeded=%d last=%s\" % (elapsed, attempts, succeeded, last))\n        sys.exit(2)\n    time.sleep(0.1)\n"
+                        ],
+                        "env": [
+                            {
+                                "name": "NODE_IP",
+                                "valueFrom": {
+                                    "fieldRef": {
+                                        "apiVersion": "v1",
+                                        "fieldPath": "status.hostIP"
+                                    }
+                                }
+                            },
+                            {
+                                "name": "FENCE_WAIT_BUDGET_SECONDS",
+                                "value": "30"
+                            }
+                        ],
+                        "image": "docker.io/library/python:3.13-alpine@sha256:bf12ecc0bea3f171d55145dd02c78b5eeb09f30ee2ac9cc2b4c9e4e8f5e30741",
+                        "imagePullPolicy": "IfNotPresent",
+                        "name": "fence-wait",
+                        "resources": {
+                            "limits": {
+                                "cpu": "100m",
+                                "memory": "64Mi"
+                            },
+                            "requests": {
+                                "cpu": "10m",
+                                "memory": "16Mi"
+                            }
+                        },
+                        "securityContext": {
+                            "allowPrivilegeEscalation": false,
+                            "capabilities": {
+                                "drop": [
+                                    "ALL"
+                                ]
+                            },
+                            "readOnlyRootFilesystem": true,
+                            "runAsGroup": 65533,
+                            "runAsNonRoot": true,
+                            "runAsUser": 65533,
+                            "seccompProfile": {
+                                "type": "RuntimeDefault"
+                            }
+                        },
+                        "terminationMessagePath": "/dev/termination-log",
+                        "terminationMessagePolicy": "FallbackToLogsOnError"
+                    }
+                ],
+                "nodeName": "cox3",
+                "nodeSelector": {
+                    "coxswain.io/sandbox": "true"
+                },
+                "preemptionPolicy": "PreemptLowerPriority",
+                "priority": 0,
+                "restartPolicy": "Always",
+                "schedulerName": "default-scheduler",
+                "securityContext": {
+                    "runAsGroup": 65533,
+                    "runAsUser": 65533
+                },
+                "serviceAccount": "default",
+                "serviceAccountName": "default",
+                "terminationGracePeriodSeconds": 30,
+                "tolerations": [
+                    {
+                        "effect": "NoSchedule",
+                        "key": "coxswain.io/sandbox",
+                        "operator": "Equal",
+                        "value": "true"
+                    },
+                    {
+                        "effect": "NoExecute",
+                        "key": "node.kubernetes.io/not-ready",
+                        "operator": "Exists",
+                        "tolerationSeconds": 300
+                    },
+                    {
+                        "effect": "NoExecute",
+                        "key": "node.kubernetes.io/unreachable",
+                        "operator": "Exists",
+                        "tolerationSeconds": 300
+                    }
+                ],
+                "volumes": [
+                    {
+                        "name": "model-creds",
+                        "secret": {
+                            "defaultMode": 292,
+                            "secretName": "aw-model"
+                        }
+                    },
+                    {
+                        "emptyDir": {},
+                        "name": "proxy-usage"
+                    }
+                ]
+            },
+            "status": {
+                "allocatedResources": {
+                    "cpu": "10m",
+                    "ephemeral-storage": "100Mi",
+                    "memory": "32Mi"
+                },
+                "conditions": [
+                    {
+                        "lastProbeTime": null,
+                        "lastTransitionTime": "2026-12-18T10:25:26Z",
+                        "observedGeneration": 1,
+                        "status": "True",
+                        "type": "PodReadyToStartContainers"
+                    },
+                    {
+                        "lastProbeTime": null,
+                        "lastTransitionTime": "2026-12-18T10:25:29Z",
+                        "observedGeneration": 1,
+                        "status": "True",
+                        "type": "Initialized"
+                    },
+                    {
+                        "lastProbeTime": null,
+                        "lastTransitionTime": "2026-12-18T10:25:29Z",
+                        "observedGeneration": 1,
+                        "status": "True",
+                        "type": "Ready"
+                    },
+                    {
+                        "lastProbeTime": null,
+                        "lastTransitionTime": "2026-12-18T10:25:29Z",
+                        "observedGeneration": 1,
+                        "status": "True",
+                        "type": "ContainersReady"
+                    },
+                    {
+                        "lastProbeTime": null,
+                        "lastTransitionTime": "2026-12-18T10:25:25Z",
+                        "observedGeneration": 1,
+                        "status": "True",
+                        "type": "PodScheduled"
+                    }
+                ],
+                "containerStatuses": [
+                    {
+                        "allocatedResources": {
+                            "cpu": "10m",
+                            "ephemeral-storage": "100Mi",
+                            "memory": "32Mi"
+                        },
+                        "containerID": "containerd://e0b25bbcafb4c3141a5b35d722d8331976a4e2f670e15c53b1ee4fe3f9433ce5",
+                        "image": "ghcr.io/papawattu/coxswain-model-proxy:v0.3.9",
+                        "imageID": "ghcr.io/papawattu/coxswain-model-proxy@sha256:23a90ebee62effb8efff991931a3319770d4f208b9c8d0138ddd545ac198609a",
+                        "lastState": {},
+                        "name": "proxy",
+                        "ready": true,
+                        "resources": {
+                            "limits": {
+                                "cpu": "100m",
+                                "ephemeral-storage": "100Mi",
+                                "memory": "128Mi"
+                            },
+                            "requests": {
+                                "cpu": "10m",
+                                "ephemeral-storage": "100Mi",
+                                "memory": "32Mi"
+                            }
+                        },
+                        "restartCount": 0,
+                        "started": true,
+                        "state": {
+                            "running": {
+                                "startedAt": "2026-12-18T10:25:29Z"
+                            }
+                        },
+                        "user": {
+                            "linux": {
+                                "gid": 65533,
+                                "supplementalGroups": [
+                                    65533
+                                ],
+                                "uid": 65533
+                            }
+                        },
+                        "volumeMounts": [
+                            {
+                                "mountPath": "/model-creds",
+                                "name": "model-creds",
+                                "readOnly": true,
+                                "recursiveReadOnly": "Disabled"
+                            },
+                            {
+                                "mountPath": "/var/lib/proxy-usage",
+                                "name": "proxy-usage"
+                            }
+                        ]
+                    }
+                ],
+                "hostIP": "192.168.1.59",
+                "hostIPs": [
+                    {
+                        "ip": "192.168.1.59"
+                    }
+                ],
+                "initContainerStatuses": [
+                    {
+                        "allocatedResources": {
+                            "cpu": "10m",
+                            "memory": "16Mi"
+                        },
+                        "containerID": "containerd://606adc7fc12302b10e4484a6d9ff64bf006b6cd919499145f01ec589ee9b439b",
+                        "image": "sha256:efefaa77285b1929a6a9499ffccada2d1793bf43bed8729b5ebdb6cb59dae4b8",
+                        "imageID": "docker.io/library/python@sha256:bf12ecc0bea3f171d55145dd02c78b5eeb09f30ee2ac9cc2b4c9e4e8f5e30741",
+                        "lastState": {},
+                        "name": "fence-wait",
+                        "ready": true,
+                        "resources": {
+                            "limits": {
+                                "cpu": "100m",
+                                "memory": "64Mi"
+                            },
+                            "requests": {
+                                "cpu": "10m",
+                                "memory": "16Mi"
+                            }
+                        },
+                        "restartCount": 0,
+                        "started": false,
+                        "state": {
+                            "terminated": {
+                                "containerID": "containerd://606adc7fc12302b10e4484a6d9ff64bf006b6cd919499145f01ec589ee9b439b",
+                                "exitCode": 0,
+                                "finishedAt": "2026-12-18T10:25:28Z",
+                                "message": "FENCE_UP elapsed=0.60 attempts=7\n",
+                                "reason": "Completed",
+                                "startedAt": "2026-12-18T10:25:26Z"
+                            }
+                        },
+                        "user": {
+                            "linux": {
+                                "gid": 65533,
+                                "supplementalGroups": [
+                                    65533
+                                ],
+                                "uid": 65533
+                            }
+                        }
+                    }
+                ],
+                "observedGeneration": 1,
+                "phase": "Running",
+                "podIP": "10.42.19.210",
+                "podIPs": [
+                    {
+                        "ip": "10.42.19.210"
+                    }
+                ],
+                "qosClass": "Burstable",
+                "resources": {
+                    "limits": {
+                        "cpu": "100m",
+                        "memory": "128Mi"
+                    },
+                    "requests": {
+                        "memory": "32Mi"
+                    }
+                },
+                "startTime": "2026-12-18T10:25:25Z"
+            }
+        }
+    ],
+    "kind": "List",
+    "metadata": {
+        "resourceVersion": ""
+    }
+}

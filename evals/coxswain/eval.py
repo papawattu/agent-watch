@@ -286,6 +286,7 @@ def run(a):
             break
         time.sleep(30)
         for cid, (ln, t0) in list(active.items()):
+            record_placement(rd, ln)
             st = json.loads(kubectl("get", "loop", ln, "-o", "json").stdout).get("status", {})
             phase = st.get("phase")
             timed_out = time.time() - t0 > a.timeout * 60
@@ -314,46 +315,151 @@ def loop_record(cid, ln, st, timed_out):
 
 # ---------- grade ----------
 
-def workspace_diff(loop, base):
-    """git diff base..HEAD from the Loop's workspace PVC, via a read-only peek pod (as kubectl cox plan does)."""
+# T-114: the peek pod mounts the Loop's workspace PVC, so it must land on a node
+# that can mount it — the same class of node the Loop's own pods ran on. Without
+# placement the scheduler chose freely (T-107 rerun: 3 of 18 cases flaked — pi13
+# has no Ceph CSI driver, an arm64 node lacks the image). The product path solved
+# the same flake in T-108 (internal/cli/workspace.go: the product peek pod
+# inherits the Loop pods' nodeSelector + tolerations); this mirrors it.
+
+def parse_placement(doc):
+    """(node_selector, tolerations, ok) from a Pod or Pod-List document: the
+    spec.nodeSelector and the non-API-server tolerations (the not-ready/
+    unreachable ones the API server adds to every pod, node.kubernetes.io/*, are
+    left out — same filter as the T-108 product path). ok is False when the
+    document has no pod."""
+    if isinstance(doc, dict) and doc.get("kind") == "Pod":
+        specs = [doc]
+    elif isinstance(doc, dict):
+        specs = doc.get("items") or []
+    else:
+        specs = []
+    if not specs:
+        return {}, [], False
+    spec = specs[0].get("spec") or {}
+    sel = spec.get("nodeSelector") or {}
+    tol = [t for t in (spec.get("tolerations") or [])
+           if not str(t.get("key", "")).startswith("node.kubernetes.io/")]
+    return sel, tol, True
+
+
+def loop_placement(loop):
+    """The node placement of the Loop's own pods, read at runtime from a pod the
+    controller made for the Loop — its model proxy (which lives as long as the
+    Loop) first, then its sandbox pod; the same source order as the T-108
+    product path. Returns (node_selector, tolerations, source); source names the
+    pod the placement was read from, or "" when neither pod exists (or exists
+    without placement fields). The caller pins the peek pod to this — or logs
+    the fallback and leaves it unplaced (I90)."""
+    for args, why in (
+        (["get", "pod", "-l", "coxswain.io/proxy-for=" + loop, "-o", "json"], "proxy pod"),
+        (["get", "pod", loop + "-sandbox", "-o", "json"], "sandbox pod"),
+    ):
+        r = kubectl(*args, check=False)
+        if r.returncode != 0 or not r.stdout.strip():
+            continue
+        doc = json.loads(r.stdout)
+        sel, tol, ok = parse_placement(doc)
+        if ok and (sel or tol):
+            if isinstance(doc, dict) and doc.get("kind") == "Pod":
+                name = (doc.get("metadata") or {}).get("name") or why
+            else:
+                name = (((doc.get("items") or [{}])[0]).get("metadata") or {}).get("name") or why
+            return sel, tol, name
+    return {}, [], ""
+
+
+def peek_pod_manifest(loop, base, node_selector=None, tolerations=None):
+    """The read-only peek pod that captures the Loop's committed work from its
+    workspace PVC (as kubectl cox plan does). T-114: the spec carries the Loop's
+    node placement (node_selector/tolerations, from loop_placement) so the pod
+    is scheduled onto a node that can mount the PVC; both empty -> unplaced,
+    exactly as before."""
     pod = f"{loop}-evalpeek"[:63]
     # Read-only: the committed work (what verify checked); with no commit, the uncommitted tracked
     # changes, marked so the grader can say so. --no-optional-locks: never write the index.
     g = "git --no-optional-locks -c safe.directory='*'"
     script = (f"cd /workspace && if [ \"$({g} rev-parse HEAD)\" != {base} ]; then {g} diff --binary {base} HEAD -- . ':!.coxswain'; "
               f"else echo '# eval: uncommitted'; {g} diff --binary {base} -- . ':!.coxswain'; fi")
-    m = {
+    spec = {
+        "restartPolicy": "Never", "automountServiceAccountToken": False,
+        "securityContext": {"runAsNonRoot": True, "seccompProfile": {"type": "RuntimeDefault"}},
+        "containers": [{
+            "name": "peek", "image": RUNNER_IMAGE, "imagePullPolicy": "IfNotPresent",
+            "securityContext": {"runAsNonRoot": True, "runAsUser": 65532, "runAsGroup": 65532,
+                                "allowPrivilegeEscalation": False, "capabilities": {"drop": ["ALL"]}},
+            "command": ["/bin/sh", "-c", script],
+            "env": [{"name": "HOME", "value": "/tmp"}],
+            "volumeMounts": [{"name": "ws", "mountPath": "/workspace", "readOnly": True}, {"name": "tmp", "mountPath": "/tmp"}],
+        }],
+        "volumes": [{"name": "ws", "persistentVolumeClaim": {"claimName": f"{loop}-workspace", "readOnly": True}},
+                    {"name": "tmp", "emptyDir": {}}],
+    }
+    if node_selector:
+        spec["nodeSelector"] = node_selector
+    if tolerations:
+        spec["tolerations"] = tolerations
+    return {
         "apiVersion": "v1", "kind": "Pod",
         "metadata": {"name": pod, "namespace": NS, "labels": {"aw.eval/peek": loop}},
-        "spec": {
-            "restartPolicy": "Never", "automountServiceAccountToken": False,
-            "securityContext": {"runAsNonRoot": True, "seccompProfile": {"type": "RuntimeDefault"}},
-            "containers": [{
-                "name": "peek", "image": RUNNER_IMAGE, "imagePullPolicy": "IfNotPresent",
-                "securityContext": {"runAsNonRoot": True, "runAsUser": 65532, "runAsGroup": 65532,
-                                    "allowPrivilegeEscalation": False, "capabilities": {"drop": ["ALL"]}},
-                "command": ["/bin/sh", "-c", script],
-                "env": [{"name": "HOME", "value": "/tmp"}],
-                "volumeMounts": [{"name": "ws", "mountPath": "/workspace", "readOnly": True}, {"name": "tmp", "mountPath": "/tmp"}],
-            }],
-            "volumes": [{"name": "ws", "persistentVolumeClaim": {"claimName": f"{loop}-workspace", "readOnly": True}},
-                        {"name": "tmp", "emptyDir": {}}],
-        },
+        "spec": spec,
     }
-    kubectl("delete", "pod", pod, "--ignore-not-found", "--wait=true", check=False)
+
+
+def resolve_placement(loop, run_dir):
+    """(node_selector, tolerations, source) for the peek pin, preferred in order:
+    the placement recorded during the run (record_placement) — the operator reaps the
+    Loop's pods at its terminal phase, and grade runs after that — then the live pods
+    (a Loop that is still running); then nothing, and workspace_diff logs the fallback."""
+    f = Path(run_dir) / f"{loop}.placement.json"
+    if f.exists():
+        d = json.loads(f.read_text())
+        return (d.get("nodeSelector") or {}, d.get("tolerations") or [],
+                (d.get("source") or "recorded") + " (recorded during run)")
+    return loop_placement(loop)
+
+
+def record_placement(run_dir, loop):
+    """T-114: capture the Loop's pods' node placement into the run dir while the pods are
+    alive (idempotent; the first successful read wins). grade() needs the pin at a point
+    when the pods no longer exist — the operator deletes them at the Loop's terminal phase."""
+    f = Path(run_dir) / f"{loop}.placement.json"
+    if f.exists():
+        return
+    sel, tol, source = loop_placement(loop)
+    if source:
+        f.write_text(json.dumps({"nodeSelector": sel, "tolerations": tol, "source": source}))
+
+
+def workspace_diff(loop, base, run_dir=None):
+    """git diff base..HEAD from the Loop's workspace PVC, via a read-only peek pod (as kubectl cox plan does)."""
+    sel, tol, source = resolve_placement(loop, run_dir) if run_dir is not None else loop_placement(loop)
+    if source and (sel or tol):
+        print(f"{loop}: peek pod pinned from {source} (nodeSelector={sel}, tolerations={len(tol)})", flush=True)
+    else:
+        reason = f"{source} has no node placement" if source else "no proxy or sandbox pod found"
+        # I90: a fallback must surface its failure before it degrades — the case
+        # name and the reason go to the run log; the pod is then unplaced, as before.
+        print(f"{loop}: WARNING peek pod UNPINNED ({reason}); legacy scheduling (T-114 fallback)", flush=True)
+    m = peek_pod_manifest(loop, base, sel or None, tol or None)
+    kubectl("delete", "pod", pod_name(m), "--ignore-not-found", "--wait=true", check=False)
     kubectl("apply", "-f", "-", input=yaml.safe_dump(m))
     try:
         for _ in range(60):
-            phase = kubectl("get", "pod", pod, "-o", "jsonpath={.status.phase}").stdout
+            phase = kubectl("get", "pod", pod_name(m), "-o", "jsonpath={.status.phase}").stdout
             if phase in ("Succeeded", "Failed"):
                 break
             time.sleep(5)
-        out = kubectl("logs", pod).stdout
+        out = kubectl("logs", pod_name(m)).stdout
         if phase != "Succeeded":
-            raise RuntimeError(f"peek pod {pod} {phase}: {out[-500:]}")
+            raise RuntimeError(f"peek pod {pod_name(m)} {phase}: {out[-500:]}")
         return out
     finally:
-        kubectl("delete", "pod", pod, "--ignore-not-found", "--wait=false", check=False)
+        kubectl("delete", "pod", pod_name(m), "--ignore-not-found", "--wait=false", check=False)
+
+
+def pod_name(m):
+    return m["metadata"]["name"]
 
 
 RUNNER_IMAGE = os.environ.get("EVAL_PEEK_IMAGE", "docker.io/alpine/git:v2.54.0")  # the operator's workspace-git image: already on the nodes
@@ -367,7 +473,7 @@ def grade(a):
         c = load(r["case"])
         r["diff_lines"] = 0
         try:
-            diff = workspace_diff(r["loop"], c["base"])
+            diff = workspace_diff(r["loop"], c["base"], rd)
         except Exception as e:
             r.update(passed=False, grade_note=f"no workspace diff: {e}"[:300])
             graded.append(r)
