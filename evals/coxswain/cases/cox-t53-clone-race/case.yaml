@@ -1,6 +1,6 @@
 id: cox-t53-clone-race
 repo: coxswain
-base: 061b94f85ae3e4730a51389b7a4379d5edc6e0cf
+base: d8b56f527fa504f073365ba42dadc5d0ef1e4830
 source_pr: 628
 source_task: T-53
 tier: L

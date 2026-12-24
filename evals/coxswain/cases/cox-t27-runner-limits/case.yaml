@@ -1,6 +1,6 @@
 id: cox-t27-runner-limits
 repo: coxswain
-base: 0be48c26054aa06a5fde9669de2158f46a2c1378
+base: 7694b973eae43399da7c2c4b4113a5c0e2c25690
 source_pr: 614
 source_task: T-27
 tier: M

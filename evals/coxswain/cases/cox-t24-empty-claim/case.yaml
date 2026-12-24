@@ -1,6 +1,6 @@
 id: cox-t24-empty-claim
 repo: coxswain
-base: cde19a0d78e5f8eab29a80402bfc963129172512
+base: 00c39265db7733d098065a4d46bd2ef23774f2aa
 source_pr: 616
 source_task: T-24
 tier: L

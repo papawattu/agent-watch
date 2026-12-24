@@ -1,6 +1,6 @@
 id: cox-t28-step-limit
 repo: coxswain
-base: 56f6676f5cceb4afe1d28c0ac015f3e0c456d648
+base: a97ad2c60a7da70bfa0647f0e728c3ad860903f4
 source_pr: 599
 source_task: T-28
 tier: L
