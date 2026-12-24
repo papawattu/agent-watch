@@ -1944,8 +1944,8 @@ func TestReviewLoop(t *testing.T) {
 	goal, _ := dig(m, "spec", "goal").(string)
 	checks, _ := json.Marshal(dig(m, "spec", "verify", "acceptanceChecks"))
 	if dig(m, "spec", "delivery", "mode") != "None" || dig(m, "spec", "approval", "mode") != "Auto" || dig(m, "spec", "workspace", "ref") != br ||
-		dig(m, "metadata", "labels", coxswain.AgentLabel) != "cox-reviewer" || !strings.HasPrefix(string(checks), `["cat .aw-review.json \u0026\u0026 echo \u0026\u0026 grep`) ||
-		!strings.Contains(goal, "Make --x work.") || !strings.Contains(goal, "git diff origin/main...HEAD") || !strings.Contains(goal, ".aw-review.json") {
+		dig(m, "metadata", "labels", coxswain.AgentLabel) != "cox-reviewer" || !strings.HasPrefix(string(checks), `["cat .aw-verdict.json \u0026\u0026 echo \u0026\u0026 grep`) ||
+		!strings.Contains(goal, "Make --x work.") || !strings.Contains(goal, "git diff origin/main...HEAD") || !strings.Contains(goal, "to the file .aw-verdict.json in") {
 		t.Fatalf("manifest: %s\n%s", checks, goal)
 	}
 	r1 := active("cox-reviewer-t-1-1", "cox-reviewer", "T-1", "Implementing")

@@ -13,8 +13,10 @@ import (
 )
 
 // verdictFile is where a review Loop writes its verdict; its one check prints it, and coxswain
-// keeps the output of a passing verify's checks in status (T-73).
-const verdictFile = ".aw-review.json"
+// keeps the output of a passing verify's checks in status (T-73). The check sees only what the
+// runner committed, so the project must not gitignore this name; pixme ignores .aw-review.json, a
+// name its builders use for notes of their own (D208).
+const verdictFile = ".aw-verdict.json"
 
 // verdictCheck prints the verdict file and then its verdict again on a last line: coxswain keeps
 // only the tail of a long check output (the kubelet's 4 KiB termination log), so the JSON's

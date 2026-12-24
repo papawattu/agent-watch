@@ -4029,3 +4029,11 @@ The gap: when a remote task's Loop fails, D118 blocks the task. When the human u
 - **Tests:** TestApprovalMailWakesDecider (both approve modes: one urgent status mail, and a 📬 for the idle orchestrator one second later, inside nudge_delay, with status in nudge_skip; a later failure mail isn't urgent).
 - **Mutants caught:** the approval mail not urgent (no 📬).
 - **Left for later:** urgent applies to the human's copy too when one message goes to both (D146 mode); the human isn't nudged, so it changes nothing but the header.
+
+## Cycle 109: the review verdict has a file name of its own (D208)
+
+- **Why.** Every pixme review Loop from T-295 on (2026-12-20) failed with `cat: .aw-review.json: No such file or directory`, three times each, so every task was blocked after two tries. pixme's b76af95 had gitignored `.aw-review.json`, because builders kept committing notes of their own under that name (T-267, T-273, T-289). coxswain's runner commits only files that aren't ignored, and the check runs on that commit, so a verdict could never reach it.
+- **D208.** The verdict file is `.aw-verdict.json`. pixme's ignore rule and its CI check on `.aw-review.json` stay: they are right about the builders' file. A project must not gitignore the new name.
+- **Tests:** TestReviewLoop pins the name in the check and in the goal (red with the old name). Also run once outside the suite: coxswain's real `commitWorkspace` (b76e09c and v0.3.10) on pixme's T-306 branch loses the old name and keeps the new one.
+- **Mutants caught:** the old name (the red run).
+- **Left for later:** aw doesn't check that the project leaves the name unignored; a project that ignores it would fail the same way.
