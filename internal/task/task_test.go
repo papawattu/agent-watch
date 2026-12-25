@@ -1006,3 +1006,27 @@ func TestMovesTask(t *testing.T) {
 		}
 	}
 }
+
+// D210: a wait on the human, by its text, aged from when they were first asked.
+func TestWaitsForHuman(t *testing.T) {
+	at := func(h int) time.Time { return time.Date(2026, 12, 20, h, 0, 0, 0, time.UTC) }
+	wait := func(h int, what string) Event {
+		return Event{At: at(h), From: Blocked, To: Blocked, Note: waitNote + what}
+	}
+	for name, c := range map[string]struct {
+		hist  []Event
+		since time.Time // zero: not on the human
+	}{
+		"asked again":    {[]Event{wait(1, "T-3 merged"), wait(2, "human retry"), {At: at(3), From: Blocked, To: Blocked, Note: "amend"}, wait(4, "HUMAN merge of #706")}, at(2)},
+		"the human":      {[]Event{wait(5, "the human's answer")}, at(5)},
+		"moved between":  {[]Event{wait(1, "human retry"), {At: at(2), From: Blocked, To: InReview}, {At: at(3), From: InReview, To: Blocked}, wait(4, "human: merge")}, at(4)},
+		"only named":     {[]Event{wait(1, "T-313 (per human) on main")}, time.Time{}},
+		"another word":   {[]Event{wait(1, "humanize the dates")}, time.Time{}},
+		"no longer":      {[]Event{wait(1, "human retry"), {At: at(2), From: Blocked, To: Blocked, Note: "amend"}}, time.Time{}},
+		"nothing at all": {nil, time.Time{}},
+	} {
+		if since, ok := (&Task{History: c.hist}).WaitsForHuman(); ok == c.since.IsZero() || !since.Equal(c.since) {
+			t.Errorf("%s: %v %v", name, since, ok)
+		}
+	}
+}

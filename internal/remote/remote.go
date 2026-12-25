@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -953,9 +954,14 @@ func (d *Dispatcher) failed(a config.Agent, t *task.Task, l coxswain.Loop, again
 	return d.block(a, t, msg)
 }
 
-// block sends blocked about the task, as its agent, to the task managers.
-func (d *Dispatcher) block(a config.Agent, t *task.Task, why string) error {
-	to := d.ReportTo
+// block sends blocked about the task, as its agent, to the task managers and to also.
+func (d *Dispatcher) block(a config.Agent, t *task.Task, why string, also ...string) error {
+	to := slices.Clone(d.ReportTo)
+	for _, n := range also {
+		if !slices.Contains(to, n) {
+			to = append(to, n)
+		}
+	}
 	if len(to) == 0 {
 		to = []string{mail.Human}
 	}

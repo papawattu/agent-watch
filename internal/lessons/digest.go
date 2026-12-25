@@ -35,6 +35,14 @@ type Inputs struct {
 	// "Reapply T-n:" commits, D190).
 	Reapplied map[string][]time.Time
 	Lessons   []*Lesson
+	Decisions []decisions.Decision // what aw has for the human (D198)
+}
+
+// Gate is one thing that waits for the human (D210): a task, or a push, merge or plan.
+type Gate struct {
+	What  string    `json:"what"` // the task's ID, or the decision's kind
+	Since time.Time `json:"since"`
+	Text  string    `json:"text"`
 }
 
 // Revert is a merge the check after merging reverted (D175), with the bug aw filed for it.
@@ -87,6 +95,7 @@ type Digest struct {
 	// ReviewCost is the last review's own turns, by agent: those woken by the lessons mail.
 	ReviewCost []usage.Row `json:"review_cost,omitempty"`
 	LastReview time.Time   `json:"last_review,omitzero"`
+	Gated      []Gate      `json:"gated,omitempty"`    // waiting for the human, oldest first
 	Proposed   []string    `json:"proposed,omitempty"` // lessons waiting for the human
 	Rejected   []string    `json:"rejected,omitempty"` // rejected since the last review, with why
 }
@@ -143,6 +152,7 @@ func Build(in_ Inputs) Digest {
 	d.mailEvidence(in_)
 	d.taskEvidence(in_)
 	d.handFixes(in_)
+	d.gated(in_)
 	for _, l := range in_.Lessons {
 		switch {
 		case l.State == Proposed:
@@ -152,6 +162,21 @@ func Build(in_ Inputs) Digest {
 		}
 	}
 	return d
+}
+
+// gated: open tasks that wait for the human, and the decisions that hold work up (D210).
+func (d *Digest) gated(in_ Inputs) {
+	for _, t := range in_.Tasks {
+		if since, ok := t.WaitsForHuman(); ok && t.Open() {
+			d.Gated = append(d.Gated, Gate{What: t.ID, Since: since, Text: oneLine(t.Waiting(), 100)})
+		}
+	}
+	for _, x := range in_.Decisions {
+		if x.Kind == decisions.Push || x.Kind == decisions.Merge || x.Kind == decisions.Plan {
+			d.Gated = append(d.Gated, Gate{What: x.Kind, Since: x.Since, Text: oneLine(x.Text, 100)})
+		}
+	}
+	sort.SliceStable(d.Gated, func(i, j int) bool { return d.Gated[i].Since.Before(d.Gated[j].Since) })
 }
 
 func words(s string) int { return len(strings.Fields(s)) }
@@ -192,6 +217,9 @@ func (d *Digest) mailEvidence(in_ Inputs) {
 		threads[root] = append(threads[root], m)
 		if m.Kind == "blocked" && m.Task != "" && strings.Contains(m.Body, "can't be reviewed automatically") {
 			d.Retries = append(d.Retries, Event{Task: m.Task, At: m.Date, Kind: "review Loop re-run, failed again (D185)"})
+		}
+		if m.Kind == "blocked" && m.Task != "" && strings.Contains(m.Body, "review Loop failed the same way") {
+			d.Retries = append(d.Retries, Event{Task: m.Task, At: m.Date, Kind: "review Loop failed like the last one, not re-run (D209)"})
 		}
 	}
 	for _, r := range roots {
@@ -317,7 +345,7 @@ func stamp(t time.Time) string { return t.Local().Format("2006-01-02 15:04") }
 func (d Digest) Empty() bool {
 	return len(d.Agents) == 0 && len(d.ShortReplies) == 0 && len(d.LongThreads) == 0 && len(d.Reverts) == 0 &&
 		len(d.SentBack) == 0 && len(d.Retries) == 0 && len(d.HandFixes) == 0 && len(d.ReviewCost) == 0 &&
-		len(d.Proposed) == 0 && len(d.Rejected) == 0
+		len(d.Gated) == 0 && len(d.Proposed) == 0 && len(d.Rejected) == 0
 }
 
 // Format is the digest as the coach's mail and aw lessons digest print it.
@@ -398,6 +426,13 @@ func Format(d Digest) string {
 			xs = append(xs, r.Key+" "+row(r))
 		}
 		fmt.Fprintf(&b, "\nThe last review (mailed %s) cost: %s\n", stamp(d.LastReview), strings.Join(xs, "; "))
+	}
+	if len(d.Gated) > 0 {
+		fmt.Fprintf(&b, "\nWaiting for the human: %d, oldest %s. Check that each still needs them, and settle those that don't:\n",
+			len(d.Gated), decisions.Age(d.Now.Sub(d.Gated[0].Since)))
+		for _, g := range d.Gated {
+			fmt.Fprintf(&b, "  %s %s: %s\n", g.What, decisions.Age(d.Now.Sub(g.Since)), g.Text)
+		}
 	}
 	if len(d.Proposed) > 0 {
 		fmt.Fprintf(&b, "\nLessons waiting for the human: %s\n", strings.Join(d.Proposed, "; "))

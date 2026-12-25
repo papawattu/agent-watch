@@ -1,0 +1,58 @@
+{
+  "items": [
+    {
+      "metadata": {
+        "name": "reviewer-t-295-2",
+        "namespace": "aw-coxswain",
+        "creationTimestamp": "2026-12-20T14:29:49Z"
+      },
+      "spec": {
+        "goal": "x",
+        "workspace": {
+          "ref": "aw/builder-1/builder-1-t-295-1-82edcb3d"
+        }
+      },
+      "status": {
+        "phase": "Failed",
+        "stallHistory": [
+          {
+            "at": "2026-12-20T14:33:05Z",
+            "check": "check-0",
+            "diffHash": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "hash": "d9155881bba11d21d81472435b93e9fef973aa2d96047e642e18b9e64b046666",
+            "iteration": 0,
+            "jobName": "reviewer-t-295-2-verify-1",
+            "normalisationVersion": "v1"
+          },
+          {
+            "at": "2026-12-20T14:35:17Z",
+            "check": "check-0",
+            "diffHash": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "hash": "d9155881bba11d21d81472435b93e9fef973aa2d96047e642e18b9e64b046666",
+            "iteration": 2,
+            "jobName": "reviewer-t-295-2-verify-2",
+            "normalisationVersion": "v1"
+          },
+          {
+            "at": "2026-12-20T14:37:09Z",
+            "check": "check-0",
+            "diffHash": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "hash": "d9155881bba11d21d81472435b93e9fef973aa2d96047e642e18b9e64b046666",
+            "iteration": 3,
+            "jobName": "reviewer-t-295-2-verify-3",
+            "normalisationVersion": "v1"
+          }
+        ],
+        "conditions": [
+          {
+            "lastTransitionTime": "2026-12-20T14:37:10Z",
+            "message": "stall detector fired: 3 consecutive identical verify failures (stallAction=Fail)",
+            "reason": "Stalled",
+            "status": "True",
+            "type": "Failed"
+          }
+        ]
+      }
+    }
+  ]
+}

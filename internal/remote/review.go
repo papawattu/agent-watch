@@ -178,6 +178,18 @@ func (d *Dispatcher) reviews(loops []coxswain.Loop, tasks []*task.Task, active m
 				continue
 			}
 		}
+		// D209: the same failure as the reviewer's last Loop, whatever its task, is a fault that
+		// another run won't fix.
+		if last != nil {
+			if prev := before(loops, *last); prev != nil && coxswain.SameFailure(*last, *prev) {
+				if err := d.block(a, t, d.sameFailure(t, *last, *prev), mail.Human); err != nil {
+					res.Problems[t.ID] = err.Error()
+					continue
+				}
+				res.Moved = append(res.Moved, t.ID+" blocked")
+				continue
+			}
+		}
 		if len(mine) >= 2 {
 			why := "its review Loop failed"
 			if last.Phase == "Succeeded" {
@@ -205,6 +217,31 @@ func (d *Dispatcher) reviews(loops []coxswain.Loop, tasks []*task.Task, active m
 		started(0)
 		res.Dispatched = append(res.Dispatched, t.ID+" "+name+" review")
 	}
+}
+
+// before is the finished Loop its agent ran just before l, for any task.
+func before(loops []coxswain.Loop, l coxswain.Loop) *coxswain.Loop {
+	var prev *coxswain.Loop
+	for i, p := range loops {
+		if p.Labels[coxswain.AgentLabel] != l.Labels[coxswain.AgentLabel] || !finished(p.Phase) || !p.Created.Before(l.Created) {
+			continue
+		}
+		if prev == nil || p.Created.After(prev.Created) {
+			prev = &loops[i]
+		}
+	}
+	return prev
+}
+
+// sameFailure is the blocked mail for a review Loop that failed like the one before it (D209).
+func (d *Dispatcher) sameFailure(t *task.Task, l, prev coxswain.Loop) string {
+	f := l.LastFailure
+	return fmt.Sprintf("%s's review Loop failed the same way as the one before it, so aw didn't run it again: "+
+		"%s and %s (%s) both failed %s with the same output (%s: %s). That points at the setup (the check, the sandbox or the cluster), not at %s.\n\n"+
+		"What the check printed, for about a day after it ran:\n  kubectl --context %s -n %s logs job/%s --all-containers --ignore-errors\n\n"+
+		"Once it's fixed, unblock %s to review it again, or review it yourself.",
+		t.ID, l.Name, prev.Name, prev.Labels[TaskLabel], f.Check, l.FailedReason, strings.TrimSpace(l.FailedMessage), t.ID,
+		d.Client.Context, l.Namespace, f.Job, t.ID)
 }
 
 func mineNames(ls []coxswain.Loop) string {

@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"agent-watch/internal/decisions"
 	"agent-watch/internal/mail"
 	"agent-watch/internal/task"
 	"agent-watch/internal/usage"
@@ -189,5 +190,43 @@ func TestDue(t *testing.T) {
 	}
 	if got, err := LoadState(dir); err != nil || !got.Last.Equal(t0) || got.To[0] != "coach" {
 		t.Fatalf("%+v %v", got, err)
+	}
+}
+
+// D210 (lesson L-4): what waits for the human, oldest first, even when nothing else happened.
+func TestDigestGated(t *testing.T) {
+	wait := func(id, state string, at time.Time, what string) *task.Task {
+		return &task.Task{ID: id, State: state, History: []task.Event{ev(at, "orchestrator", state, state, "waiting: "+what)}}
+	}
+	in := Inputs{Since: h(0), Now: h(24), Tasks: []*task.Task{
+		wait("T-1", task.Blocked, h(20), "human merge of #706"),
+		wait("T-2", task.New, h(-6), "human: retry the Loop"),
+		wait("T-3", task.New, h(1), "T-2 merged"),
+		wait("T-4", task.Closed, h(1), "human retry"),
+	}, Decisions: []decisions.Decision{
+		{Kind: decisions.Plan, Text: "b-1 stopped: too long", Since: h(12)},
+		{Kind: decisions.Cleanup, Text: "remove 2 run records", Since: h(-90)},
+		{Kind: decisions.Lesson, Text: "L-9", Since: h(-90)},
+	}}
+	d := Build(in)
+	if d.Empty() {
+		t.Fatal("a team that idles on the human has an empty digest")
+	}
+	want := "\nWaiting for the human: 3, oldest 30h. Check that each still needs them, and settle those that don't:\n" +
+		"  T-2 30h: human: retry the Loop\n  plan 12h: b-1 stopped: too long\n  T-1 4h: human merge of #706\n"
+	if out := Format(d); !strings.Contains(out, want) {
+		t.Fatalf("lacks %q:\n%s", want, out)
+	}
+	if out := Format(Build(inputs())); strings.Contains(out, "Waiting for the human") {
+		t.Fatalf("a section with nothing in it:\n%s", out)
+	}
+}
+
+// D209: the retries section says which review Loops weren't re-run.
+func TestDigestNotRerun(t *testing.T) {
+	d := Build(Inputs{Since: h(0), Now: h(24), Mail: []*mail.Message{{ID: "m", From: "reviewer", To: []string{"human"}, Date: h(1), Kind: "blocked", Task: "T-1",
+		Body: "T-1's review Loop failed the same way as the one before it, so aw didn't run it again"}}})
+	if len(d.Retries) != 1 || d.Retries[0].Kind != "review Loop failed like the last one, not re-run (D209)" {
+		t.Fatalf("%+v", d.Retries)
 	}
 }

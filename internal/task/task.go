@@ -708,6 +708,30 @@ func (t *Task) Waiting() string {
 	return ""
 }
 
+// onHuman matches a wait on the human: its text starts with "human" or "the human" (D210).
+var onHuman = regexp.MustCompile(`(?i)^(the )?human\b`)
+
+// WaitsForHuman reports whether the task waits for the human, and since when: the first such wait
+// since the task last moved, so asking again doesn't make it look new (D210).
+func (t *Task) WaitsForHuman() (since time.Time, ok bool) {
+	if !onHuman.MatchString(t.Waiting()) {
+		return time.Time{}, false
+	}
+	for i := len(t.History) - 1; i >= 0; i-- {
+		e := t.History[i]
+		if e.From != e.To {
+			break
+		}
+		if w, is := strings.CutPrefix(e.Note, waitNote); is {
+			if !onHuman.MatchString(w) {
+				break
+			}
+			since = e.At
+		}
+	}
+	return since, true
+}
+
 // Block moves a task to blocked, remembering where it was.
 func (b *Board) Block(by, id, note string) (*Task, error) {
 	return b.update(id, func(t *Task) error { return b.apply(t, by, "blocked", note) }, nil)

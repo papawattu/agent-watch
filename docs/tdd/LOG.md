@@ -4037,3 +4037,19 @@ The gap: when a remote task's Loop fails, D118 blocks the task. When the human u
 - **Tests:** TestReviewLoop pins the name in the check and in the goal (red with the old name). Also run once outside the suite: coxswain's real `commitWorkspace` (b76e09c and v0.3.10) on pixme's T-306 branch loses the old name and keeps the new one.
 - **Mutants caught:** the old name (the red run).
 - **Left for later:** aw doesn't check that the project leaves the name unignored; a project that ignores it would fail the same way.
+
+## Cycle 110: a review Loop that fails like the last one isn't re-run (D209)
+
+- **Why.** Lesson L-3 (pixme, 2026-12-20): with the review check broken, 7 review Loops in a row failed the same way on four tasks. Each task got its own re-run (D179), at about 1.2-1.6M tokens, and nobody but the orchestrator was told.
+- **D209.** coxswain records each failed verify in `status.stallHistory`, with a hash of the check's normalised output. `coxswain.SameFailure`: both Loops Failed for the same reason, and their last failed verify has the same check, hash (with its normalisation version) and iteration. A failed review Loop is compared with the Loop the reviewer finished just before it, whatever its task. The same: the task is blocked at once, and the mail goes to the human as well as the managers, names both Loops, and gives the command that prints the check's output from its Job (kept for a day). A second failure on one task also reaches the human when it matches the first. A success in between, or a Loop with no recorded failure, leaves D179 as it was.
+- **Tests:** TestDecodeLastFailure (a real stalled review Loop, reviewer-t-295-2), TestReviewLoopSameFailure (another task's; after an unblock; twice on one task; and seven near misses that are still re-run).
+- **Mutants caught:** the reason, hash, check, iteration, or an empty hash ignored; the first entry read instead of the last; any agent's Loop; a later Loop; the oldest Loop instead of the last; the human not told.
+- **Left for later:** builders' infrastructure retry (D150) is unchanged: those failures have no recorded output to compare. The lesson also asks to keep the sandbox pod after a stall. That's coxswain's to do: the operator deletes it, so aw can only point at the verify Job.
+
+## Cycle 111: the digest lists what waits for the human (D210)
+
+- **Why.** Lesson L-4 (pixme, 2026-12-21): the whole team idled for a night behind decisions the human hadn't seen, and the digest didn't show it. The other way round, on 2026-12-25 the product owner listed six decisions for the human, and all six were already settled.
+- **D210.** The digest has a section "Waiting for the human: n, oldest 30h. Check that each still needs them, and settle those that don't:", oldest first: open tasks whose wait (D171) starts with "human" or "the human", and aw's own pushes, merges and plans waiting (D198). A task's age counts from the first such wait since it last moved, so asking again doesn't make it look new. It counts as something to report: a digest with only this is mailed. The orchestrator's persona and `aw task wait --help` say to start the text with "human". The digest now works out the decisions, as the daily summary does, so it runs gh.
+- **Tests:** TestWaitsForHuman (task), TestDigestGated, TestDigestNotRerun (lessons), TestLessonsDigestGated (CLI).
+- **Mutants caught:** a move not ending the wait; "human" anywhere in the text; closed tasks; every kind of decision; an empty digest with only this; newest first; the decisions not passed in.
+- **Left for later:** a question mailed to the human without a wait on its task isn't listed. Projects with their own orchestrator persona have to add the "human" line themselves.

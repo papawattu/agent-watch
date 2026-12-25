@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"agent-watch/internal/decisions"
 	"agent-watch/internal/lessons"
 	"agent-watch/internal/mail"
 	"agent-watch/internal/task"
@@ -337,5 +338,29 @@ func TestLessonsRevertEvidence(t *testing.T) {
 	out := e.run("", "lessons", "digest")
 	if !strings.Contains(out, "Reverted by the check after merging:\n  T-1 at ") || !strings.Contains(out, "bug T-2: judged false: T-2 closed: not a bug: the check lacked DEDUP_ENABLED") {
 		t.Fatalf("digest:\n%s", out)
+	}
+}
+
+// D210: the digest has the tasks and aw's own decisions that wait for the human.
+func TestLessonsDigestGated(t *testing.T) {
+	e := usageEnv(t)
+	e.run("orchestrator", "task", "new", "-s", "Needs a merge", "-m", "x")
+	e.run("orchestrator", "task", "wait", "T-1", "--until", "human merge of #706")
+	e.run("orchestrator", "task", "new", "-s", "Refused", "-m", "x")
+	f := filepath.Join(e.root, ".aw", "tasks", "T-2.md") // approved: a refused merge is open only then
+	raw, err := os.ReadFile(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(f, []byte(strings.Replace(string(raw), "\nstate: new\n", "\nstate: approved\n", 1)), 0o644)
+	if err := decisions.Note(filepath.Join(e.root, ".aw", "state"), "merge:T-2", decisions.Pending{Kind: decisions.Merge, At: e.clk,
+		Text: "T-2 not merged by rules", Command: "aw merge T-2"}); err != nil {
+		t.Fatal(err)
+	}
+	out := e.run("", "lessons", "digest")
+	for _, want := range []string{"Waiting for the human: ", "\n  T-1 new: human merge of #706\n", "\n  merge new: T-2 not merged by rules\n"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("lacks %q:\n%s", want, out)
+		}
 	}
 }
