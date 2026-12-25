@@ -48,6 +48,7 @@ Read the one you need:
 - [references/mail.md](references/mail.md): reading, sending and replying; addresses; refusals and the rate limit.
 - [references/tasks.md](references/tasks.md): your tasks, starting one, handing it to review.
 - [references/protocol.md](references/protocol.md): the team protocol — watcher lines, mail rules, notes, blocking.
+- [references/commands.md](references/commands.md): every aw command in one line, and who may run it.
 {{- if can "review"}}
 - [references/review.md](references/review.md): reviewing a task's branch, approving or requesting changes.
 {{- end}}

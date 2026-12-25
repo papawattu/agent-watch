@@ -4053,3 +4053,14 @@ The gap: when a remote task's Loop fails, D118 blocks the task. When the human u
 - **Tests:** TestWaitsForHuman (task), TestDigestGated, TestDigestNotRerun (lessons), TestLessonsDigestGated (CLI).
 - **Mutants caught:** a move not ending the wait; "human" anywhere in the text; closed tasks; every kind of decision; an empty digest with only this; newest first; the decisions not passed in.
 - **Left for later:** a question mailed to the human without a wait on its task isn't listed. Projects with their own orchestrator persona have to add the "human" line themselves.
+
+## Cycle 112: skills for every command (D211)
+
+- **Why.** The human: "there should be aw skills installed for all aw commands … if not build and install". The agents' skill (D57) covered mail, tasks and their own role's commands, and left out about half of the rest (decisions, harness, usage, health, doctor, lessons, schedule and others). The human's own Claude sessions had no aw skill at all.
+- **D211.**
+  - `references/commands.md`: every command in one line, with who may run it. Every agent has it; `Inline` names it (`aw guide commands`) instead of including it.
+  - A second skill, `aw`, for the human's sessions: how to see what's going on, answer, switch harnesses, handle plans and lessons, fix a stuck team, and what to ask before doing. It shares commands.md. It tells a session with `AW_AGENT` set to use the agent-watch skill, since agents on Claude Code see `~/.claude/skills` too.
+  - `aw skill install [--dir]` (the human only, no project needed) writes it to `~/.claude/skills/aw`. `make install` runs it, so the skill and the binary match.
+- **Tests:** TestSkillsCoverEveryCommand (walks the command tree: every runnable command is in commands.md, and every command and flag written in either skill exists), TestSkillInstall (CLI).
+- **Mutants caught:** a command dropped from the list; a misspelt subcommand; a flag that doesn't exist.
+- **Left for later:** pi sessions the human starts by hand don't get the aw skill. Running agents get commands.md at their next start.
