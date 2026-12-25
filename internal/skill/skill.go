@@ -59,7 +59,7 @@ var gates = map[string]string{
 
 // OnDemand are references too long for every session: Inline leaves them out and names them,
 // and an agent reads one with `aw guide <topic>` when the work calls for it (D191).
-var OnDemand = map[string]bool{"test-strategy.md": true}
+var OnDemand = map[string]bool{"test-strategy.md": true, "protocol.md": true}
 
 // Inline is the rendered skill as one text without frontmatter, for a persona without skills.
 func Inline(v persona.Vars, can func(capability string) bool) (string, error) {

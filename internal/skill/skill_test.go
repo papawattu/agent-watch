@@ -47,13 +47,13 @@ func TestRender(t *testing.T) {
 		caps           []string
 		want, not      []string
 	}{
-		{"builder-1", "builder", nil, []string{"references/mail.md", "references/tasks.md"},
+		{"builder-1", "builder", nil, []string{"references/mail.md", "references/tasks.md", "references/protocol.md"},
 			[]string{"references/merge.md", "references/manage.md", "references/review.md", "references/qa.md"}},
-		{"devops", "devops", []string{"merge"}, []string{"references/merge.md"}, []string{"references/manage.md"}},
-		{"orchestrator", "orchestrator", []string{"task.manage", "team.scale"}, []string{"references/manage.md"}, []string{"references/merge.md"}},
-		{"qa", "qa", []string{"task.report", "qa"}, []string{"references/qa.md", "references/bugs.md", "references/test-strategy.md"}, []string{"references/accept.md"}},
-		{"reviewer", "reviewer", []string{"review"}, []string{"references/review.md"}, []string{"references/bugs.md"}},
-		{"product-owner", "product-owner", []string{"task.report", "accept"}, []string{"references/accept.md", "references/bugs.md"}, []string{"references/qa.md"}},
+		{"devops", "devops", []string{"merge"}, []string{"references/merge.md", "references/protocol.md"}, []string{"references/manage.md"}},
+		{"orchestrator", "orchestrator", []string{"task.manage", "team.scale"}, []string{"references/manage.md", "references/protocol.md"}, []string{"references/merge.md"}},
+		{"qa", "qa", []string{"task.report", "qa"}, []string{"references/qa.md", "references/bugs.md", "references/test-strategy.md", "references/protocol.md"}, []string{"references/accept.md"}},
+		{"reviewer", "reviewer", []string{"review"}, []string{"references/review.md", "references/protocol.md"}, []string{"references/bugs.md"}},
+		{"product-owner", "product-owner", []string{"task.report", "accept"}, []string{"references/accept.md", "references/bugs.md", "references/protocol.md"}, []string{"references/qa.md"}},
 	}
 	for _, c := range cases {
 		fs := render(t, c.agent, c.persona, c.caps...)
@@ -133,7 +133,8 @@ func TestOnDemand(t *testing.T) {
 	if !strings.Contains(text, "aw task list --state in-qa") {
 		t.Fatal("inline lost qa.md")
 	}
-	if text, _ := Inline(persona.Vars{Agent: "devops", Persona: "devops"}, caps("merge")); strings.Contains(text, "aw guide") {
+	// protocol.md is ungated, so devops may be named it; test-strategy (qa-gated) may not.
+	if text, _ := Inline(persona.Vars{Agent: "devops", Persona: "devops"}, caps("merge")); strings.Contains(text, "aw guide test-strategy") {
 		t.Fatal("named to an agent who can't read it")
 	}
 	g, err := Guide(v, caps("qa"), "test-strategy")
