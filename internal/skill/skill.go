@@ -18,8 +18,25 @@ import (
 // Name is the skill's name and directory.
 const Name = "agent-watch"
 
-//go:embed agent-watch
+//go:embed agent-watch operator
 var files embed.FS
+
+// OperatorName is the human's own skill (D211): its name and directory.
+const OperatorName = "aw"
+
+// Operator returns the human's skill, for their own Claude sessions: how to run the team, and the
+// same list of every command the agents have.
+func Operator() (map[string][]byte, error) {
+	main, err := files.ReadFile("operator/SKILL.md")
+	if err != nil {
+		return nil, err
+	}
+	cmds, err := files.ReadFile(Name + "/references/commands.md")
+	if err != nil {
+		return nil, err
+	}
+	return map[string][]byte{"SKILL.md": main, "references/commands.md": cmds}, nil
+}
 
 // Render returns the skill's files (path relative to the skill dir -> content) for one agent.
 // can reports the agent's capabilities; references it can't use are left out.
@@ -59,7 +76,7 @@ var gates = map[string]string{
 
 // OnDemand are references too long for every session: Inline leaves them out and names them,
 // and an agent reads one with `aw guide <topic>` when the work calls for it (D191).
-var OnDemand = map[string]bool{"test-strategy.md": true, "protocol.md": true}
+var OnDemand = map[string]bool{"test-strategy.md": true, "protocol.md": true, "commands.md": true}
 
 // Inline is the rendered skill as one text without frontmatter, for a persona without skills.
 func Inline(v persona.Vars, can func(capability string) bool) (string, error) {

@@ -13,11 +13,12 @@ e2e:         ## end-to-end: real aw binary + real tmux, shell personas
 	go test -count=1 -v ./e2e/
 build:
 	go build -o bin/aw ./cmd/aw
-install: build  ## build, then put aw in $(BINDIR); a rename, so running agents keep the old file
+install: build  ## build, put aw in $(BINDIR) (a rename, so running agents keep the old file), and update the human's aw skill
 	mkdir -p $(BINDIR)
 	install -m 0755 bin/aw $(BINDIR)/.aw.new
 	mv -f $(BINDIR)/.aw.new $(BINDIR)/aw
 	@echo "installed $(BINDIR)/aw"
+	env -u AW_AGENT $(BINDIR)/aw skill install
 cover:
 	go test -short -coverprofile=cover.out ./... && go tool cover -func=cover.out | tail -1
 lint:
