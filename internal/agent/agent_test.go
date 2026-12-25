@@ -611,3 +611,24 @@ func TestSpawnSkillRun(t *testing.T) {
 		t.Fatalf("skill lacks aw run:\n%s", s)
 	}
 }
+
+// D212: a persona's edit_notes lets its agent edit $AW_HOME/notes/<agent>.md; without it, a
+// read-only agent has no Edit or Write at all.
+func TestSpawnEditNotes(t *testing.T) {
+	for _, on := range []bool{false, true} {
+		m, f := setup(t, mainOnlyTeam)
+		a, _ := m.Config.Agent("orchestrator")
+		a.Persona.EditNotes = on
+		if err := m.Spawn("orchestrator"); err != nil {
+			t.Fatal(err)
+		}
+		raw, err := os.ReadFile(filepath.Join(m.Home, "state", "orchestrator.settings.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		guard := strings.Contains(string(raw), "edit-guard "+filepath.Join(m.Home, "notes", "orchestrator.md")+" ")
+		if guard != on || strings.Contains(f.Created[0].Cmd, "--disallowedTools Edit,Write") == on {
+			t.Fatalf("edit_notes %v: guard %v, %s\n%s", on, guard, f.Created[0].Cmd, raw)
+		}
+	}
+}

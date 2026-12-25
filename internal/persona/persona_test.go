@@ -300,3 +300,20 @@ func TestCoachPersona(t *testing.T) {
 		}
 	}
 }
+
+// D212: edit_notes is off unless a persona asks for it, built-in ones included.
+func TestEditNotes(t *testing.T) {
+	p, err := Parse([]byte("---\nname: x\nreadonly: true\nedit_notes: true\n---\nbody\n"))
+	if err != nil || !p.EditNotes || !p.Readonly {
+		t.Fatalf("%v %+v", err, p)
+	}
+	ps, err := Load(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for n, p := range ps {
+		if p.EditNotes {
+			t.Errorf("%s has it by default", n)
+		}
+	}
+}

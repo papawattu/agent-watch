@@ -66,4 +66,4 @@ One line each. `aw <command> --help` has the flags and the detail; most lists ta
 - `aw schedule`: the scheduled jobs, their last and next runs. `aw schedule run <job>` runs one now. **Human** for a run.
 - `aw guide [topic]`: a how-to from this skill.
 - `aw skill install`: put the human's `aw` skill in `~/.claude/skills`. **Human.**
-- `aw watch`, `aw status <state>`: run by `aw up` and the runtimes' hooks. Not for you to run.
+- `aw watch`, `aw status <state>`, `aw edit-guard <file>`: run by `aw up` and the runtimes' hooks. Not for you to run.
