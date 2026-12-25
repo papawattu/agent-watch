@@ -261,3 +261,16 @@ func TestDecodeRefAndCheckOutputs(t *testing.T) {
 		t.Fatalf("%+v", ls[0])
 	}
 }
+
+// D209: the last failed check, from a real stalled review Loop's stallHistory.
+func TestDecodeLastFailure(t *testing.T) {
+	raw, err := os.ReadFile("testdata/stalled-review.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ls, err := Decode(raw)
+	want := CheckFailure{Check: "check-0", Hash: "v1:d9155881bba11d21d81472435b93e9fef973aa2d96047e642e18b9e64b046666", Iteration: 3, Job: "reviewer-t-295-2-verify-3"}
+	if err != nil || len(ls) != 1 || ls[0].LastFailure != want || ls[0].FailedReason != "Stalled" {
+		t.Fatalf("%+v %v", ls, err)
+	}
+}

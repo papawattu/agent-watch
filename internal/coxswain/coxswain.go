@@ -27,8 +27,24 @@ type Loop struct {
 	DeliveryFailed                     bool      // the Delivered condition is False with reason DeliveryFailed (D128)
 	DeliveryAt                         time.Time // when the Delivered condition last changed
 	Labels                             map[string]string
-	Ref                                string   // spec.workspace.ref: the branch it started from (D179)
-	CheckOutputs                       []string // what each check printed on the passing verify (coxswain T-73, D179)
+	Ref                                string       // spec.workspace.ref: the branch it started from (D179)
+	CheckOutputs                       []string     // what each check printed on the passing verify (coxswain T-73, D179)
+	LastFailure                        CheckFailure // the last failed verify, if any (D209)
+}
+
+// CheckFailure is a failed verify, from the last entry of status.stallHistory (D209). Hash is
+// coxswain's hash of the check's normalised output, with the normalisation's version.
+type CheckFailure struct {
+	Check, Hash, Job string
+	Iteration        int
+}
+
+// SameFailure reports whether two Loops failed the same way: the same reason, and the same check
+// with the same output at the same iteration (D209). Without a recorded output they never match.
+func SameFailure(a, b Loop) bool {
+	x, y := a.LastFailure, b.LastFailure
+	return a.Phase == "Failed" && b.Phase == "Failed" && a.FailedReason == b.FailedReason &&
+		x.Hash != "" && x.Hash == y.Hash && x.Check == y.Check && x.Iteration == y.Iteration
 }
 
 // Waiting says what the Loop waits on, if anything: "approval" or "blocked: <reason>".
@@ -77,6 +93,10 @@ type wire struct {
 				Branch string
 				PRURL  string `json:"prURL"`
 			}
+			StallHistory []struct {
+				Iteration                                  int
+				JobName, Hash, Check, NormalisationVersion string
+			}
 			Budget struct {
 				PromptTokens, CompletionTokens int
 				CostUsd                        string
@@ -112,6 +132,13 @@ func Decode(raw []byte) ([]Loop, error) {
 			l.Branch, l.PR = s.Delivery.Branch, s.Delivery.PRURL
 			for _, o := range s.Verify.CheckOutputs {
 				l.CheckOutputs = append(l.CheckOutputs, o.Output)
+			}
+			if n := len(s.StallHistory); n > 0 {
+				e := s.StallHistory[n-1]
+				l.LastFailure = CheckFailure{Check: e.Check, Job: e.JobName, Iteration: e.Iteration}
+				if e.Hash != "" {
+					l.LastFailure.Hash = e.NormalisationVersion + ":" + e.Hash
+				}
 			}
 			l.Tokens, l.Cost = s.Budget.PromptTokens+s.Budget.CompletionTokens, s.Budget.CostUsd
 			for _, c := range s.Conditions {

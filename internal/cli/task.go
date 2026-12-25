@@ -326,7 +326,7 @@ func taskWaitCmd(d Deps) *cobra.Command {
 			}
 			return fmt.Sprintf("%s waits for %s; the watcher won't nudge about it until anything else happens to it", t.ID, t.Waiting()), nil
 		})
-	c.Flags().StringVar(&until, "until", "", "what it waits for, e.g. \"the next release cut\" or \"T-216 merged\"")
+	c.Flags().StringVar(&until, "until", "", "what it waits for, e.g. \"the next release cut\" or \"T-216 merged\"; start with \"human\" if it's the human's to do, and the lessons digest lists it with its age")
 	return c
 }
 

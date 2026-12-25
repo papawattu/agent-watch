@@ -118,8 +118,12 @@ func (p *project) lessonsDigest(d Deps, since, now, last time.Time) (lessons.Dig
 	if err != nil {
 		return lessons.Digest{}, err
 	}
+	ds, err := p.decide(d).Current(now)
+	if err != nil {
+		return lessons.Digest{}, err
+	}
 	return lessons.Build(lessons.Inputs{Since: since, Now: now, Last: last, Turns: turns, Tasks: ts, Mail: ms, Wakes: wakes,
-		Reapplied: p.reapplied(), Lessons: ls}), nil
+		Reapplied: p.reapplied(), Lessons: ls, Decisions: ds.Decisions}), nil
 }
 
 // lessonsJob is the built-in job (D203): once a period, outside [schedule] quiet hours, one

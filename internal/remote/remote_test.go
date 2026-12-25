@@ -2025,6 +2025,103 @@ func TestReviewLoopNoVerdict(t *testing.T) {
 	}
 }
 
+// D209 (lesson L-3): a review Loop that fails exactly as the reviewer's last one did, on any task,
+// isn't re-run: the task is blocked at once, to the managers and the human.
+func TestReviewLoopSameFailure(t *testing.T) {
+	const br = "aw/cox-builder-1/cox-builder-1-t-1-1-0123abcd"
+	at := time.Date(2020, 1, 1, 14, 0, 0, 0, time.UTC) // before the fixture's clock
+	failed := func(name, id, ref string, created time.Time, hash string) coxswain.Loop {
+		l := active(name, "cox-reviewer", id, "Failed")
+		l.Ref, l.Created, l.FailedReason, l.FailedMessage = ref, created, "Stalled", "3 consecutive identical verify failures"
+		l.LastFailure = coxswain.CheckFailure{Check: "check-0", Hash: hash, Iteration: 3, Job: name + "-verify-3"}
+		return l
+	}
+	start := func(t *testing.T) (*fx, coxswain.Loop) {
+		f := reviewFx(t)
+		f.d.Pass(nil)
+		b1 := f.deliver("cox-builder-1-t-1-1", "T-1", br)
+		f.d.Pass([]coxswain.Loop{b1})
+		f.d.Pass([]coxswain.Loop{b1})
+		return f, b1
+	}
+	r1 := failed("cox-reviewer-t-1-1", "T-1", br, at, "d915")
+	other := failed("cox-reviewer-t-9-1", "T-9", "aw/x", at.Add(-time.Hour), "d915")
+
+	t.Run("as another task's", func(t *testing.T) {
+		f, b1 := start(t)
+		res := f.d.Pass([]coxswain.Loop{b1, r1, other})
+		if strings.Join(res.Moved, ",") != "T-1 blocked" || len(res.Dispatched) != 0 || f.state("T-1").State != task.Blocked {
+			t.Fatalf("%+v %s", res, f.state("T-1").State)
+		}
+		for _, who := range []string{"orchestrator", mail.Human} {
+			ms := f.inbox(who, "blocked")
+			if len(ms) != 1 {
+				t.Fatalf("%s: %+v", who, ms)
+			}
+			for _, want := range []string{"cox-reviewer-t-1-1", "cox-reviewer-t-9-1", "check-0", "Stalled", "logs job/cox-reviewer-t-1-1-verify-3 --all-containers --ignore-errors"} {
+				if !strings.Contains(ms[0].Body, want) {
+					t.Errorf("%s's mail lacks %q:\n%s", who, want, ms[0].Body)
+				}
+			}
+		}
+		// Unblocked (say it's fixed), it's reviewed again; failing the same way again blocks at once.
+		if _, err := f.d.Tasks.Unblock("human", "T-1"); err != nil {
+			t.Fatal(err)
+		}
+		h := f.state("T-1").History
+		r2 := failed("cox-reviewer-t-1-2", "T-1", br, h[len(h)-1].At.Add(time.Second), "d915")
+		if res := f.d.Pass([]coxswain.Loop{b1, r1, other}); strings.Join(res.Dispatched, ",") != "T-1 cox-reviewer-t-1-2 review" {
+			t.Fatalf("after unblock: %+v", res)
+		}
+		if res := f.d.Pass([]coxswain.Loop{b1, r1, other, r2}); strings.Join(res.Moved, ",") != "T-1 blocked" {
+			t.Fatalf("the same again: %+v", res)
+		}
+	})
+	t.Run("twice on one task tells the human", func(t *testing.T) {
+		f, b1 := start(t)
+		if res := f.d.Pass([]coxswain.Loop{b1, r1}); strings.Join(res.Dispatched, ",") != "T-1 cox-reviewer-t-1-2 review" {
+			t.Fatalf("a first failure is re-run: %+v", res)
+		}
+		r2 := failed("cox-reviewer-t-1-2", "T-1", br, at.Add(time.Hour), "d915")
+		if res := f.d.Pass([]coxswain.Loop{b1, r1, r2}); strings.Join(res.Moved, ",") != "T-1 blocked" || len(f.inbox(mail.Human, "blocked")) != 1 {
+			t.Fatalf("%+v", res)
+		}
+	})
+	good := verdict(active("cox-reviewer-t-8-1", "cox-reviewer", "T-8", ""), "{\"verdict\": \"approved\"}\n")
+	good.Created = at.Add(-time.Minute)
+	mine := active("cox-builder-1-t-9-1", "cox-builder-1", "T-9", "Failed")
+	mine.Created, mine.FailedReason, mine.LastFailure = other.Created, other.FailedReason, other.LastFailure
+	reason, check, iter, later := other, other, other, other
+	reason.FailedReason = "MaxIterationsExceeded"
+	check.LastFailure.Check = "check-1"
+	iter.LastFailure.Iteration = 2
+	later.Created = at.Add(time.Minute)
+	for name, prev := range map[string][]coxswain.Loop{
+		"another output":            {failed("cox-reviewer-t-9-1", "T-9", "aw/x", at.Add(-time.Hour), "ffff")},
+		"another check":             {check},
+		"another iteration":         {iter},
+		"another reason":            {reason},
+		"one that worked between":   {other, good},
+		"another agent's":           {mine},
+		"one that started after it": {later},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, b1 := start(t)
+			if res := f.d.Pass(append([]coxswain.Loop{b1, r1}, prev...)); strings.Join(res.Dispatched, ",") != "T-1 cox-reviewer-t-1-2 review" {
+				t.Fatalf("not re-run: %+v", res)
+			}
+		})
+	}
+	t.Run("nothing recorded", func(t *testing.T) {
+		f, b1 := start(t)
+		a, b := r1, other
+		a.LastFailure, b.LastFailure = coxswain.CheckFailure{}, coxswain.CheckFailure{}
+		if res := f.d.Pass([]coxswain.Loop{b1, a, b}); strings.Join(res.Dispatched, ",") != "T-1 cox-reviewer-t-1-2 review" {
+			t.Fatalf("not re-run: %+v", res)
+		}
+	})
+}
+
 // D179: a review Loop waits for the cluster's limits like any Loop, and none starts without
 // review_loops.
 func TestReviewLoopGated(t *testing.T) {
