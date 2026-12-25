@@ -268,6 +268,7 @@ mcp: [honcho]              # names from .aw/mcp.json {"mcpServers": {...}}; [] =
 tools:                     # read, edit, write, bash, web, notebook
   allow: [read, bash]      # absent = the harness default set
   deny: [web]              # readonly: true adds edit, write, notebook
+edit_notes: true           # claude-code: a readonly agent may still edit its own notes file, and only that
 ```
 
 Run the real pi check with `AW_E2E_PI=1 go test -run TestE2EPiStatus ./e2e` (needs pi and a reachable model).

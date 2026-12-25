@@ -361,8 +361,13 @@ func (m *Manager) prepare(a *config.Agent, ws string) (runtime.Launch, Effective
 	if eff.Override && !overrideCmd(a, &Override{Runtime: eff.Runtime}) {
 		cmd = "" // D135: aw.toml's cmd is for the runtime it was set for
 	}
+	notesFile := ""
+	if a.Persona.EditNotes { // D212
+		notesFile = filepath.Join(m.Home, "notes", a.Name+".md")
+	}
 	launch, err := adapter.Launch(runtime.Spec{
 		Agent: a.Name, Persona: a.Persona.Name, Model: eff.Model, Cmd: cmd, Readonly: a.Persona.Readonly,
+		NotesFile:    notesFile,
 		PromptFile:   promptFile,
 		SettingsFile: filepath.Join(m.Home, "state", a.Name+".settings.json"),
 		AwBin:        m.AwBin,

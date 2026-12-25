@@ -55,6 +55,7 @@ type Persona struct {
 	Workspace    string    `yaml:"workspace"` // main | worktree | none
 	Writes       []string  `yaml:"writes"`
 	Readonly     bool      `yaml:"readonly"`
+	EditNotes    bool      `yaml:"edit_notes"` // a read-only agent may edit its own notes file, and nothing else (D212)
 	Mail         Mail      `yaml:"mail"`
 	Capabilities []string  `yaml:"capabilities"`
 	Kickoff      *string   `yaml:"kickoff"` // nil = the built-in line; "" = no kickoff (D49)

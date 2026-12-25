@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -15,6 +16,7 @@ type Spec struct {
 	Model          string
 	Cmd            string // optional override of the program (trusted, from aw.toml)
 	Readonly       bool
+	NotesFile      string // read-only, but may edit this one file (D212); "" = none
 	PromptFile     string
 	SettingsFile   string
 	AwBin          string   // absolute path of the aw binary, used in hooks
@@ -167,7 +169,13 @@ func (claudeCode) Launch(s Spec) (Launch, error) {
 	if s.SessionID != "" {
 		args = append(args, "--session-id", s.SessionID) // D69: one transcript per agent session
 	}
-	allowed, denied, err := toolFlags("claude-code", claudeTools, s.Allow, EffectiveDeny(s.Readonly, s.Deny))
+	deny, notes := EffectiveDeny(s.Readonly, s.Deny), ""
+	if s.Readonly && s.NotesFile != "" && !slices.Contains(s.Deny, "edit") && !slices.Contains(s.Deny, "write") {
+		// D212: it has Edit and Write, and a hook refuses every file but its notes.
+		notes = s.NotesFile
+		deny = slices.DeleteFunc(deny, func(n string) bool { return n == "edit" || n == "write" })
+	}
+	allowed, denied, err := toolFlags("claude-code", claudeTools, s.Allow, deny)
 	if err != nil {
 		return Launch{}, err
 	}
@@ -178,7 +186,7 @@ func (claudeCode) Launch(s Spec) (Launch, error) {
 	if denied != "" {
 		args = append(args, "--disallowedTools", denied)
 	}
-	settings, err := hookSettings(s.AwBin)
+	settings, err := hookSettings(s.AwBin, notes)
 	if err != nil {
 		return Launch{}, err
 	}
@@ -222,8 +230,9 @@ func addSkill(files map[string][]byte, dir string, skill map[string][]byte) {
 	}
 }
 
-// hookSettings is a Claude Code settings document whose hooks report status to the watcher.
-func hookSettings(awBin string) ([]byte, error) {
+// hookSettings is a Claude Code settings document whose hooks report status to the watcher. With
+// notes, it also lets the agent edit that one file and no other (D212).
+func hookSettings(awBin, notes string) ([]byte, error) {
 	if awBin == "" {
 		awBin = "aw"
 	}
@@ -238,7 +247,7 @@ func hookSettings(awBin string) ([]byte, error) {
 	status := func(state string) []group {
 		return []group{{Hooks: []hook{{Type: "command", Command: command(awBin, "status", state)}}}}
 	}
-	return json.MarshalIndent(map[string]any{"hooks": map[string][]group{
+	hooks := map[string][]group{
 		// A new session is idle; without this the watcher would never nudge a fresh agent.
 		"SessionStart":     status("idle"),
 		"UserPromptSubmit": status("busy"),
@@ -248,7 +257,17 @@ func hookSettings(awBin string) ([]byte, error) {
 		// matcher keeps the rest out, and the hook's input is checked too (--notification).
 		"Notification": {{Matcher: "permission_prompt|elicitation_dialog",
 			Hooks: []hook{{Type: "command", Command: command(awBin, "status", "waiting", "--notification")}}}},
-	}}, "", "  ")
+	}
+	doc := map[string]any{"hooks": hooks}
+	if notes != "" {
+		// Only exit code 2 blocks a tool call, so any failure of the guard itself has to become one.
+		hooks["PreToolUse"] = []group{{Matcher: "Edit|Write|MultiEdit|NotebookEdit",
+			Hooks: []hook{{Type: "command", Command: command(awBin, "edit-guard", notes) + " || exit 2"}}}}
+		if !strings.ContainsAny(notes, "*?[](){}!\\") { // it's a pattern: only a plain path means just this file
+			doc["permissions"] = map[string][]string{"allow": {"Edit(/" + notes + ")"}}
+		}
+	}
+	return json.MarshalIndent(doc, "", "  ")
 }
 
 type pi struct{}

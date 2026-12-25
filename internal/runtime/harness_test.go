@@ -278,3 +278,47 @@ await new Promise(r => setTimeout(r, 300));
 		t.Fatal("hostile aw path ran as code")
 	}
 }
+
+// D212: a read-only agent that may edit its notes keeps Edit and Write, behind a hook; without
+// NotesFile, or when the persona denies them itself, nothing changes.
+func TestClaudeEditNotes(t *testing.T) {
+	settings := func(l Launch) string { return string(l.Files["/w/.aw/state/builder-1.settings.json"]) }
+	s := spec()
+	s.Readonly, s.NotesFile = true, "/w/.aw/notes/builder-1.md"
+	l := launch(t, "claude-code", s)
+	if got := flagValue(t, l.Command, "--disallowedTools"); got != "NotebookEdit" {
+		t.Fatalf("denied: %q", got)
+	}
+	for _, want := range []string{"edit-guard /w/.aw/notes/builder-1.md || exit 2", "\"Edit(//w/.aw/notes/builder-1.md)\"", "SessionStart"} {
+		if !strings.Contains(settings(l), want) {
+			t.Fatalf("settings lack %q:\n%s", want, settings(l))
+		}
+	}
+	s.NotesFile = "/w*/.aw/notes/builder-1.md"
+	if got := settings(launch(t, "claude-code", s)); strings.Contains(got, "permissions") || !strings.Contains(got, "edit-guard") {
+		t.Fatalf("a path that is a pattern allowed more than one file:\n%s", got)
+	}
+	for name, f := range map[string]func(*Spec){
+		"no notes":     func(s *Spec) { s.NotesFile = "" },
+		"denies edit":  func(s *Spec) { s.Deny = []string{"edit"} },
+		"denies write": func(s *Spec) { s.Deny = []string{"write"} },
+	} {
+		s := spec()
+		s.Readonly, s.NotesFile = true, "/w/.aw/notes/builder-1.md"
+		f(&s)
+		l := launch(t, "claude-code", s)
+		if got := flagValue(t, l.Command, "--disallowedTools"); got != "Edit,Write,NotebookEdit" || strings.Contains(settings(l), "edit-guard") {
+			t.Errorf("%s: denied %q\n%s", name, got, settings(l))
+		}
+	}
+	s = spec()
+	s.NotesFile = "/w/.aw/notes/builder-1.md"
+	if got := settings(launch(t, "claude-code", s)); strings.Contains(got, "edit-guard") {
+		t.Error("an agent that isn't read-only is held to its notes")
+	}
+	p := piSpec()
+	p.Readonly, p.NotesFile = true, "/w/.aw/notes/builder-1.md"
+	if got := flagValue(t, launch(t, "pi", p).Command, "--exclude-tools"); got != "edit,write" {
+		t.Errorf("pi: %q", got)
+	}
+}

@@ -4064,3 +4064,12 @@ The gap: when a remote task's Loop fails, D118 blocks the task. When the human u
 - **Tests:** TestSkillsCoverEveryCommand (walks the command tree: every runnable command is in commands.md, and every command and flag written in either skill exists), TestSkillInstall (CLI).
 - **Mutants caught:** a command dropped from the list; a misspelt subcommand; a flag that doesn't exist.
 - **Left for later:** pi sessions the human starts by hand don't get the aw skill. Running agents get commands.md at their next start.
+
+## Cycle 113: a read-only agent can keep its notes (D212)
+
+- **Why.** pixme's orchestrator moved to Claude Code on 2026-12-25 and couldn't write its hand-off. `readonly: true` takes Edit and Write away, the protocol tells every agent to keep its notes, and Claude's auto mode refused writing them through the shell ("Undermining Oversight", then "User Deny Rules"). Without notes a restart loses the agent's place. The human chose to let the orchestrator and reviewer edit their own notes and nothing else.
+- **D212.** A persona's `edit_notes: true` (off by default) with `readonly: true`, on claude-code: the agent keeps Edit and Write, and a PreToolUse hook runs `aw edit-guard <notes>`, which refuses any other file. NotebookEdit stays denied. The notes file also gets an allow rule, so auto mode doesn't ask about it. Claude Code blocks a call only on exit code 2 and lets it through when a hook fails any other way, so the hook ends in `|| exit 2`: a guard that can't run refuses. A persona that denies edit or write itself keeps them denied.
+- **Tests:** TestEditGuardHook (the generated hook command, run by sh with the real aw: its notes; ten ways to reach another file or send nonsense; a missing aw; a link in place of the notes), TestClaudeEditNotes (runtime), TestSpawnEditNotes (agent), TestEditNotes (persona).
+- **Real run:** `claude -p` (haiku, acceptEdits) with the generated kind of settings wrote its notes and was refused another file; with empty settings it changed both.
+- **Mutants caught:** no `|| exit 2`; any path accepted; a link accepted; a writable agent guarded; `deny: [write]` ignored.
+- **Left for later:** on pi nothing changes: its read-only agents still write notes through the shell. `aw who` still shows "deny edit,write,notebook" for these agents.
