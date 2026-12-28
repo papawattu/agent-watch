@@ -71,7 +71,8 @@ func (p *project) history(t *task.Task, base string) ([]logged, map[string][]str
 
 // takenOut is the reverts on base that keep work of t's branch out of it, newest first: each
 // reverts a merge of t, nothing has reverted it since, on base or on the branch, and the branch
-// still has the work. A later merge of a branch without that work replaced it.
+// still has the work. A later merge of a branch without that work replaced it. A revert made on
+// the branch, merged since or not, isn't one of them: there the builder took the work out.
 func (p *project) takenOut(t *task.Task, base string) ([]string, error) {
 	branch := "refs/heads/" + t.Branch
 	if !p.gitOK("rev-parse", "-q", "--verify", branch+"^{commit}") {
@@ -115,12 +116,40 @@ func (p *project) takenOut(t *task.Task, base string) ([]string, error) {
 		}
 		return true, nil
 	}
+	// builders reports whether revert r was made on t's branch.
+	builders := func(r string) (bool, error) {
+		if ok, err := p.isAncestor(r, base); !ok || err != nil {
+			return true, err
+		}
+		for _, n := range merges {
+			if len(n.parents) < 2 {
+				continue
+			}
+			theirs, err := p.isAncestor(r, n.parents[1])
+			if err != nil {
+				return false, err
+			}
+			before, err := p.isAncestor(r, n.parents[0])
+			if err != nil {
+				return false, err
+			}
+			if theirs && !before {
+				return true, nil
+			}
+		}
+		return false, nil
+	}
 	var out []string
 next:
 	for _, m := range merges {
 		var rs []string
 		for _, r := range reverts[m.sha] {
-			if standing(r, reverts) == "" {
+			if standing(r, reverts) != "" {
+				continue
+			}
+			if own, err := builders(r); err != nil {
+				return nil, err
+			} else if !own {
 				rs = append(rs, r)
 			}
 		}
@@ -151,11 +180,12 @@ next:
 	return out, nil
 }
 
-// putBackFiles are the files that putting back what reverts took out touches.
+// putBackFiles are the files that putting back what reverts took out touches, a moved one under both
+// names.
 func (p *project) putBackFiles(reverts []string) ([]string, error) {
 	var files []string
 	for _, r := range reverts {
-		out, err := exec.Command("git", "-C", p.Root, "diff", "--name-only", r+"^1", r, "--").Output()
+		out, err := exec.Command("git", "-C", p.Root, "diff", "--name-only", "--no-renames", r+"^1", r, "--").Output()
 		if err != nil {
 			return nil, fmt.Errorf("listing what %.10s reverted: %w", r, err)
 		}

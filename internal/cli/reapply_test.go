@@ -389,3 +389,60 @@ func TestMergeFixPushed(t *testing.T) {
 	e.run("", "watch", "--once")
 	e.wantState("T-1", task.InQA, 1)
 }
+
+// D239: a file that the work moved into a protected path, or out of one, is seen under both names.
+func TestAutoMergeFixProtectedRename(t *testing.T) {
+	for name, back := range map[string]bool{"put back": true, "new on the branch": false} {
+		t.Run(name, func(t *testing.T) {
+			from, to := "deploy.yml", "guarded.yml"
+			if !back {
+				from, to = to, from
+			}
+			e := reapplyProject(t, "[auto]\nmerge = \"rules\"\nprotect = [\"guarded.yml\"]\n")
+			e.commit(e.root, from, "a: 1\nb: 2\nc: 3\n", "a file")
+			e.run("", "task", "new", "-s", "Move")
+			e.run("orchestrator", "task", "assign", "T-1", "builder-1", "--reviewer", "reviewer")
+			e.run("builder-1", "task", "start", "T-1")
+			dir := e.worktree("builder-1")
+			e.git(dir, "mv", from, to)
+			e.git(dir, "commit", "-q", "-m", "move it")
+			e.run("builder-1", "mail", "send", "reviewer", "-s", "Review", "--kind", "review-request", "--task", "T-1", "-m", "please")
+			e.run("reviewer", "mail", "send", "devops", "-s", "ok", "--kind", "approved", "--task", "T-1", "-m", "LGTM")
+			if back {
+				e.run("devops", "merge", "T-1")
+				e.revertHead()
+				e.fixedTask("T-1", "builder-1", "two.go", "package feature\n", nil)
+			}
+			p := e.project()
+			tk, _ := p.Tasks.Get("T-1")
+			if m := p.autoMerge(tk); !strings.Contains(m.Refused, "guarded.yml") {
+				t.Fatalf("merge: %+v", m)
+			}
+		})
+	}
+}
+
+// D239: work that the builder took out on the branch is not work that main lost: it stays out, also
+// at the merge after that, and the commit doesn't say it came back.
+func TestMergeBackedOutOnBranch(t *testing.T) {
+	e := reapplyProject(t, "")
+	e.approvedTask("T-1", "builder-1", "one.go")
+	e.run("devops", "merge", "T-1")
+	rev := e.git(e.root, "rev-parse", "HEAD")
+	e.fixedTask("T-1", "builder-1", "two.go", "package feature\n", func(dir string) {
+		e.git(dir, "merge", "-q", "--no-edit", "main")
+		e.git(dir, "revert", "-m", "1", "--no-edit", rev)
+	})
+	for _, f := range []string{"two.go", "three.go"} {
+		if f != "two.go" {
+			e.fixedTask("T-1", "builder-1", f, "package feature\n", nil)
+		}
+		e.wantOut(0)
+		e.run("devops", "merge", "T-1")
+		e.onMain(false, "one.go")
+		e.onMain(true, f)
+		if s := e.git(e.root, "log", "-1", "--format=%b"); strings.Contains(s, "reverts commit") {
+			t.Fatalf("message: %s", s)
+		}
+	}
+}

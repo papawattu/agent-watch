@@ -35,7 +35,7 @@ func (p *project) autoMerge(t *task.Task) remote.MergeResult {
 	if id := p.otherPre(t); id != "" {
 		return remote.MergeResult{Wait: fmt.Sprintf("%s's check before merging is running", id)}
 	}
-	out, err := exec.Command("git", "-C", p.Root, "diff", "--name-only", integ+"...refs/heads/"+t.Branch, "--").CombinedOutput()
+	out, err := exec.Command("git", "-C", p.Root, "diff", "--name-only", "--no-renames", integ+"...refs/heads/"+t.Branch, "--").CombinedOutput()
 	if err != nil {
 		return remote.MergeResult{Err: fmt.Errorf("listing %s's changes: %v: %s", t.Branch, err, strings.TrimSpace(string(out)))}
 	}
