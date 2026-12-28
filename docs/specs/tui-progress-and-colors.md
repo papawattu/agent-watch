@@ -130,9 +130,11 @@ orchestrator  orchestrator running  idle     -       ▁▁▁▁▁▁▁▁▁
   highest. Each cell is a block char (`▁▂▃▄▅▆▇█`, 8 levels). A full bar is the highest rate any agent of
   the team had in the window, one scale for all so that they compare, or `burn_alert` when
   `[ui] activity_scale = "burn"` — burning agents then clip at full bar, which is the point.
-- Cell colour ramps with intensity (see §3 for the palette): cool grey → team accent → warning →
-  error red as it approaches/exceeds `burn_alert`. An agent over `burn_alert` gets the row's
-  existing "burning" note plus a red bar — one glance says "this one is the problem".
+- Cell colour ramps with intensity (see §3 for the palette): cool grey → team accent → warning. Error
+  red is only for a cell at or over `burn_alert`: below it the ramp stops at warning, and without a
+  `burn_alert` no cell is ever red. An agent over `burn_alert` now (the last 10 minutes) gets the row's
+  existing "burning" note, and its newest cell is full and red even if that minute was lower — one
+  glance says "this one is the problem".
 - Pure function of `snap.Turns` at recompute time: bucket turns per agent per minute, no new
   backend state, no ring buffer to desync across refreshes. Turns older than the window are not
   bucketed (P2's `Since` keeps this cheap).
