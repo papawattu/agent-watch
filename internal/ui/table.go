@@ -51,6 +51,7 @@ type resource struct {
 	markable    bool                      // space marks rows for bulk actions (D84)
 	noRow       map[string]bool           // binding keys that work on an empty table too (the row is zero)
 	empty       func(scope string) string // what an empty scoped view says (D115); nil = nothing
+	turns       bool                      // made of the turns alone, so empty until they are read (T-4)
 	none        string                    // what the unscoped view says when it has no rows (D167); "" = nothing
 	note        func(a *App) string       // a line above the table, whatever its rows (D213); nil or "" = none
 	// scope applies number key n (0 all, 1 human, 2-9 favourites) to the view (D87); nil = none.
@@ -425,7 +426,7 @@ func (v *tableView) body(a *App, w, h int) []string {
 		out = append(out, st.Render(line(r.cells)))
 	}
 	if len(v.rows) == 0 && len(out) < h { // D115: an empty view says why
-		if e := v.emptyText(); e != "" {
+		if e := v.emptyText(a); e != "" {
 			out = append(out, labelStyle.Render(fit(" "+e, w)))
 		}
 	}
@@ -433,8 +434,13 @@ func (v *tableView) body(a *App, w, h int) []string {
 }
 
 // emptyText explains an empty table: a filter that matches nothing, or a scope with no rows.
-func (v *tableView) emptyText() string {
+// Before its data has arrived, it says that instead (T-4).
+func (v *tableView) emptyText(a *App) string {
 	switch {
+	case !a.loaded:
+		return "loading…"
+	case v.res.turns && !a.turnsIn:
+		return waitingTurns
 	case v.filter != "":
 		return "nothing matches /" + v.filter + " (esc clears the filter)"
 	case v.scope != "" && v.res.empty != nil:
@@ -553,6 +559,10 @@ func init() {
 			for _, ag := range a.snap.Agents {
 				u := today[ag.Name]
 				ag.Tokens, ag.Cost, ag.CostKnown = u.Tokens(), u.Cost, u.Turns == 0 || u.CostKnown
+				tokens, cost := usage.Human(ag.Tokens), usage.Money(ag.Cost, ag.CostKnown)
+				if !a.turnsIn {
+					tokens, cost = pending, pending
+				}
 				state := ag.State
 				if state == "exited" {
 					state = fmt.Sprintf("exited(%d)", ag.ExitStatus)
@@ -579,7 +589,7 @@ func init() {
 				}
 				out = append(out, row{key: ag.Name, style: st, bold: bold, data: ag, cells: []string{
 					ag.Name, dash(ag.Persona), state, status, dash(ag.Task), dash(ag.Runtime), dash(ag.Model),
-					strconv.Itoa(ag.Unread), usage.Human(ag.Tokens), usage.Money(ag.Cost, ag.CostKnown), active,
+					strconv.Itoa(ag.Unread), tokens, cost, active,
 					restarts(ag), startedAge(a, ag)}})
 			}
 			return out
@@ -650,9 +660,13 @@ func init() {
 				if agent != "" && t.Owner != agent && t.Reviewer != agent { // D115: the agent's own and its reviews
 					continue
 				}
+				used := pending
+				if a.turnsIn {
+					used = usage.Human(tokens[t.ID])
+				}
 				out = append(out, row{key: t.ID, style: taskStyle(t.State), data: t, cells: []string{
 					t.ID, t.Title, t.State, dash(t.Owner), dash(t.Reviewer), dash(t.Branch), age(a.now(), t.Created),
-					usage.Human(tokens[t.ID])}})
+					used}})
 			}
 			return out
 		},

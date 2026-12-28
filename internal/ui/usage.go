@@ -22,8 +22,20 @@ func (a *App) usageToday() map[string]usage.Row {
 	return out
 }
 
+// pending is what a cell made of turns shows until they are read: 0 would be a claim (T-4).
+const pending = "…"
+
+// waitingTurns says why a view made of turns is still empty.
+const waitingTurns = "reading transcripts…"
+
 // tokenLine is the crumbs line's "115.3k today · $3.41 · 5.13k/min" (D73).
 func (a *App) tokenLine() string {
+	if !a.turnsIn {
+		if !a.loaded {
+			return ""
+		}
+		return waitingTurns
+	}
 	since, _ := usage.Since("today", a.now())
 	rows := usage.Sum(a.snap.Turns, since, func(usage.Turn) string { return "" })
 	if len(rows) == 0 {
@@ -93,8 +105,9 @@ func setPeriod(p string) func(a *App, v *tableView, r row) tea.Cmd {
 func init() {
 	usageRes = &resource{
 		name: "Usage", crumb: "usage",
-		cols: []string{"AGENT", "TURNS", "IN", "OUT", "CACHE", "COST", "TOK/TURN", "TOOLS", "ERRS", "LAST"},
-		wide: 0,
+		cols:  []string{"AGENT", "TURNS", "IN", "OUT", "CACHE", "COST", "TOK/TURN", "TOOLS", "ERRS", "LAST"},
+		wide:  0,
+		turns: true,
 		rows: func(a *App, scope string) []row {
 			period, by := splitUsageScope(scope)
 			since, _ := usage.Since(period, a.now())
@@ -141,6 +154,7 @@ func init() {
 		cols:     []string{"TIME", "AGENT", "MODEL", "IN", "OUT", "CACHE", "COST", "TOOLS", "WAKE", "TASK"},
 		wide:     7,
 		tail:     true,
+		turns:    true,
 		optional: []int{2, 9, 8},
 		rows: func(a *App, scope string) []row {
 			who, period, _ := strings.Cut(scope, ", ")

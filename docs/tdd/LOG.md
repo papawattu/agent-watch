@@ -4087,6 +4087,20 @@ The gap: when a remote task's Loop fails, D118 blocks the task. When the human u
 - **Mutants caught:** no WaitDelay; the process not killed; kubectl-cox given the poll's limit; the interval counted from the start; List not going through Poll.
 - **Left for later:** the limit is per kubectl call, and `List` makes one per namespace (it stops at the first that fails). `aw run`'s kubectl calls have no limit yet.
 
+## Cycle 115: the TUI's first view doesn't wait for the transcripts (D214, T-4, tui-progress-and-colors §0 P1)
+
+- **Why.** `aw tui` on coxswain showed nothing for 19.2s (the spec's measurement): `Load` parsed 565MB of transcripts before the first row.
+- **D214.**
+  - **Two stages:** `Backend.Load` returns everything but the turns (`loadedMsg`); `Backend.Turns` (new) reads the transcripts (`turnsMsg`), started when a load lands so the first view doesn't compete with it, and never twice at once. A refresh keeps the turns last read. A switch drops the old project's and reads the new one's at once.
+  - **No ambiguity while waiting:** tables say `loading…` before the first load; TOKENS and COST show `…` (not 0), and the crumbs line, `:usage` and `:turns` say `reading transcripts…`, until the turns land. A failed read flashes `usage: …` and leaves the team on screen; it used to fail the whole load.
+  - **The backend:** `usage.Reader` has a lock of its own (`turnReader`), so neither `Load` nor a switch waits for a parse.
+  - **The rest of Load** took seconds by itself on coxswain, so its independent reads (tasks, plans, loops, doctor, projects, endpoints, status, each mailbox) run at once, and a mailbox's files are read 16 at a time.
+  - **Refreshes don't queue:** a tick is skipped while a load is under way. An action's load isn't.
+- **Measured** (coxswain in a private tmux, 16 cores at load 40-59, four runs each, alternating): agent rows after 27-40s before, 1.7-3.4s after. Under 1s wasn't seen at that load; not measured on an idle machine. Tokens land after 28-45s (27-40s before): refreshes now run during the parse and compete with it.
+- **Tests:** TestStagedSnapshot (a fake whose Turns blocks: rows and `…` first, numbers after), TestStagedRefresh, TestStagedUsageViews, TestStagedSwitch, TestStagedTurnsFail, TestTickDuringLoad (ui). TestTUIBackendTurns (Load reads no transcript), TestTUIBackendLoadDuringTurns, TestTUIBackendTurnsPrices, TestTUIBackendConcurrentLoads with Turns (CLI, also under -race). TestListBigMailbox (mail).
+- **Mutants caught:** turns lost on refresh; a second parse started; a stale project's turns shown; the stage not reset by a switch; turnsBusy never cleared; 0 instead of `…`; no `loading…`; no `reading transcripts…`; the backend lock held during the parse; prices not refreshed; a damaged message ignored; ticks not skipped; the load count never going down.
+- **Left for later:** P2 (keep readers and offsets) is what makes the tokens themselves quick; P3 (kubectl timeout) still matters, since a hung API server holds up the first stage. TestUsageView and TestUsageWakesTasksBurning fail under `-count=2` or more, before this change too: they share package state.
+
 ## Cycle 116: the lessons digest looks at the orchestrator's process (D215)
 
 - **Why.** T-14, cycle R1 of docs/specs/orchestrator-learning.md (decided 2026-12-28): how work is assigned, nudged, tracked and mailed only improves when the human notices something. The evidence was in the mail, the wake log and the task histories, and nothing put it together.

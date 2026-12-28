@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -27,6 +28,7 @@ type env struct {
 	execd [][]string
 	tuis  []tea.Model // models passed to Deps.RunTUI
 	clk   time.Time   // shared across invocations, +1s per Now() call
+	clkMu sync.Mutex  // the TUI's Load calls Now from several goroutines (T-4)
 	path  []string    // the agent CLIs the fake PATH holds (D28)
 	// A fake cluster for kubectl and kubectl-cox (D94): stdout by argv; every argv run is in ran.
 	cluster    map[string][]byte
@@ -71,7 +73,12 @@ func (e *env) deps(as string, out, errb *bytes.Buffer, stdin string) Deps {
 		Getwd:  func() (string, error) { return e.root, nil },
 		Tmux:   func(string) Tmux { return e.tmux },
 		Exec:   func(argv []string) error { e.execd = append(e.execd, argv); return nil },
-		Now:    func() time.Time { e.clk = e.clk.Add(time.Second); return e.clk },
+		Now: func() time.Time {
+			e.clkMu.Lock()
+			defer e.clkMu.Unlock()
+			e.clk = e.clk.Add(time.Second)
+			return e.clk
+		},
 		AwBin:  "/bin/aw",
 		RunTUI: func(m tea.Model) error { e.tuis = append(e.tuis, m); return nil },
 		Procs:  func() ([]procs.Proc, error) { return e.procs, nil },

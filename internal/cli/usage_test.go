@@ -92,16 +92,80 @@ func TestTUIBackendTurns(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s, err := b.Load()
+	if s, err := b.Load(); err != nil || len(s.Turns) != 0 || b.usage.BytesRead != 0 {
+		t.Fatalf("Load read %d bytes of transcripts, %d turns, %v: they are Turns' to read (T-4)", b.usage.BytesRead, len(s.Turns), err)
+	}
+	ts, err := b.Turns()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(s.Turns) != 4 {
-		t.Fatalf("turns: %d", len(s.Turns))
+	if len(ts) != 4 {
+		t.Fatalf("turns: %d", len(ts))
 	}
 	read := b.usage.BytesRead
-	if s, _ = b.Load(); len(s.Turns) != 4 || b.usage.BytesRead != read {
-		t.Fatalf("second load: %d turns, %d more bytes", len(s.Turns), b.usage.BytesRead-read)
+	if ts, _ = b.Turns(); len(ts) != 4 || b.usage.BytesRead != read {
+		t.Fatalf("second read: %d turns, %d more bytes", len(ts), b.usage.BytesRead-read)
+	}
+}
+
+// T-4: while a transcript parse is under way, Load and Switch don't wait for it, and the switched
+// project's own turns don't either.
+func TestTUIBackendLoadDuringTurns(t *testing.T) {
+	e := usageEnv(t)
+	b := e.backend("")
+	parsing := b.usage
+	parsing.mu.Lock() // a parse that doesn't end
+	stuck, began, getenv := make(chan int), make(chan bool, 100), b.d.Getenv
+	b.d.Getenv = func(k string) string { // Turns asks for the transcripts' home, holding b.mu
+		select {
+		case began <- true:
+		default:
+		}
+		return getenv(k)
+	}
+	go func() { ts, _ := b.Turns(); stuck <- len(ts) }()
+	<-began
+	done := make(chan error)
+	go func() {
+		_, err := b.Load()
+		if err == nil {
+			err = b.Switch(filepath.Join(e.root, ".aw"))
+		}
+		if err == nil {
+			_, err = b.Turns()
+		}
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(30 * time.Second):
+		t.Fatal("Load waits for the transcript parse")
+	}
+	parsing.mu.Unlock()
+	<-stuck
+}
+
+// T-4: prices edited in aw.toml reach the turns read after the reload, as before the split.
+func TestTUIBackendTurnsPrices(t *testing.T) {
+	e := usageEnv(t)
+	b := e.backend("")
+	toml := filepath.Join(e.root, ".aw", "aw.toml")
+	os.WriteFile(toml, append(mustRead(t, toml), []byte("\n[prices.\"claude-opus-5-5\"]\ninput = 5\noutput = 25\n")...), 0o644)
+	os.Chtimes(toml, e.clk, e.clk.Add(time.Hour))
+	if _, err := b.Load(); err != nil {
+		t.Fatal(err)
+	}
+	ts, err := b.Turns()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, x := range ts {
+		if x.Agent == "orchestrator" && !x.CostKnown {
+			t.Fatalf("no cost with a price set: %+v", x)
+		}
 	}
 }
 
@@ -115,13 +179,17 @@ func TestTUIBackendConcurrentLoads(t *testing.T) {
 	}
 	var wg sync.WaitGroup
 	for range 8 {
-		wg.Add(2)
+		wg.Add(3)
 		go func() { defer wg.Done(); b.Load() }()
+		go func() { defer wg.Done(); b.Turns() }()
 		go func() { defer wg.Done(); b.PlanFile("none.md") }()
 	}
 	wg.Wait()
-	if s, err := b.Load(); err != nil || len(s.Turns) != 4 {
-		t.Fatalf("after concurrent loads: %d turns, %v", len(s.Turns), err)
+	if _, err := b.Load(); err != nil {
+		t.Fatalf("after concurrent loads: %v", err)
+	}
+	if ts, err := b.Turns(); err != nil || len(ts) != 4 {
+		t.Fatalf("after concurrent reads: %d turns, %v", len(ts), err)
 	}
 }
 

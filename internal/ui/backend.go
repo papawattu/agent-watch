@@ -42,7 +42,7 @@ type MailRow struct {
 	Seen, Flagged                      bool
 }
 
-// Snapshot is everything the views show, loaded in one go.
+// Snapshot is everything the views show: Load's fields, and Turns when they have been read.
 type Snapshot struct {
 	Project   string
 	Agents    []AgentRow
@@ -50,7 +50,7 @@ type Snapshot struct {
 	Mail      []MailRow
 	WatcherUp bool
 	Plans     []*plan.Plan // plan and backlog documents (D64)
-	Turns     []usage.Turn // model turns of the sessions aw started (D70)
+	Turns     []usage.Turn // model turns of the sessions aw started (D70); from Backend.Turns, not Load
 	BurnAlert int          // tokens per minute per agent; above it a row shows burning (D78); 0 = off
 	Personas  []PersonaRow // every persona the project knows (D79)
 	Nudges    []NudgeRow   // the watcher's view of each agent's mail (D82)
@@ -141,7 +141,11 @@ type NudgeRow struct {
 
 // Backend is the TUI's only way to read or change anything.
 type Backend interface {
+	// Load returns the snapshot without its Turns. It must be quick: the first view waits for it.
 	Load() (Snapshot, error)
+	// Turns reads the harness transcripts; the first read of a big project takes many seconds.
+	// It must not hold up Load, which runs beside it (T-4).
+	Turns() ([]usage.Turn, error)
 	Capture(agent string, lines int) (string, error)
 	Prompt(agent, text string) error
 	Kill(agent string) error

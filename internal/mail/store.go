@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"agent-watch/internal/names"
@@ -292,6 +293,25 @@ func (s *Store) parsed(box, name, p string) (*Message, error) {
 	return m, nil
 }
 
+// parseAll is parsed for each file of dir, in order. The files are read several at a time: the
+// first scan of a big mailbox reads thousands, and the TUI's first view waits for it (T-4).
+func (s *Store) parseAll(box, dir string, ents []os.DirEntry) ([]*Message, []error) {
+	ms, errs := make([]*Message, len(ents)), make([]error, len(ents))
+	var next atomic.Int64
+	var wg sync.WaitGroup
+	for range min(len(ents), 16) {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for i := int(next.Add(1)) - 1; i < len(ents); i = int(next.Add(1)) - 1 {
+				ms[i], errs[i] = s.parsed(box, ents[i].Name(), filepath.Join(dir, ents[i].Name()))
+			}
+		}()
+	}
+	wg.Wait()
+	return ms, errs
+}
+
 func (s *Store) scan(box string, dirs ...string) ([]Entry, error) {
 	if err := validBox(box); err != nil {
 		return nil, err
@@ -306,12 +326,12 @@ func (s *Store) scan(box string, dirs ...string) ([]Entry, error) {
 		if err != nil {
 			return nil, err
 		}
-		for _, de := range ents {
-			p := filepath.Join(dir, de.Name())
-			m, err := s.parsed(box, de.Name(), p)
-			if err != nil {
-				return nil, err
+		ms, errs := s.parseAll(box, dir, ents)
+		for i, de := range ents {
+			if errs[i] != nil {
+				return nil, errs[i]
 			}
+			m, p := ms[i], filepath.Join(dir, de.Name())
 			flags := ""
 			if _, f, ok := strings.Cut(de.Name(), ":2,"); ok {
 				flags = f
