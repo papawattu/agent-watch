@@ -42,12 +42,16 @@ type MailRow struct {
 	Seen, Flagged                      bool
 }
 
+// OlderMail is how much of a mailbox a Snapshot leaves out, and how much of that is unread (D218).
+type OlderMail struct{ N, Unread int }
+
 // Snapshot is everything the views show: Load's fields, and Turns when they have been read.
 type Snapshot struct {
 	Project   string
 	Agents    []AgentRow
 	Tasks     []*task.Task
-	Mail      []MailRow
+	Mail      []MailRow            // the newest of each mailbox
+	MailOlder map[string]OlderMail // the rest, by mailbox; a mailbox listed whole isn't in it
 	WatcherUp bool
 	Plans     []*plan.Plan // plan and backlog documents (D64)
 	Turns     []usage.Turn // model turns of the sessions aw started (D70); from Backend.Turns, not Load
@@ -171,6 +175,8 @@ type Backend interface {
 	SetSeen(box, id string, seen bool) error
 	SetFlagged(box, id string, flagged bool) error
 	Delete(box, id string) error
+	// OlderMail makes the next Load list more of box's mail, or of every mailbox's with "" (D218).
+	OlderMail(box string) error
 	// Thread is the conversation of message id: box's view (inbox and sent), or with box ""
 	// the whole conversation across every mailbox (D42).
 	Thread(box, id string) (string, error)

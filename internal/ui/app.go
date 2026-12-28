@@ -207,12 +207,11 @@ func (a *App) loadTurns() tea.Cmd {
 	}
 }
 
-// recomputeTables rebuilds every table on the stack from the snapshot.
-func (a *App) recomputeTables() {
-	for _, v := range a.stack {
-		if t, ok := v.(*tableView); ok {
-			t.recompute(a)
-		}
+// recomputeTop rebuilds the table on screen from the snapshot. Those below it on the stack are
+// rebuilt when they show again (esc), not on every refresh (D218).
+func (a *App) recomputeTop() {
+	if t, ok := a.top().(*tableView); ok {
+		t.recompute(a)
 	}
 }
 
@@ -399,7 +398,7 @@ func (a *App) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.snap.Turns = a.snap.Turns // the last ones read stay until newer ones land
 		a.snap, a.loaded = m.snap, true
-		a.recomputeTables()
+		a.recomputeTop()
 		return a, tea.Batch(a.top().refresh(a), a.loadTurns())
 	case turnsMsg:
 		if m.gen != a.gen {
@@ -411,7 +410,9 @@ func (a *App) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return a, nil
 		}
 		a.snap.Turns, a.turnsIn = m.turns, true
-		a.recomputeTables()
+		if t, ok := a.top().(*tableView); !ok || !t.res.noTurns { // D218
+			a.recomputeTop()
+		}
 	case textMsg:
 		m.v.set(m.text, m.err)
 		if m.v.after != nil && m.err == nil {
@@ -1003,6 +1004,7 @@ func (a *App) header() []string {
 			unread++
 		}
 	}
+	unread += a.snap.MailOlder["human"].Unread
 	watcher := "ok"
 	if !a.snap.WatcherUp {
 		watcher = "down"

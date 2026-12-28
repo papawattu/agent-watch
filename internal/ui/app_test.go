@@ -179,6 +179,10 @@ func (f *fake) Delete(box, id string) error {
 	f.calls = append(f.calls, "delete "+box+"/"+id)
 	return f.actErr
 }
+func (f *fake) OlderMail(box string) error {
+	f.calls = append(f.calls, "older-mail "+box)
+	return f.actErr
+}
 func (f *fake) Thread(box, id string) (string, error) {
 	k := "thread " + box + "/" + id
 	f.calls = append(f.calls, k)

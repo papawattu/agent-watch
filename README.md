@@ -11,7 +11,9 @@ aw up                 # start the team + watcher (builder/reviewer/qa need a git
 aw tui                # k9s-style UI: :agents :tasks :mail :inbox :threads :log (tab completes), / filter, enter pane (a remote agent's: its Loop),
                       #   a attach, s start, p prompt, r restart, h harness, ctrl-d kill, d describe, ? help, :q quit,
                       #   m compose (ctrl-s send), R reply, tasks: a assign, b block/unblock, D diff,
-                      #   mail: t thread, u read/unread, F flag, ctrl-d delete (to trash/),
+                      #   mail: t thread, u read/unread, F flag, ctrl-d delete (to trash/), o lists older mail:
+                      #   :mail, :threads and :log hold the newest [settings] mail_list_cap (2000; 0 = all) of
+                      #   each mailbox and say how many are older,
                       #   shift-letter sorts (see ?), ctrl-r refresh, text views: / search, n/N next/prev, w wrap
                       # views: :agents :tasks :personas :team :groups :nudges :mail :inbox :threads :log
                       #   :plans :backlog :usage (":" lists them all; arrows, tab, enter); space marks agents for bulk r/ctrl-d/m

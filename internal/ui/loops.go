@@ -143,7 +143,7 @@ func init() {
 		cols:     []string{"NAME", "NS", "PHASE", "ITER", "WAITING", "TOKENS", "COST", "PR", "ACTIVE", "AGE"},
 		wide:     4,
 		optional: []int{8, 7, 6},
-		note: func(a *App) string { // D213: the rows, if any, are the last list that worked
+		note: func(a *App, _ string) string { // D213: the rows, if any, are the last list that worked
 			if a.snap.LoopsErr == "" {
 				return ""
 			}
