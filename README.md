@@ -220,9 +220,13 @@ aw lessons digest     # what the team's tokens, mail and checks did since the la
                       #   Then the orchestrator's process, with counts and IDs:
                       #     mail           volume by kind and route, average hops, status mail to you (and
                       #                    how much in the same time before), questions, requests and
-                      #                    threads to you that nobody answered
+                      #                    threads to you that nobody answered.
+                      #                    Those get [settings] task_stale to be answered in, and are
+                      #                    listed once: in the digest for the period that ends in. So
+                      #                    an empty list doesn't mean nothing is outstanding
                       #     wakes          turns per wake label, wakes with none, and nudges ignored (no
-                      #                    turn within [settings] idle_after)
+                      #                    turn within [settings] idle_after); a wake is judged once that
+                      #                    has passed, so one just before a digest is in the next
                       #     orchestration  assigned to started per builder, tasks stalled over [settings]
                       #                    task_stale and on whom, assignments to a builder with a task
                       #                    in hand, reassignments

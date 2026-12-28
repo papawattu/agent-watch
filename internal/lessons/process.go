@@ -55,6 +55,7 @@ type MailFlow struct {
 	HumanStatusBefore int       `json:"human_status_before"`
 	HumanStatusMail   []MailRef `json:"human_status_mail,omitempty"`
 	// Questions and requests between agents that got no answer, and threads the human hasn't answered.
+	// Only mail whose task_stale to be answered in ended in the period (D216).
 	Unanswered      []MailRef `json:"unanswered,omitempty"`
 	HumanUnanswered []MailRef `json:"human_unanswered,omitempty"`
 }
@@ -191,6 +192,16 @@ func threadRoot(m *mail.Message) string {
 	return m.ID
 }
 
+// fellDue says whether what was sent at sent, with grace to act on it, ran out of time in the
+// period: after Since, up to and with Now. So each is judged in one digest, however late in a
+// period it was sent (D216).
+func (in_ Inputs) fellDue(sent time.Time, grace time.Duration) bool {
+	due := sent.Add(grace)
+	return due.After(in_.Since) && !due.After(in_.Now)
+}
+
+// mailFlow counts the mail sent in the period, and lists what is still unanswered of the mail that
+// fell due in it, some of which may be from before.
 func mailFlow(in_ Inputs) *MailFlow {
 	f := &MailFlow{}
 	kinds, routes := map[string]int{}, map[string]int{}
@@ -200,7 +211,7 @@ func mailFlow(in_ Inputs) *MailFlow {
 	for _, t := range in_.Tasks {
 		tasks[t.ID] = t
 	}
-	var period []*mail.Message
+	var period, due []*mail.Message
 	for _, m := range in_.Mail {
 		if !m.Date.Before(in_.Now) {
 			continue
@@ -213,11 +224,13 @@ func mailFlow(in_ Inputs) *MailFlow {
 		if in(m.Date, in_.Since, in_.Now) {
 			period = append(period, m)
 		}
+		if team(m.From) && in_.fellDue(m.Date, in_.TaskStale) { // not the human's own, or aw's, which can't be replied to
+			due = append(due, m)
+		}
 	}
-	if len(period) == 0 {
-		return nil
-	}
-	sort.SliceStable(period, func(i, j int) bool { return period[i].Date.Before(period[j].Date) })
+	byDate := func(a, b *mail.Message) int { return a.Date.Compare(b.Date) }
+	slices.SortStableFunc(period, byDate)
+	slices.SortStableFunc(due, byDate)
 	// answered: one of who has since written in m's thread, written to its sender about its task,
 	// or acted on its task.
 	answered := func(m *mail.Message, who []string) bool {
@@ -264,9 +277,8 @@ func mailFlow(in_ Inputs) *MailFlow {
 		if toHuman(m) && m.Kind == "status" {
 			f.HumanStatusMail = append(f.HumanStatusMail, ref(m))
 		}
-		if !team(m.From) {
-			continue // the human's own, or aw's, which can't be replied to
-		}
+	}
+	for _, m := range due {
 		switch asks := m.Kind == "question" || m.Kind == "request"; {
 		case slices.Contains(m.To, mail.Human):
 			if (asks || m.Kind == "blocked" || m.Kind == "") && !answered(m, []string{mail.Human}) {
@@ -282,8 +294,11 @@ func mailFlow(in_ Inputs) *MailFlow {
 			f.Unanswered = append(f.Unanswered, ref(m))
 		}
 	}
+	if len(period)+len(f.Unanswered)+len(f.HumanUnanswered) == 0 {
+		return nil
+	}
 	f.Messages, f.Kinds, f.Routes = len(period), counts(kinds), counts(routes)
-	f.Hops = float64(hops) / float64(len(period))
+	f.Hops = float64(hops) / float64(max(1, len(period)))
 	f.HumanStatus = len(f.HumanStatusMail)
 	before := in_.Since.Add(-in_.Now.Sub(in_.Since))
 	for _, m := range in_.Mail {
@@ -298,8 +313,9 @@ func toHuman(m *mail.Message) bool {
 	return slices.Contains(m.To, mail.Human) || slices.Contains(m.Cc, mail.Human)
 }
 
-// wakes: what each wake gave. One too recent to have been answered isn't judged, nor is an
-// agent's whose turns aw has never read (no transcript to go by).
+// wakes: what each wake gave, of those whose idle_after ended in the period: one too recent for that
+// is the next digest's (D216). An agent's whose turns aw has never read (no transcript to go by)
+// aren't judged.
 func (p *Process) wakes(in_ Inputs) {
 	turns := map[string][]time.Time{}
 	for _, t := range in_.Turns {
@@ -327,8 +343,7 @@ func (p *Process) wakes(in_ Inputs) {
 		}
 		sort.SliceStable(ws, func(i, j int) bool { return ws[i].At.Before(ws[j].At) })
 		for i, w := range ws {
-			due := w.At.Add(in_.IdleAfter)
-			if w.At.Before(in_.Since) || due.After(in_.Now) {
+			if !in_.fellDue(w.At, in_.IdleAfter) {
 				continue
 			}
 			end := in_.Now
@@ -346,7 +361,7 @@ func (p *Process) wakes(in_ Inputs) {
 			} else {
 				r.None++
 			}
-			if (w.Kind == "mail" || w.Kind == "work") && between(agent, w.At, due) == 0 {
+			if (w.Kind == "mail" || w.Kind == "work") && between(agent, w.At, w.At.Add(in_.IdleAfter)) == 0 {
 				p.Ignored = append(p.Ignored, Ignored{Agent: agent, Label: w.Label(), Task: w.Task, At: w.At})
 			}
 		}
@@ -591,9 +606,11 @@ func (p *Process) format(b *strings.Builder, now time.Time) {
 	age := func(t time.Time) string { return decisions.Age(now.Sub(t)) }
 	if m := p.Mail; m != nil {
 		b.WriteString("\nOrchestrator process, mail flow (every message sent, counted from the store):\n")
-		fmt.Fprintf(b, "  %s: %s\n", plural(m.Messages, "message"), some(m.Kinds, ", ", count))
-		fmt.Fprintf(b, "  routes: %s\n", some(m.Routes, ", ", count))
-		fmt.Fprintf(b, "  average hops %.1f; %d got no reply\n", m.Hops, m.NoReply)
+		if m.Messages > 0 { // none: only what was left unanswered from just before
+			fmt.Fprintf(b, "  %s: %s\n", plural(m.Messages, "message"), some(m.Kinds, ", ", count))
+			fmt.Fprintf(b, "  routes: %s\n", some(m.Routes, ", ", count))
+			fmt.Fprintf(b, "  average hops %.1f; %d got no reply\n", m.Hops, m.NoReply)
+		}
 		if m.HumanStatus+m.HumanStatusBefore > 0 {
 			fmt.Fprintf(b, "  status mail to the human: %d (%d in the same time before)", m.HumanStatus, m.HumanStatusBefore)
 			if m.HumanStatus > 0 {
