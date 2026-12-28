@@ -57,11 +57,11 @@ func TestRefill(t *testing.T) {
 		t.Fatal("asked twice in one dry spell")
 	}
 	fx.clk.Add(time.Hour)
-	if r = fx.tick(); r.Refill != "reminded" || len(fx.inbox("product-owner")) != 2 || !strings.Contains(fx.inbox("product-owner")[1].Subject, "Still dry") {
+	if r = fx.tick(); r.Refill != "reminded" || len(fx.inbox("product-owner")) != 1 || len(fx.inbox("orchestrator")) != 1 || !strings.Contains(fx.inbox("product-owner")[0].Subject, "Still dry") { // D235: it replaces the unread ask
 		t.Fatalf("reminder: %q %d", r.Refill, len(fx.inbox("product-owner")))
 	}
 	fx.clk.Add(10 * time.Hour)
-	if fx.tick(); len(fx.inbox("product-owner")) != 2 || len(fx.inbox(mail.Human)) != 0 {
+	if r = fx.tick(); r.Refill != "" || len(fx.inbox(mail.Human)) != 0 {
 		t.Fatal("reminded twice, or the human told before escalate")
 	}
 	fx.clk.Add(12 * time.Hour)
@@ -78,7 +78,7 @@ func TestRefill(t *testing.T) {
 		t.Fatalf("no decision recorded: %s", p)
 	}
 	fx.clk.Add(48 * time.Hour)
-	if fx.tick(); len(fx.inbox(mail.Human)) != 1 || len(fx.inbox("product-owner")) != 2 {
+	if r = fx.tick(); r.Refill != "" || len(fx.inbox(mail.Human)) != 1 {
 		t.Fatal("told the human twice")
 	}
 	fx.setTasks(fx.task("T-6", task.New, "", 0), fx.task("T-7", task.New, "", 0))
@@ -112,7 +112,7 @@ func TestRefillEndsAndStartsOver(t *testing.T) {
 		t.Fatal("a new spell mailed before refill_after")
 	}
 	fx.clk.Add(time.Minute)
-	if r := fx.tick(); r.Refill != "asked" || len(fx.inbox("product-owner")) != 2 {
+	if r := fx.tick(); r.Refill != "asked" || len(fx.inbox("product-owner")) != 1 { // D235: the unread one is replaced
 		t.Fatalf("second spell: %q", r.Refill)
 	}
 }

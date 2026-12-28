@@ -516,8 +516,8 @@ func TestStaleTasks(t *testing.T) {
 	t1.Updated = fx.clk.Now()
 	fx.clk.Add(time.Hour)
 	fx.tick()
-	if n := len(fx.inbox("orchestrator")); n != 2 {
-		t.Fatalf("stale again after a new update: %d", n)
+	if m2 := one(t, "the newer one replaces the unread one", fx.inbox("orchestrator")); m2.ID == m.ID { // D235
+		t.Fatal("not stale again after a new update")
 	}
 }
 

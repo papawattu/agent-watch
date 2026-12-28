@@ -69,6 +69,7 @@ The watcher never types into a stuck agent. It mails, once per episode:
 
 - An open task that isn't `blocked` and whose `updated` is older than `task_stale` gets one mail to the orchestrator: `--kind status --task T-n`, "T-n has been <state> for <dur>, its move is <agent>'s". It's sent once per (task, state).
 - If the orchestrator is the one whose move it is, or no agent has `task.manage`, the mail goes to the human.
+- Changed by D235 (Cycle 136): no reminder of a new task while every running builder has one, one unread reminder per recipient and task, a signal to the managers when a builder frees up, and tasks nobody can move go to the human's summary. D238 (Cycle 140): the managers are also told when the tasks another one waits for have got there, and of a review with no reviewer.
 
 ### 5. An agent-watch skill, installed per agent at launch
 
