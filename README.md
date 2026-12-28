@@ -212,6 +212,18 @@ aw lessons digest     # what the team's tokens, mail and checks did since the la
                       #   retries, review Loops that failed twice), lines you typed (aw prompt, the
                       #   TUI) or mail you sent more than once, the last review's own tokens (turns
                       #   woken by the lessons mail), and lessons waiting for you or rejected since.
+                      #   Then the orchestrator's process, with counts and IDs:
+                      #     mail           volume by kind and route, average hops, status mail to you (and
+                      #                    how much in the same time before), questions, requests and
+                      #                    threads to you that nobody answered
+                      #     wakes          turns per wake label, wakes with none, and nudges ignored (no
+                      #                    turn within [settings] idle_after)
+                      #     orchestration  assigned to started per builder, tasks stalled over [settings]
+                      #                    task_stale and on whom, assignments to a builder with a task
+                      #                    in hand, reassignments
+                      #     reviews        review-request to verdict, tasks reviewed again
+                      #     [review]
+                      #     sections = ["mail", "wakes", "orchestration", "reviews"]   # default; [] = none
                       #   Not in it yet: refused sends (aw doesn't log them), flaky tests (aw keeps no
                       #   check output that reruns), time held behind a full endpoint (not recorded)
 aw lessons read [--thread] <id>   # a message the digest names, from any mailbox (for the coach)

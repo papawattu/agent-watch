@@ -153,6 +153,7 @@ type Config struct {
 	Health   Health   // [health]: the health job's thresholds (D201)
 	Groom    Groom    // [groom]: the groom job's thresholds (D202)
 	Lessons  Lessons  // [lessons]: where aw lessons are filed (D203)
+	Review   Review   // [review]: the digest's process sections (D215)
 	Coxswain *Coxswain
 	Run      *Run
 	UI       UI
@@ -200,6 +201,7 @@ type file struct {
 	Health         Health                    `toml:"health"`
 	Groom          Groom                     `toml:"groom"`
 	Lessons        Lessons                   `toml:"lessons"`
+	Review         Review                    `toml:"review"`
 }
 
 // Auto is [auto] in aw.toml (docs/specs/auto-loops.md).
@@ -522,8 +524,11 @@ func Parse(data []byte, personas map[string]*persona.Persona) (*Config, error) {
 	if r := f.Groom.Refill; r != nil && *r < 0 { // D205
 		return nil, fmt.Errorf("groom: refill is a number of tasks, or 0 for off; got %d", *r)
 	}
-	groomDefaults(&f.Groom) // D202
-	c := &Config{Auto: f.Auto, Schedule: sched, Cleanup: f.Cleanup, Health: f.Health, Groom: f.Groom, Lessons: f.Lessons, Settings: f.Settings, Prices: f.Prices, ContextWindows: f.ContextWindows, UI: f.UI, Coxswain: f.Coxswain,
+	groomDefaults(&f.Groom)                           // D202
+	if err := reviewDefaults(&f.Review); err != nil { // D215
+		return nil, err
+	}
+	c := &Config{Auto: f.Auto, Schedule: sched, Cleanup: f.Cleanup, Health: f.Health, Groom: f.Groom, Lessons: f.Lessons, Review: f.Review, Settings: f.Settings, Prices: f.Prices, ContextWindows: f.ContextWindows, UI: f.UI, Coxswain: f.Coxswain,
 		Endpoints: f.Endpoints, Pools: f.Pools, Run: run}
 	for _, a := range agents {
 		c.Agents = append(c.Agents, *a)

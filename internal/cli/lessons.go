@@ -54,7 +54,8 @@ func (p *project) mailBoxes() []string {
 	return boxes
 }
 
-// allMail is every message the team sent, once each, from the senders' sent folders.
+// allMail is every message the team sent, once each, from the senders' sent folders. It reads all
+// of them: the digest's counts must not depend on a cap on listing an inbox (#17, D215).
 func (p *project) allMail() ([]*mail.Message, error) {
 	seen := map[string]bool{}
 	var out []*mail.Message
@@ -122,8 +123,16 @@ func (p *project) lessonsDigest(d Deps, since, now, last time.Time) (lessons.Dig
 	if err != nil {
 		return lessons.Digest{}, err
 	}
-	return lessons.Build(lessons.Inputs{Since: since, Now: now, Last: last, Turns: turns, Tasks: ts, Mail: ms, Wakes: wakes,
-		Reapplied: p.reapplied(), Lessons: ls, Decisions: ds.Decisions}), nil
+	in := p.processInputs()
+	in.Since, in.Now, in.Last, in.Turns, in.Tasks, in.Mail, in.Wakes = since, now, last, turns, ts, ms, wakes
+	in.Reapplied, in.Lessons, in.Decisions = p.reapplied(), ls, ds.Decisions
+	return lessons.Build(in), nil
+}
+
+// processInputs is what the digest's process sections go by (D215), from the config.
+func (p *project) processInputs() lessons.Inputs {
+	s := p.Config.Settings
+	return lessons.Inputs{Sections: *p.Config.Review.Sections, IdleAfter: s.IdleAfter.D, TaskStale: s.TaskStale.D, Holders: p.holders}
 }
 
 // lessonsJob is the built-in job (D203): once a period, outside [schedule] quiet hours, one
