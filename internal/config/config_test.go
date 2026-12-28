@@ -219,6 +219,18 @@ func TestKeepWorkingSettings(t *testing.T) {
 	}
 }
 
+// D218: how many of a mailbox's messages the TUI lists; 0 is all of them.
+func TestMailListCap(t *testing.T) {
+	for doc, want := range map[string]int{"": 2000, "[settings]\nmail_list_cap = 50\n": 50, "[settings]\nmail_list_cap = 0\n": 0} {
+		if got := *parse(t, doc).Settings.MailListCap; got != want {
+			t.Errorf("%q: %d, want %d", doc, got, want)
+		}
+	}
+	if _, err := Parse([]byte("[settings]\nmail_list_cap = -1\n"), personas(t)); err == nil || !strings.Contains(err.Error(), "mail_list_cap") {
+		t.Errorf("-1: %v", err)
+	}
+}
+
 // C2 (D71): [prices] per model, USD per million tokens.
 func TestPrices(t *testing.T) {
 	c, err := Parse([]byte("[prices.\"claude-opus-5-5\"]\ninput = 5\noutput = 25\ncache_write = 6.25\ncache_read = 0.5\n"), personas(t))

@@ -3,6 +3,7 @@ package ui
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -53,7 +54,11 @@ type resource struct {
 	empty       func(scope string) string // what an empty scoped view says (D115); nil = nothing
 	turns       bool                      // made of the turns alone, so empty until they are read (T-4)
 	none        string                    // what the unscoped view says when it has no rows (D167); "" = nothing
-	note        func(a *App) string       // a line above the table, whatever its rows (D213); nil or "" = none
+	noTurns     bool                      // has nothing from the turns, so new ones don't rebuild it (D218)
+	// note is a line above the table, whatever its rows (D213); nil or "" = none. It is an error's
+	// colour unless noteInfo.
+	note     func(a *App, scope string) string
+	noteInfo bool
 	// scope applies number key n (0 all, 1 human, 2-9 favourites) to the view (D87); nil = none.
 	scope func(a *App, v *tableView, n int, who string) bool
 }
@@ -71,6 +76,14 @@ type tableView struct {
 	sortBy *sortKey
 	desc   bool
 	marked map[string]bool // row keys marked with space (D84)
+
+	// Kept between refreshes and frames (D218): the filter as compiled, for the text it was
+	// compiled from, and the widest cell of each column, nil until a frame measures the rows.
+	re       *regexp.Regexp
+	reErr    error
+	reOf     string
+	exclude  bool
+	measured []int
 }
 
 func newTable(res *resource, scope, filter string) *tableView {
@@ -86,8 +99,32 @@ func compileFilter(f string) (re *regexp.Regexp, exclude bool, err error) {
 	return re, exclude, err
 }
 
+// compiled is v.filter compiled, once for as long as it stays the same (D218).
+func (v *tableView) compiled() (*regexp.Regexp, bool, error) {
+	if (v.re == nil && v.reErr == nil) || v.reOf != v.filter {
+		v.re, v.exclude, v.reErr = compileFilter(v.filter)
+		v.reOf = v.filter
+	}
+	return v.re, v.exclude, v.reErr
+}
+
+// cellWidths is the widest cell of each of the n columns. Measuring takes every cell of every row,
+// so it's done once per recompute, not per frame (D218).
+func (v *tableView) cellWidths(n int) []int {
+	if v.measured == nil {
+		v.measured = make([]int, n)
+		for _, r := range v.rows {
+			for i, c := range r.cells {
+				v.measured[i] = max(v.measured[i], ansi.StringWidth(c))
+			}
+		}
+	}
+	return v.measured
+}
+
 // recompute rebuilds the rows and puts the cursor back on the same key if it is still there.
 func (v *tableView) recompute(a *App) {
+	v.measured = nil
 	atEnd := len(v.rows) == 0 || v.cursor >= len(v.rows)-1
 	all := v.res.rows(a, v.scope)
 	for i, r := range all {
@@ -99,7 +136,7 @@ func (v *tableView) recompute(a *App) {
 	}
 	v.rows = all
 	if v.filter != "" {
-		if re, exclude, err := compileFilter(v.filter); err == nil {
+		if re, exclude, err := v.compiled(); err == nil {
 			v.rows = nil
 			for _, r := range all {
 				if re.MatchString(strings.Join(r.cells, " ")) != exclude {
@@ -325,8 +362,12 @@ func (v *tableView) body(a *App, w, h int) []string {
 	}
 	var top []string
 	if v.res.note != nil && h > 1 {
-		if n := v.res.note(a); n != "" {
-			top = []string{flashErr.Render(fit(" "+n, w))}
+		if n := v.res.note(a, v.scope); n != "" {
+			st := flashErr
+			if v.res.noteInfo {
+				st = labelStyle
+			}
+			top = []string{st.Render(fit(" "+n, w))}
 			h--
 		}
 	}
@@ -341,16 +382,9 @@ func (v *tableView) body(a *App, w, h int) []string {
 		cols[v.sortBy.col] += arrow
 	}
 	n := len(cols)
-	widths := make([]int, n)
+	widths := slices.Clone(v.cellWidths(n)) // cut below to fit w
 	for i, c := range cols {
-		widths[i] = ansi.StringWidth(c)
-	}
-	for _, r := range v.rows {
-		for i, c := range r.cells {
-			if cw := ansi.StringWidth(c); cw > widths[i] {
-				widths[i] = cw
-			}
-		}
+		widths[i] = max(widths[i], ansi.StringWidth(c))
 	}
 	const gap = 2
 	drop := make([]bool, n)
@@ -459,6 +493,45 @@ var agentsRes, tasksRes, mailRes, threadsRes, logRes *resource
 func byCell(i int) func(x, y row) bool {
 	return func(x, y row) bool { return x.cells[i] < y.cells[i] }
 }
+
+// olderMail is how much mail the snapshot leaves out of box, or of every mailbox with "".
+func (a *App) olderMail(box string) OlderMail {
+	if box != "" {
+		return a.snap.MailOlder[box]
+	}
+	var all OlderMail
+	for _, o := range a.snap.MailOlder {
+		all.N += o.N
+		all.Unread += o.Unread
+	}
+	return all
+}
+
+// olderNote says what a view made of mail doesn't show (D218).
+func olderNote(a *App, box string) string {
+	o := a.olderMail(box)
+	if o.N == 0 {
+		return ""
+	}
+	s := fmt.Sprintf("%d older messages not listed", o.N)
+	if o.N == 1 {
+		s = "1 older message not listed"
+	}
+	if o.Unread > 0 {
+		s += fmt.Sprintf(" (%d unread)", o.Unread)
+	}
+	return s + "; o lists more"
+}
+
+// olderBinding is o in the views made of mail; it works on an empty table too.
+var olderBinding = binding{hint{"o", "Older"}, func(a *App, v *tableView, _ row) tea.Cmd {
+	if a.olderMail(v.scope).N == 0 {
+		a.setFlash("no older mail", false)
+		return nil
+	}
+	box := v.scope
+	return act("listing older mail", func() error { return a.b.OlderMail(box) })
+}}
 
 // uniqueMail is every message once (a message delivered to several mailboxes is one message),
 // oldest first (D42, D43).
@@ -725,6 +798,7 @@ func init() {
 	}
 	mailRes = &resource{
 		name: "Mail", crumb: "mail",
+		noTurns: true, note: olderNote, noteInfo: true, noRow: map[string]bool{"o": true},
 		cols: []string{"MAILBOX", "FROM", "SUBJECT", "KIND", "TASK", "FLAGS", "AGE"},
 		wide: 2,
 		scope: func(a *App, v *tableView, _ int, who string) bool {
@@ -794,6 +868,7 @@ func init() {
 				a.ask("Delete "+r.key+"?", func() error { return a.b.Delete(m.Box, m.ID) }, "deleted "+r.key)
 				return nil
 			}},
+			olderBinding,
 		},
 		sorts: []sortKey{
 			{"M", "mailbox", 0, byCell(0)},
@@ -803,15 +878,18 @@ func init() {
 	}
 	threadsRes = &resource{
 		name: "Threads", crumb: "threads",
+		noTurns: true, note: olderNote, noteInfo: true, noRow: map[string]bool{"o": true},
 		cols: []string{"SUBJECT", "PARTICIPANTS", "MSGS", "LAST", "AGE"},
 		wide: 0,
 		rows: threadRows,
 		bindings: []binding{
 			{hint{"enter", "Thread"}, func(a *App, _ *tableView, r row) tea.Cmd { return a.push(newThread("", r.key)) }},
+			olderBinding,
 		},
 	}
 	logRes = &resource{
 		name: "Log", crumb: "log",
+		noTurns: true, note: olderNote, noteInfo: true, noRow: map[string]bool{"o": true},
 		cols: []string{"TIME", "FROM", "TO", "SUBJECT", "KIND"},
 		wide: 3,
 		tail: true,
@@ -824,6 +902,7 @@ func init() {
 			{hint{"t", "Thread"}, func(a *App, _ *tableView, r row) tea.Cmd {
 				return a.push(newThread("", r.data.(MailRow).ID))
 			}},
+			olderBinding,
 		},
 	}
 }

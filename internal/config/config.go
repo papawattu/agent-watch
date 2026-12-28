@@ -42,6 +42,10 @@ type Settings struct {
 	NudgeSkip  *[]string `toml:"nudge_skip"`
 	NudgeDelay Duration  `toml:"nudge_delay"`
 
+	// MailListCap is how many of a mailbox's messages the TUI lists, the newest; older ones it only
+	// counts, until asked for more. nil = 2000; 0 = all (D218).
+	MailListCap *int `toml:"mail_list_cap"`
+
 	PlansExclude []string `toml:"plans_exclude"` // globs (relative to the project root) the plan views skip
 
 	DailyBudget float64  `toml:"daily_budget"` // USD per day; the human is mailed once a day past it; 0 = off (D77)
@@ -299,6 +303,9 @@ func Parse(data []byte, personas map[string]*persona.Persona) (*Config, error) {
 	}
 	if m := f.Settings.MaxReminders; m != nil && *m < 0 {
 		return nil, fmt.Errorf("settings: max_reminders must be >= 0, got %d", *m)
+	}
+	if n := f.Settings.MailListCap; n != nil && *n < 0 {
+		return nil, fmt.Errorf("settings: mail_list_cap must be >= 0 (0 lists all mail), got %d", *n)
 	}
 	if err := checkNudgeSkip(f.Settings.NudgeSkip); err != nil { // D204
 		return nil, err
@@ -600,6 +607,10 @@ func applyDefaults(s *Settings) {
 	if s.MaxReminders == nil {
 		two := 2
 		s.MaxReminders = &two
+	}
+	if s.MailListCap == nil {
+		n := 2000
+		s.MailListCap = &n
 	}
 	if s.ContextHandoff == nil {
 		pct := 80

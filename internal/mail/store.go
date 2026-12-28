@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -251,19 +252,42 @@ func (s *Store) deliver(box, dir, name string, raw []byte) error {
 	return os.Rename(tmp, filepath.Join(s.Root, box, dir, name))
 }
 
-// List returns the inbox (new + cur) of box, oldest first.
+// List returns the inbox (new + cur) of box, oldest first. Which are unread is in the file names,
+// so unreadOnly reads only those (D218).
 func (s *Store) List(box string, unreadOnly bool) ([]Entry, error) {
-	es, err := s.scan(box, "new", "cur")
-	if err != nil || !unreadOnly {
-		return es, err
+	fs, err := s.files(box, "new", "cur")
+	if err != nil {
+		return nil, err
 	}
-	out := es[:0]
-	for _, e := range es {
-		if !e.Seen {
-			out = append(out, e)
+	if unreadOnly {
+		fs = slices.DeleteFunc(fs, func(f file) bool { return f.has('S') })
+	}
+	return s.entries(box, fs)
+}
+
+// Older is the part of an inbox that Recent left out.
+type Older struct{ N, Unread int }
+
+// Recent is List for the newest limit messages, and how many older ones there are: those aren't
+// read, only counted from their file names (D218). limit 0 is all of them.
+func (s *Store) Recent(box string, limit int) ([]Entry, Older, error) {
+	fs, err := s.files(box, "new", "cur")
+	if err != nil {
+		return nil, Older{}, err
+	}
+	var older Older
+	if limit > 0 && len(fs) > limit {
+		slices.SortStableFunc(fs, func(a, b file) int { return a.sentAt.Compare(b.sentAt) })
+		older.N = len(fs) - limit
+		for _, f := range fs[:older.N] {
+			if !f.has('S') {
+				older.Unread++
+			}
 		}
+		fs = fs[older.N:]
 	}
-	return out, nil
+	es, err := s.entries(box, fs)
+	return es, older, err
 }
 
 // parsedCache holds every message parsed so far, by mailbox and file name without its flags.
@@ -293,30 +317,22 @@ func (s *Store) parsed(box, name, p string) (*Message, error) {
 	return m, nil
 }
 
-// parseAll is parsed for each file of dir, in order. The files are read several at a time: the
-// first scan of a big mailbox reads thousands, and the TUI's first view waits for it (T-4).
-func (s *Store) parseAll(box, dir string, ents []os.DirEntry) ([]*Message, []error) {
-	ms, errs := make([]*Message, len(ents)), make([]error, len(ents))
-	var next atomic.Int64
-	var wg sync.WaitGroup
-	for range min(len(ents), 16) {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for i := int(next.Add(1)) - 1; i < len(ents); i = int(next.Add(1)) - 1 {
-				ms[i], errs[i] = s.parsed(box, ents[i].Name(), filepath.Join(dir, ents[i].Name()))
-			}
-		}()
-	}
-	wg.Wait()
-	return ms, errs
+// file is a message's file: what a directory listing tells of it without reading it.
+type file struct {
+	dir, name string
+	flags     string
+	sentAt    time.Time // from the name; zero when it has none
 }
 
-func (s *Store) scan(box string, dirs ...string) ([]Entry, error) {
+func (f file) path() string       { return filepath.Join(f.dir, f.name) }
+func (f file) has(flag byte) bool { return strings.IndexByte(f.flags, flag) >= 0 }
+
+// files lists the message files in box's dirs.
+func (s *Store) files(box string, dirs ...string) ([]file, error) {
 	if err := validBox(box); err != nil {
 		return nil, err
 	}
-	var out []Entry
+	var out []file
 	for _, d := range dirs {
 		dir := filepath.Join(s.Root, box, d)
 		ents, err := os.ReadDir(dir)
@@ -326,23 +342,45 @@ func (s *Store) scan(box string, dirs ...string) ([]Entry, error) {
 		if err != nil {
 			return nil, err
 		}
-		ms, errs := s.parseAll(box, dir, ents)
-		for i, de := range ents {
-			if errs[i] != nil {
-				return nil, errs[i]
-			}
-			m, p := ms[i], filepath.Join(dir, de.Name())
-			flags := ""
-			if _, f, ok := strings.Cut(de.Name(), ":2,"); ok {
-				flags = f
-			}
-			sentAt, _ := fileTime(de.Name())
-			out = append(out, Entry{Message: m, path: p, sentAt: sentAt,
-				Seen:    strings.Contains(flags, "S"),
-				Replied: strings.Contains(flags, "R"),
-				Flagged: strings.Contains(flags, "F"),
-			})
+		out = slices.Grow(out, len(ents))
+		for _, e := range ents {
+			_, flags, _ := strings.Cut(e.Name(), ":2,")
+			sentAt, _ := fileTime(e.Name())
+			out = append(out, file{dir: dir, name: e.Name(), flags: flags, sentAt: sentAt})
 		}
+	}
+	return out, nil
+}
+
+// parseAll is parsed for each file, in order. The files are read several at a time: the first
+// scan of a big mailbox reads thousands, and the TUI's first view waits for it (T-4).
+func (s *Store) parseAll(box string, fs []file) ([]*Message, []error) {
+	ms, errs := make([]*Message, len(fs)), make([]error, len(fs))
+	var next atomic.Int64
+	var wg sync.WaitGroup
+	for range min(len(fs), 16) {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for i := int(next.Add(1)) - 1; i < len(fs); i = int(next.Add(1)) - 1 {
+				ms[i], errs[i] = s.parsed(box, fs[i].name, fs[i].path())
+			}
+		}()
+	}
+	wg.Wait()
+	return ms, errs
+}
+
+// entries reads the messages in fs, oldest first.
+func (s *Store) entries(box string, fs []file) ([]Entry, error) {
+	var out []Entry
+	ms, errs := s.parseAll(box, fs)
+	for i, f := range fs {
+		if errs[i] != nil {
+			return nil, errs[i]
+		}
+		out = append(out, Entry{Message: ms[i], path: f.path(), sentAt: f.sentAt,
+			Seen: f.has('S'), Replied: f.has('R'), Flagged: f.has('F')})
 	}
 	sort.SliceStable(out, func(i, j int) bool {
 		if !out[i].sentAt.Equal(out[j].sentAt) {
@@ -351,6 +389,14 @@ func (s *Store) scan(box string, dirs ...string) ([]Entry, error) {
 		return out[i].Message.ID < out[j].Message.ID
 	})
 	return out, nil
+}
+
+func (s *Store) scan(box string, dirs ...string) ([]Entry, error) {
+	fs, err := s.files(box, dirs...)
+	if err != nil {
+		return nil, err
+	}
+	return s.entries(box, fs)
 }
 
 // Sent returns what box sent, oldest first. Every message is in its sender's sent folder once,

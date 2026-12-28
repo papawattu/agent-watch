@@ -53,6 +53,8 @@ type tuiBackend struct {
 	// The other projects on this machine, re-checked at most every doctorEvery (D134).
 	projects   []ui.ProjectRow
 	projectsAt time.Time
+	// How many times more mail was asked for, by mailbox, or "" for every one (D218).
+	moreMail map[string]int
 }
 
 // turnReader is one project's usage.Reader with a lock of its own: a first read takes many
@@ -83,6 +85,7 @@ func (b *tuiBackend) use(p *project) {
 	b.usage = &turnReader{}
 	b.loops, b.loopsErr, b.loopsAt = nil, "", time.Time{}
 	b.cfgErr, b.problems, b.problemsAt, b.projectsAt = "", nil, time.Time{}, time.Time{}
+	b.moreMail = map[string]int{}
 	b.cfgMod = b.configMod()
 	b.d.remember(p.Home)
 }
@@ -134,6 +137,20 @@ func (b *tuiBackend) boxes() []string {
 	return bs
 }
 
+// mailLimit is how many of box's messages Load lists: [settings] mail_list_cap, and as many again
+// for each time OlderMail asked for more; 0 = all (D218).
+func (b *tuiBackend) mailLimit(box string) int {
+	return *b.p.Config.Settings.MailListCap * (1 + b.moreMail[box] + b.moreMail[""])
+}
+
+// OlderMail makes the next Load list more of box's mail, or of every mailbox's with "" (D218).
+func (b *tuiBackend) OlderMail(box string) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.moreMail[box]++
+	return nil
+}
+
 // Turns reads the team's transcripts (T-4). It holds b.mu only to see whose: Load needs it.
 func (b *tuiBackend) Turns() ([]usage.Turn, error) {
 	b.mu.Lock()
@@ -171,6 +188,7 @@ func (b *tuiBackend) Load() (ui.Snapshot, error) {
 	now := b.d.Now()
 	boxes := b.boxes()
 	entries := make([][]mail.Entry, len(boxes))
+	olders := make([]mail.Older, len(boxes))
 	boxErrs := make([]error, len(boxes))
 	var tasks []*task.Task
 	var sts []agent.Status
@@ -193,7 +211,8 @@ func (b *tuiBackend) Load() (ui.Snapshot, error) {
 		func() { sts, statusErr = p.Manager.Status() },
 	}
 	for i, box := range boxes {
-		reads = append(reads, func() { entries[i], boxErrs[i] = p.Store.List(box, false) })
+		limit := b.mailLimit(box)
+		reads = append(reads, func() { entries[i], olders[i], boxErrs[i] = p.Store.Recent(box, limit) })
 	}
 	parallel(reads...)
 	if tasksErr != nil {
@@ -253,9 +272,15 @@ func (b *tuiBackend) Load() (ui.Snapshot, error) {
 		}
 		s.Agents = append(s.Agents, r)
 	}
+	unread := map[string]int{}
+	s.MailOlder = map[string]ui.OlderMail{}
 	for i, box := range boxes {
 		if boxErrs[i] != nil {
 			return s, boxErrs[i]
+		}
+		if o := olders[i]; o.N > 0 {
+			s.MailOlder[box] = ui.OlderMail{N: o.N, Unread: o.Unread}
+			unread[box] = o.Unread
 		}
 		for _, e := range entries[i] {
 			m := e.Message
@@ -266,13 +291,12 @@ func (b *tuiBackend) Load() (ui.Snapshot, error) {
 			s.Mail = append(s.Mail, ui.MailRow{Box: box, ID: m.ID, Root: root, From: m.From, To: m.To, Subject: m.Subject,
 				Kind: m.Kind, Task: m.Task, Date: m.Date, Seen: e.Seen, Flagged: e.Flagged})
 			if !e.Seen {
-				for i := range s.Agents {
-					if s.Agents[i].Name == box {
-						s.Agents[i].Unread++
-					}
-				}
+				unread[box]++
 			}
 		}
+	}
+	for i := range s.Agents {
+		s.Agents[i].Unread = unread[s.Agents[i].Name]
 	}
 	for i := range s.Agents { // D108: a remote agent's status comes from its Loops
 		if a := &s.Agents[i]; a.State == string(agent.Remote) {
