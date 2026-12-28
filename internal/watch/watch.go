@@ -1259,19 +1259,7 @@ func (w *Watcher) contextPct(name string, as *agentState) int {
 	if w.ContextWindow == nil || w.turnsErr != nil {
 		return -1
 	}
-	window := w.ContextWindow(name)
-	if window <= 0 {
-		return -1
-	}
-	for i := len(w.turns) - 1; i >= 0; i-- {
-		if t := w.turns[i]; t.Agent == name {
-			if t.Time.Before(as.KickedAt) { // the last session's
-				return -1
-			}
-			return int(t.Tokens() * 100 / window)
-		}
-	}
-	return -1
+	return usage.ContextPct(w.turns, name, as.KickedAt, w.ContextWindow(name))
 }
 
 // switchHandoff asks an idle agent with a pending harness switch for a hand-off (D136). The

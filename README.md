@@ -71,7 +71,9 @@ aw usage             # tokens, cost, tool calls and errors per agent (--by model
                      #   (… until the transcripts are read),
                      #   ACTIVITY on :agents from about 100 columns: tokens/min over [ui] activity_window (15m, 1h, 6h,
                      #   24h), red from burn_alert; a full bar is the team's peak, or burn_alert with
-                     #   activity_scale = "burn"; B sorts by the rate now,
+                     #   activity_scale = "burn"; B sorts by the rate now. From 120 columns a panel on the right has it
+                     #   instead: tokens/min over 10 minutes, and how full each context is, with ! from context_handoff
+                     #   (a remote agent: its Loop's phase and tokens). [ui] activity = auto|column|panel|off,
                      #   today's total on the bottom line, :usage (1-4 period, m by model, w by wake, enter
                       #   for turns). What it has read is kept in .aw/state/usage-offsets.json, so the next
                       #   aw tui reads only what is new (a cache: safe to delete). Claude cost needs [prices."<model>"] input/output/cache_write/cache_read

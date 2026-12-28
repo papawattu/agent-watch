@@ -168,7 +168,7 @@ func cells(s string) (n int) {
 
 // A5 (D222): the column on :agents. The burning note stays, so ascii shows the burn too.
 func TestActivityColumn(t *testing.T) {
-	h := newOpts(t, activityFixture(), 200, 20, Options{ActivityBurn: true})
+	h := newOpts(t, activityFixture(), 200, 20, Options{Activity: "column", ActivityBurn: true})
 	h.has("ACTIVITY 1h", "busy (burning)")
 	b, r := agentLine(t, h, "builder-1"), agentLine(t, h, "reviewer")
 	if cells(b) != 40 || !strings.Contains(b, "▁█") || strings.Contains(r, "█") || !strings.Contains(r, "▅▅▅▁") {
@@ -196,19 +196,19 @@ func TestActivityColumn(t *testing.T) {
 	}
 
 	// peak: the team's highest rate is the full bar, so agents compare.
-	h = newOpts(t, activityFixture(), 200, 20, Options{ActivityWindow: 15 * time.Minute})
+	h = newOpts(t, activityFixture(), 200, 20, Options{Activity: "column", ActivityWindow: 15 * time.Minute})
 	h.has("ACTIVITY 15m")
 	if b := agentLine(t, h, "builder-1"); cells(b) != 15 || !strings.Contains(b, "▁▁▁▁▁██████████") {
 		t.Errorf("peak scale: %s", b)
 	}
-	h = newOpts(t, activityFixture(), 200, 20, Options{})
+	h = newOpts(t, activityFixture(), 200, 20, Options{Activity: "column"})
 	if r := agentLine(t, h, "reviewer"); !strings.Contains(r, "▃▃▃▁") {
 		t.Errorf("a quarter of the team's peak: %s", r)
 	}
 	// burn without a burn_alert has nothing to scale to: the peak it is.
 	f := activityFixture()
 	f.snap.BurnAlert = 0
-	h = newOpts(t, f, 200, 20, Options{ActivityBurn: true})
+	h = newOpts(t, f, 200, 20, Options{Activity: "column", ActivityBurn: true})
 	h.lacks("burning")
 	if r := agentLine(t, h, "reviewer"); !strings.Contains(r, "▃▃▃▁") {
 		t.Errorf("burn scale with no burn_alert: %s", r)
@@ -219,7 +219,7 @@ func TestActivityColumn(t *testing.T) {
 func TestActivityWidths(t *testing.T) {
 	seen := map[int]bool{}
 	for w := 60; w <= 220; w++ {
-		h := newOpts(t, activityFixture(), w, 20, Options{})
+		h := newOpts(t, activityFixture(), w, 20, Options{Activity: "column"})
 		n := cells(agentLine(t, h, "│>"))
 		seen[n] = true
 		if n != 0 && (n < 20 || n > 40) {
@@ -238,7 +238,7 @@ func TestActivityWidths(t *testing.T) {
 		t.Errorf("cells seen: %v", seen)
 	}
 	// What was dropped for the meter comes back when the meter goes as well.
-	newOpts(t, activityFixture(), 134, 20, Options{}).has("TOKENS", "COST")
+	newOpts(t, activityFixture(), 134, 20, Options{Activity: "column"}).has("TOKENS", "COST")
 }
 
 // teamOfFour is a team like the one that builds aw: long names, one runtime, every column in use.
@@ -283,7 +283,7 @@ func TestActivityNarrow(t *testing.T) {
 		{80, 0, "NAME STATE STATUS TASK MODEL UNREAD TOKENS COST"},
 		{80, alert, "NAME STATE STATUS TASK MODEL UNREAD COST"},
 	} {
-		h := newOpts(t, teamOfFour(c.alert), c.w, 20, Options{})
+		h := newOpts(t, teamOfFour(c.alert), c.w, 20, Options{Activity: "column"})
 		if got := agentsHeader(t, h); got != c.cols {
 			t.Errorf("width %d, burn_alert %d:\n got %s\nwant %s", c.w, c.alert, got, c.cols)
 		}
@@ -301,7 +301,7 @@ func TestActivityNarrow(t *testing.T) {
 	// The order, one column at a time as the terminal narrows. One that fits again may come back.
 	var order []string
 	for w := 220; w >= 60; w-- {
-		got := " " + agentsHeader(t, newOpts(t, teamOfFour(0), w, 20, Options{})) + " "
+		got := " " + agentsHeader(t, newOpts(t, teamOfFour(0), w, 20, Options{Activity: "column"})) + " "
 		for _, c := range []string{"AGE", "RESTARTS", "COST", "RUNTIME", "ACTIVE", "PERSONA", "ACTIVITY", "TOKENS"} {
 			if !strings.Contains(got, " "+c+" ") && !slices.Contains(order, c) {
 				order = append(order, c)
@@ -318,7 +318,7 @@ func TestActivityNarrow(t *testing.T) {
 func TestActivityNarrowSorted(t *testing.T) {
 	seen := map[bool]bool{}
 	for w := 60; w <= 160; w++ {
-		h := newOpts(t, teamOfFour(1000), w, 20, Options{})
+		h := newOpts(t, teamOfFour(1000), w, 20, Options{Activity: "column"})
 		h.keys("B")
 		h.keys("B")
 		n, shown := cells(agentLine(t, h, "│>")), strings.Contains(h.view(), "ACTIVITY")
@@ -334,14 +334,14 @@ func TestActivityNarrowSorted(t *testing.T) {
 		t.Errorf("shown: %v", seen)
 	}
 	// Sorted, the meter outlasts TOKENS, as any sorted column does.
-	s := newOpts(t, teamOfFour(0), 90, 20, Options{})
+	s := newOpts(t, teamOfFour(0), 90, 20, Options{Activity: "column"})
 	s.lacks("ACTIVITY")
 	s.keys("B")
 	if got := agentsHeader(t, s); !strings.Contains(got, "ACTIVITY") || strings.Contains(got, "TOKENS") {
 		t.Errorf("90 columns, sorted by B: %s", got)
 	}
 	// What was dropped to keep the meter is back once the meter is gone.
-	h := newOpts(t, teamOfFour(0), 80, 20, Options{})
+	h := newOpts(t, teamOfFour(0), 80, 20, Options{Activity: "column"})
 	h.keys("B")
 	if got := agentsHeader(t, h); !strings.Contains(got, "TOKENS") || strings.Contains(got, "ACTIVITY") {
 		t.Errorf("80 columns, sorted by B: %s", got)
@@ -352,7 +352,7 @@ func TestActivityNarrowSorted(t *testing.T) {
 func TestSortByRate(t *testing.T) {
 	f := activityFixture()
 	f.snap.Turns = append(f.snap.Turns, turn("reviewer", 2*time.Hour, 9_000_000), turn("builder-2", 9*time.Minute, 30_000))
-	h := newOpts(t, f, 200, 20, Options{})
+	h := newOpts(t, f, 200, 20, Options{Activity: "column"})
 	h.keys("B")
 	if got := h.rowKeys(); got != "reviewer,builder-1,builder-2" {
 		t.Errorf("B: %s", got)
@@ -368,7 +368,7 @@ func TestSortByRate(t *testing.T) {
 func TestActivityUnknown(t *testing.T) {
 	f := activityFixture()
 	f.snap.Agents = append(f.snap.Agents, AgentRow{Name: "far", State: "remote"})
-	h := newOpts(t, f, 200, 20, Options{})
+	h := newOpts(t, f, 200, 20, Options{Activity: "column"})
 	if l := agentLine(t, h, "far"); cells(l) != 0 {
 		t.Errorf("remote: %s", l)
 	}
@@ -381,7 +381,7 @@ func TestActivityUnknown(t *testing.T) {
 
 // A9 (Q1): no pulse. Refreshes within a minute draw the same meters.
 func TestActivityHoldsStill(t *testing.T) {
-	h := newOpts(t, activityFixture(), 200, 20, Options{ActivityBurn: true})
+	h := newOpts(t, activityFixture(), 200, 20, Options{Activity: "column", ActivityBurn: true})
 	defer SetColorProfile(termenv.TrueColor)()
 	meter := func() string {
 		l := agentLine(t, h, "builder-1")

@@ -206,3 +206,27 @@ func TestSumAndPeriods(t *testing.T) {
 		t.Errorf("Human: %s", got)
 	}
 }
+
+// D131, D224: the last turn of this session, with every token it moved, in whole percent.
+func TestContextPct(t *testing.T) {
+	at := time.Date(2026, 12, 28, 9, 0, 0, 0, time.UTC)
+	turns := []Turn{
+		{Agent: "a", Time: at, In: 90_000},
+		{Agent: "a", Time: at.Add(time.Minute), In: 1000, Out: 500, CacheWrite: 2000, CacheRead: 46_499},
+		{Agent: "b", Time: at.Add(2 * time.Minute), In: 120_000},
+	}
+	for _, c := range []struct {
+		agent  string
+		since  time.Time
+		window int64
+		want   int
+	}{
+		{"a", at, 100_000, 49}, {"a", at.Add(time.Minute), 100_000, 49}, {"b", at, 100_000, 120},
+		{"a", at.Add(90 * time.Second), 100_000, -1}, // nothing yet in this session
+		{"c", at, 100_000, -1}, {"a", at, 0, -1},
+	} {
+		if got := ContextPct(turns, c.agent, c.since, c.window); got != c.want {
+			t.Errorf("%s since %s of %d: %d%%, want %d%%", c.agent, c.since.Format("15:04:05"), c.window, got, c.want)
+		}
+	}
+}

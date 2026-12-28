@@ -422,6 +422,24 @@ func Rate(turns []Turn, now time.Time) float64 {
 	return float64(n) / RateWindow.Minutes()
 }
 
+// ContextPct is how full an agent's context was at its last turn since a time, the start of its
+// session, in percent of window tokens; -1 when unknown (D131). The watcher's hand-offs and the TUI's
+// panel both go by it.
+func ContextPct(turns []Turn, agent string, since time.Time, window int64) int {
+	if window <= 0 {
+		return -1
+	}
+	for i := len(turns) - 1; i >= 0; i-- {
+		if t := turns[i]; t.Agent == agent {
+			if t.Time.Before(since) { // the last session's
+				return -1
+			}
+			return int(t.Tokens() * 100 / window)
+		}
+	}
+	return -1
+}
+
 // Periods are the named periods, shortest first (D73).
 var Periods = []string{"hour", "today", "7d", "all"}
 

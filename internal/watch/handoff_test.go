@@ -1,6 +1,7 @@
 package watch
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -58,6 +59,7 @@ func (fx *fixture) writeNotes(agent, text string) {
 // session's first line points at the hand-off.
 func TestContextHandoff(t *testing.T) {
 	fx, turns := handoffFixture(t)
+	started := fx.clk.Now().Add(-time.Minute)
 	fx.writeNotes("architect", "old notes\n")
 	fx.clk.Add(time.Minute)
 	fx.turn(turns, "architect", 1_000, 78_000) // 79.5%
@@ -77,6 +79,11 @@ func TestContextHandoff(t *testing.T) {
 	if !strings.Contains(line, "84% full") || !strings.Contains(line, fx.notesPath("architect")) || !strings.Contains(line, "hand-off") ||
 		len(line) > maxLine || r.Handoff["architect"] != "asked 84%" {
 		t.Fatalf("request %q (%d chars), report %+v", line, len(line), r.Handoff)
+	}
+	// D224: the TUI's panel says the same. It goes by the session's start, a little before the
+	// watcher first saw it.
+	if pct := usage.ContextPct(*turns, "architect", started, 100_000); r.Handoff["architect"] != fmt.Sprintf("asked %d%%", pct) {
+		t.Fatalf("the panel would say %d%%, the watcher %s", pct, r.Handoff["architect"])
 	}
 	ws := fx.wakes()
 	if last := ws[len(ws)-1]; last.Kind != "handoff" {
