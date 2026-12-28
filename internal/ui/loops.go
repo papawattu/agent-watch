@@ -116,6 +116,9 @@ func (a *App) approvalLine() string {
 	return attnStyle.Render(fmt.Sprintf(" APPROVE: %d Loops, oldest %s (:loops, a) ", len(ls), ls[0].Name)) + " "
 }
 
+// loadingLoops is shown instead of saying that there are none, until the first list answers (D228).
+const loadingLoops = "loading Loops…"
+
 // loopLine is the footer's coxswain part (D100): "" when coxswain is off.
 func (a *App) loopLine() string {
 	switch {
@@ -123,6 +126,8 @@ func (a *App) loopLine() string {
 		return ""
 	case a.snap.LoopsErr != "":
 		return "coxswain: unreachable"
+	case a.snap.LoopsLoading:
+		return "Loops: loading…"
 	}
 	awaiting := 0
 	for _, l := range a.snap.Loops {

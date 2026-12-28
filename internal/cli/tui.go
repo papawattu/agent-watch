@@ -52,13 +52,10 @@ type tuiBackend struct {
 
 // projectCaches is what the TUI keeps of one project between loads.
 type projectCaches struct {
-	plans *plan.Scanner // its mtime cache spans refreshes (D64)
-	usage *turnReader   // transcripts are read incrementally (D72)
-	// Loops are listed at most once per [coxswain] poll (D98).
-	loops    []coxswain.Loop
-	loopsErr string
-	loopsAt  time.Time
-	cfgMod   time.Time // aw.toml's mtime when the project was loaded (D114)
+	plans  *plan.Scanner // its mtime cache spans refreshes (D64)
+	usage  *turnReader   // transcripts are read incrementally (D72)
+	loops  loopCache     // listed at most once per [coxswain] poll (D98)
+	cfgMod time.Time     // aw.toml's mtime when the project was loaded (D114)
 	// The doctor's findings, re-checked at most every doctorEvery (D132).
 	problems   []string
 	problemsAt time.Time
@@ -161,7 +158,7 @@ func (b *tuiBackend) reload() {
 	}
 	b.p, b.cfgErr = p, ""
 	b.plans.Exclude = p.Config.Settings.PlansExclude
-	b.loops, b.loopsErr, b.loopsAt = nil, "", time.Time{}
+	b.loops.expire()
 }
 
 // boxes are the mailboxes the TUI lists: every agent's and the human's.
@@ -217,8 +214,9 @@ func parallel(fs ...func()) {
 }
 
 // Load reads everything but the turns. The slow reads don't depend on each other (mail and task
-// files, plans, kubectl, /proc, the other projects), so they run at once and the first view
-// waits for the slowest instead of their sum (T-4). Each goroutine writes only its own fields.
+// files, plans, /proc, the other projects), so they run at once and the first view waits for the
+// slowest instead of their sum (T-4). It only starts kubectl: the Loops are the last ones listed
+// (D228). Each goroutine writes only its own fields.
 func (b *tuiBackend) Load() (ui.Snapshot, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -237,10 +235,13 @@ func (b *tuiBackend) Load() (ui.Snapshot, error) {
 	var tasks []*task.Task
 	var sts []agent.Status
 	var tasksErr, plansErr, endpointsErr, statusErr error
+	cx, coxErr := b.d.cox(p)
+	if coxErr == nil {
+		b.loops.refresh(cx, p.Config.Coxswain, b.d.Now)
+	}
 	reads := []func(){
 		func() { tasks, tasksErr = p.Tasks.List() },
 		func() { s.Plans, plansErr = b.plans.Scan() },
-		func() { b.loadLoops(&s) },
 		func() {
 			if b.problemsAt.IsZero() || now.Sub(b.problemsAt) >= doctorEvery {
 				b.problems, b.problemsAt = p.problems(b.d), now
@@ -259,6 +260,10 @@ func (b *tuiBackend) Load() (ui.Snapshot, error) {
 		reads = append(reads, func() { entries[i], olders[i], boxErrs[i] = p.Store.Recent(box, limit) })
 	}
 	parallel(reads...)
+	if coxErr == nil { // after the other reads: a quick list is in already
+		s.Coxswain = p.Config.Coxswain.Context
+		b.loops.fill(&s)
+	}
 	if tasksErr != nil {
 		return s, tasksErr
 	}
@@ -354,7 +359,10 @@ func (b *tuiBackend) Load() (ui.Snapshot, error) {
 			if o, _ := p.Manager.HarnessOverride(a.Name); o != nil { // D137
 				a.Runtime = "coxswain (switched)"
 			}
-			if s.Coxswain != "" && s.LoopsErr == "" {
+			switch {
+			case s.LoopsLoading:
+				a.Status = "…"
+			case s.Coxswain != "" && s.LoopsErr == "":
 				a.Status = coxswain.AgentStatus(s.Loops, a.Name, owns(s.Tasks, a.Name))
 			}
 		}
@@ -839,26 +847,6 @@ func (b *tuiBackend) Loop(ns, name string, args ...string) (string, error) {
 	}
 	out, err := cx.Cox(ns, append([]string{args[0], name}, args[1:]...)...)
 	return string(out), err
-}
-
-// loadLoops fills the snapshot's coxswain fields, listing again only after the poll interval.
-func (b *tuiBackend) loadLoops(s *ui.Snapshot) {
-	x := b.p.Config.Coxswain
-	cx, err := b.d.cox(b.p)
-	if err != nil {
-		return
-	}
-	s.Coxswain = x.Context
-	if now := b.d.Now(); b.loopsAt.IsZero() || now.Sub(b.loopsAt) >= x.Poll.D {
-		ls, err := cx.List()
-		b.loopsAt = b.d.Now() // when it answered: a list that timed out isn't retried at once (D213)
-		if err != nil {
-			b.loopsErr = err.Error()
-		} else {
-			b.loops, b.loopsErr = ls, ""
-		}
-	}
-	s.Loops, s.LoopsErr = b.loops, b.loopsErr
 }
 
 // endpointRows groups the running agents by endpoint (D152), with who is busy and whose nudge

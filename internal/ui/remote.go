@@ -70,6 +70,8 @@ func remoteHeader(a *App, agent string) (lines []string, l coxswain.Loop, ok boo
 		lines = append(lines, "", "coxswain isn't configured for this project ([coxswain] in aw.toml)")
 	case a.snap.LoopsErr != "":
 		lines = append(lines, "", "coxswain unreachable: "+a.snap.LoopsErr)
+	case a.snap.LoopsLoading:
+		lines = append(lines, "", loadingLoops)
 	}
 	l, ok = agentLoop(a.snap.Loops, agent)
 	if ok {
@@ -126,7 +128,7 @@ func remoteHeader(a *App, agent string) (lines []string, l coxswain.Loop, ok boo
 			mine = append(mine, t)
 		}
 	}
-	if !ok {
+	if !ok && !a.snap.LoopsLoading {
 		lines = append(lines, "", noLoop(agent, mine))
 	}
 	if len(mine) > 0 {
@@ -201,6 +203,10 @@ func (v *textView) remoteKey(a *App, key string) (tea.Cmd, bool) {
 		return nil, false
 	}
 	l, ok := agentLoop(a.snap.Loops, v.remote)
+	if a.snap.LoopsLoading {
+		a.flashError("the Loops are still loading")
+		return nil, true
+	}
 	if !ok {
 		a.flashError(fmt.Sprintf("%s has no Loop", v.remote))
 		return nil, true

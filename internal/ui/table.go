@@ -546,6 +546,8 @@ func (v *tableView) emptyText(a *App) string {
 		return "loading…"
 	case v.res.turns && !a.turnsIn:
 		return waitingTurns
+	case v.res == loopsRes && a.snap.LoopsLoading:
+		return loadingLoops
 	case v.filter != "":
 		return "nothing matches /" + v.filter + " (esc clears the filter)"
 	case v.scope != "" && v.res.empty != nil:
