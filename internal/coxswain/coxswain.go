@@ -210,6 +210,14 @@ type Client struct {
 	Selector           string
 	KubectlBin, CoxBin string
 	Run                Runner
+	Poll               Runner // the reads aw repeats (List, AgentRestarts), with a shorter limit (D213); nil = Run
+}
+
+func (c *Client) poll(argv []string) ([]byte, error) {
+	if c.Poll != nil {
+		return c.Poll.Run(argv)
+	}
+	return c.Run.Run(argv)
 }
 
 // List gets the Loops in every configured namespace.
@@ -227,7 +235,7 @@ func (c *Client) List() ([]Loop, error) {
 		if c.Selector != "" {
 			argv = append(argv, "-l", c.Selector)
 		}
-		raw, err := c.Run.Run(append(argv, "-o", "json"))
+		raw, err := c.poll(append(argv, "-o", "json"))
 		if err != nil {
 			return nil, fmt.Errorf("coxswain (%s): %w", c.Context, err)
 		}
@@ -319,7 +327,7 @@ type Restart struct {
 
 // AgentRestarts lists the agent containers of the Loops' sandbox pods in a namespace, by Loop.
 func (c *Client) AgentRestarts(ns string) (map[string]Restart, error) {
-	raw, err := c.Run.Run([]string{c.KubectlBin, "--context", c.Context, "-n", ns, "get", "pods",
+	raw, err := c.poll([]string{c.KubectlBin, "--context", c.Context, "-n", ns, "get", "pods",
 		"-l", "app.kubernetes.io/component=agent," + loopLabel, "-o", "json"})
 	if err != nil {
 		return nil, fmt.Errorf("coxswain (%s): %w", c.Context, err)

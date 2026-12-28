@@ -4073,3 +4073,16 @@ The gap: when a remote task's Loop fails, D118 blocks the task. When the human u
 - **Real run:** `claude -p` (haiku, acceptEdits) with the generated kind of settings wrote its notes and was refused another file; with empty settings it changed both.
 - **Mutants caught:** no `|| exit 2`; any path accepted; a link accepted; a writable agent guarded; `deny: [write]` ignored.
 - **Left for later:** on pi nothing changes: its read-only agents still write notes through the shell. `aw who` still shows "deny edit,write,notebook" for these agents.
+
+## Cycle 114: a hung cluster can't stall the TUI (D213)
+
+- **Why.** Issue #14 (T-6): `execRunner.Run` had no timeout, so an API server that never answers stalled `tuiBackend.Load()` for ever, with an empty table and no `loopsErr`.
+- **D213.**
+  - **`[coxswain] poll_timeout`** (default 10s) bounds each `kubectl get` aw repeats (`List`, `AgentRestarts`), through `Client.Poll`. The error is "kubectl: no answer in 10s". The watcher, `aw who`, `aw loop` and the health job list through the same client, so they get it too.
+  - **kubectl-cox and the writes get 2 minutes** (`coxTimeout`, or `poll_timeout` if longer), not `poll_timeout`: plan, diff, approve and reject may rightly wait 30s for coxswain's plan-reading pod (D160), so a 10s limit would break them.
+  - **A killed kubectl's children** (a credential plugin) can hold its output pipes open, so `WaitDelay` stops waiting for them after 500ms.
+  - **`:loops`** shows "loops unavailable: <why>" above the table; the rows below, if any, are the last list that worked. The footer still says "coxswain: unreachable" in every view.
+  - The TUI's `poll` interval counts from when a list ends, not when it starts, so timeouts don't follow each other back to back.
+- **Tests:** TestTUIBackendLoopsTimeout (a real hanging kubectl), TestTUIBackendLoopsTimeoutFakeRunner, TestExecRunner, TestCoxClientLimits (CLI). TestPollRunner (coxswain). TestLoopsUnavailable (ui). TestCoxswainSettings (config).
+- **Mutants caught:** no WaitDelay; the process not killed; kubectl-cox given the poll's limit; the interval counted from the start; List not going through Poll.
+- **Left for later:** the limit is per kubectl call, and `List` makes one per namespace (it stops at the first that fails). `aw run`'s kubectl calls have no limit yet.

@@ -46,6 +46,7 @@ context    = "kind-coxswain-dev"   # kubeconfig context; required (no ambient de
 namespaces = ["samples"]           # [] = all namespaces (needs cluster-wide list rights)
 selector   = ""                    # optional label selector, e.g. "team=aw"
 poll       = "15s"                 # how often the watcher and the TUI list Loops
+poll_timeout = "10s"               # how long one kubectl read may take before :loops says "loops unavailable" (D213)
 kubectl    = "kubectl"             # program names, resolved on PATH like the harness programs (D28)
 cox        = "kubectl-cox"
 alert      = ["approval", "failed", "paused", "delivered", "suspicious"]   # Q2

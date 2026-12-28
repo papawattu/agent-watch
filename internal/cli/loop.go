@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -19,15 +20,30 @@ import (
 	"agent-watch/internal/persona"
 )
 
-// execRunner runs kubectl and kubectl-cox for real; the error carries their stderr.
-type execRunner struct{}
+// execRunner runs kubectl and kubectl-cox for real, killed after timeout (0 = no limit); the
+// error carries their stderr.
+type execRunner struct{ timeout time.Duration }
 
-func (execRunner) Run(argv []string) ([]byte, error) {
+// coxTimeout bounds kubectl-cox and the writes (D213). It's longer than poll_timeout because plan,
+// diff, approve and reject may wait 30s for coxswain's plan-reading pod (D160).
+const coxTimeout = 2 * time.Minute
+
+func (r execRunner) Run(argv []string) ([]byte, error) {
+	ctx := context.Background()
+	if r.timeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, r.timeout)
+		defer cancel()
+	}
 	var stderr bytes.Buffer
-	c := exec.Command(argv[0], argv[1:]...)
+	c := exec.CommandContext(ctx, argv[0], argv[1:]...)
 	c.Stderr = &stderr
+	c.WaitDelay = 500 * time.Millisecond // a child of kubectl's (a credential plugin) may hold the pipes open
 	out, err := c.Output()
 	if err != nil {
+		if ctx.Err() != nil {
+			return out, fmt.Errorf("%s: no answer in %s", filepath.Base(argv[0]), r.timeout)
+		}
 		if msg := strings.TrimSpace(stderr.String()); msg != "" {
 			return out, errors.New(msg)
 		}
@@ -46,12 +62,12 @@ func (d Deps) cox(p *project) (*coxswain.Client, error) {
 	if x == nil {
 		return nil, errors.New("coxswain is not configured (add [coxswain] with a context to .aw/aw.toml)")
 	}
-	var r coxswain.Runner = execRunner{}
+	var run, poll coxswain.Runner = execRunner{timeout: max(coxTimeout, x.PollTimeout.D)}, execRunner{timeout: x.PollTimeout.D}
 	if d.Run != nil {
-		r = runFunc(d.Run)
+		run, poll = runFunc(d.Run), runFunc(d.Run)
 	}
 	return &coxswain.Client{Context: x.Context, Namespaces: x.Namespaces, Selector: x.Selector,
-		KubectlBin: x.Kubectl, CoxBin: x.Cox, Run: r}, nil
+		KubectlBin: x.Kubectl, CoxBin: x.Cox, Run: run, Poll: poll}, nil
 }
 
 // findLoop resolves "ns/name" or a name unique across the listed loops.

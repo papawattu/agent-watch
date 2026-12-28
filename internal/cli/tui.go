@@ -705,8 +705,8 @@ func (b *tuiBackend) loadLoops(s *ui.Snapshot) {
 	}
 	s.Coxswain = x.Context
 	if now := b.d.Now(); b.loopsAt.IsZero() || now.Sub(b.loopsAt) >= x.Poll.D {
-		b.loopsAt = now
 		ls, err := cx.List()
+		b.loopsAt = b.d.Now() // when it answered: a list that timed out isn't retried at once (D213)
 		if err != nil {
 			b.loopsErr = err.Error()
 		} else {
