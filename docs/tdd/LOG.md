@@ -4246,3 +4246,19 @@ The gap: when a remote task's Loop fails, D118 blocks the task. When the human u
 - **Found on the way:** in the real binary the now marker never showed: the clock moves between two readings in one frame, and the tests' clock stood still. TestStripClockMoves has one that moves.
 - **Cost:** 0.4 ms a frame with 500 tasks; only the lanes that show are made (before that it doubled the frame).
 - **Left for later:** `:timeline`, the full view, which can use timeline() with every lane.
+
+## Cycle 128: :timeline, the full view (D227, T-13, tui-progress-and-colors §2 B)
+
+- **Why.** The strip under `:agents` has room for four lanes. The rest of the tasks, a week, and what each agent did had no picture.
+- **D227.**
+  - **A table whose rows are lanes.** `:timeline` (`:tl`) is a resource like the others with its own `draw`, which is the strip's timeline(). So the cursor, `/`, paging, `esc` and `[ui] default_view` are what they are everywhere, and the marks, fills and colours are the strip's.
+  - **All tasks** means every open one and every finished one that ended in the window, as on the strip (Q7) but without its cap. A task that ended before it would be an empty line; `[` and `-` bring it in. Then the Loops and the plan.
+  - **`g` is by agent, so it isn't the top here.** The spec and Q4 give it that key; in every other view `g` is the top. Here only `home` is, and the help says so. `W` was free: it is wrap (`w`) in text views only. `d` is the diff, as on a lane of the strip; `enter` is describe.
+  - **An agent's lane** has the task that waited on it: its owner's while assigned, in progress or sent back, the reviewer's in review. It begins with the state's letter and the task's ID where it fits. `·` begins a stretch with no task, so the end of one isn't told by colour alone, and the fill still shows work without a task (an orchestrator's). Of several at once the one that shows is the last begun, but what is only assigned gives way; the text counts the others now (`+2`).
+  - **Whoever isn't on the team** (the human, an agent that is gone) has a lane after the team's while something waited on them in the window. `enter` on it says it isn't an agent of the team.
+  - **The week** is the same axis over seven days, and `W` again is the window before it. This view has its own window and pan, so a week here doesn't change the strip; each `:timeline` begins at now with `timeline_window`.
+  - `[ui] timeline = "off"` is the strip alone. The turns are sorted by agent whatever it says.
+- **Tests:** TestTimelineOpenClose (and no backend calls), TestTimelineActions, TestTimelineScroll, TestTimelineGrouping, TestTimelineWeek, TestAgentLanes, TestAgentLaneClockMoves, TestTimelineEmpty, TestTimelineFrame (widths 20 to 200, and a lane equal to the strip's), TestTimelineKeysFree, TestTimelineGolden. T-13 says teatest; D20 stands, so they drive the model.
+- **Mutants caught:** 18: which of two tasks shows, `·` over a task's mark, an agent's lane without its end, lanes of people long gone, waiting tasks counted after they ended, columns that move with scrolling, W without a way back, the strip and the view sharing a window, no fills with the strip off.
+- **Found in the real binary:** an agent at work had `·` in its last cell. The clock had moved since its tasks were read, as in Cycle 127, and the tests' clock stands still; TestAgentLaneClockMoves has one that moves.
+- **Found on the way:** the help showed `+ -` as `<- ->`, on the strip too: keyLabel turned every + into -. Only ctrl+ now.

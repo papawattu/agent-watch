@@ -420,7 +420,7 @@ func TestStripOrder(t *testing.T) {
 	f.snap.Tasks = append(f.snap.Tasks, history("T-4", "x", "", "90h human new", "80h o assigned owner x"), history("T-5", "x", "", "90h human new", "30h o closed"))
 	h := newOpts(t, f, 100, 40, Options{})
 	keys := func() (out []string) {
-		from, to := h.a.span()
+		from, to := h.a.span(h.a.stripAt)
 		for _, k := range h.a.timelineTasks(from, to) {
 			out = append(out, k.ID)
 		}
