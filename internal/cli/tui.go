@@ -39,7 +39,7 @@ type tuiBackend struct {
 	d     Deps
 	p     *project
 	plans *plan.Scanner // kept, so its mtime cache spans refreshes (D64)
-	usage *usage.Reader // kept, so transcripts are read incrementally (D72)
+	usage *turnReader   // kept, so transcripts are read incrementally (D72)
 	// Loops are listed at most once per [coxswain] poll (D98).
 	loops    []coxswain.Loop
 	loopsErr string
@@ -53,6 +53,13 @@ type tuiBackend struct {
 	// The other projects on this machine, re-checked at most every doctorEvery (D134).
 	projects   []ui.ProjectRow
 	projectsAt time.Time
+}
+
+// turnReader is one project's usage.Reader with a lock of its own: a first read takes many
+// seconds, and Load must not wait for it (T-4). A switch makes a new one, so it doesn't either.
+type turnReader struct {
+	mu sync.Mutex
+	usage.Reader
 }
 
 // doctorEvery: the doctor reads /proc, so the TUI doesn't run it on every refresh (D132).
@@ -73,7 +80,7 @@ func newTUIBackend(d Deps) (*tuiBackend, error) {
 func (b *tuiBackend) use(p *project) {
 	b.p = p
 	b.plans = &plan.Scanner{Root: p.Root, Exclude: p.Config.Settings.PlansExclude, Now: b.d.Now}
-	b.usage = &usage.Reader{Prices: p.Config.Prices}
+	b.usage = &turnReader{}
 	b.loops, b.loopsErr, b.loopsAt = nil, "", time.Time{}
 	b.cfgErr, b.problems, b.problemsAt, b.projectsAt = "", nil, time.Time{}, time.Time{}
 	b.cfgMod = b.configMod()
@@ -115,7 +122,6 @@ func (b *tuiBackend) reload() {
 	}
 	b.p, b.cfgErr = p, ""
 	b.plans.Exclude = p.Config.Settings.PlansExclude
-	b.usage.Prices = p.Config.Prices
 	b.loops, b.loopsErr, b.loopsAt = nil, "", time.Time{}
 }
 
@@ -128,6 +134,30 @@ func (b *tuiBackend) boxes() []string {
 	return bs
 }
 
+// Turns reads the team's transcripts (T-4). It holds b.mu only to see whose: Load needs it.
+func (b *tuiBackend) Turns() ([]usage.Turn, error) {
+	b.mu.Lock()
+	p, r, claudeHome, agents := b.p, b.usage, b.d.claudeHome(), b.p.agentNames()
+	b.mu.Unlock()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.Prices = p.Config.Prices // aw.toml may have been reloaded
+	return p.readTurns(claudeHome, agents, &r.Reader)
+}
+
+// parallel runs every f at once and returns when all have ended.
+func parallel(fs ...func()) {
+	var wg sync.WaitGroup
+	for _, f := range fs {
+		wg.Add(1)
+		go func() { defer wg.Done(); f() }()
+	}
+	wg.Wait()
+}
+
+// Load reads everything but the turns. The slow reads don't depend on each other (mail and task
+// files, plans, kubectl, /proc, the other projects), so they run at once and the first view
+// waits for the slowest instead of their sum (T-4). Each goroutine writes only its own fields.
 func (b *tuiBackend) Load() (ui.Snapshot, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -138,35 +168,52 @@ func (b *tuiBackend) Load() (ui.Snapshot, error) {
 	if s.Project == "" {
 		s.Project = filepath.Base(p.Root)
 	}
-	tasks, err := p.Tasks.List()
-	if err != nil {
-		return s, err
+	now := b.d.Now()
+	boxes := b.boxes()
+	entries := make([][]mail.Entry, len(boxes))
+	boxErrs := make([]error, len(boxes))
+	var tasks []*task.Task
+	var sts []agent.Status
+	var tasksErr, plansErr, endpointsErr, statusErr error
+	reads := []func(){
+		func() { tasks, tasksErr = p.Tasks.List() },
+		func() { s.Plans, plansErr = b.plans.Scan() },
+		func() { b.loadLoops(&s) },
+		func() {
+			if b.problemsAt.IsZero() || now.Sub(b.problemsAt) >= doctorEvery {
+				b.problems, b.problemsAt = p.problems(b.d), now
+			}
+		},
+		func() {
+			if b.projectsAt.IsZero() || now.Sub(b.projectsAt) >= doctorEvery {
+				b.projects, b.projectsAt = b.d.projectRows(p.Home), now
+			}
+		},
+		func() { s.Endpoints, endpointsErr = endpointRows(p) },
+		func() { sts, statusErr = p.Manager.Status() },
+	}
+	for i, box := range boxes {
+		reads = append(reads, func() { entries[i], boxErrs[i] = p.Store.List(box, false) })
+	}
+	parallel(reads...)
+	if tasksErr != nil {
+		return s, tasksErr
 	}
 	s.Tasks = tasks
-	if s.Plans, err = b.plans.Scan(); err != nil {
-		return s, err
-	}
-	if s.Turns, err = p.turns(b.d.claudeHome(), b.usage); err != nil {
-		return s, err
+	if plansErr != nil {
+		return s, plansErr
 	}
 	s.BurnAlert = p.Config.Settings.BurnAlert
 	s.Personas = personaRows(p)
-	b.loadLoops(&s)
-	now := b.d.Now()
-	if b.problemsAt.IsZero() || now.Sub(b.problemsAt) >= doctorEvery {
-		b.problems, b.problemsAt = p.problems(b.d), now
-	}
-	s.Problems = b.problems
-	if b.projectsAt.IsZero() || now.Sub(b.projectsAt) >= doctorEvery {
-		b.projects, b.projectsAt = b.d.projectRows(p.Home), now
-	}
+	s.Problems = slices.Clone(b.problems) // the appends below mustn't reach the cached findings
 	s.Projects = b.projects
+	var err error
 	// D132: a damaged watcher state costs the nudge and alert columns, not the agent list.
 	if s.Nudges, err = b.nudgeRows(); err != nil {
 		s.Problems = append(s.Problems, "nudges not shown: "+err.Error())
 	}
-	if s.Endpoints, err = endpointRows(p); err != nil {
-		s.Problems = append(s.Problems, "endpoints not shown: "+err.Error())
+	if endpointsErr != nil {
+		s.Problems = append(s.Problems, "endpoints not shown: "+endpointsErr.Error())
 	}
 	if s.Queue, err = queueRows(p, tasks); err != nil {
 		s.Problems = append(s.Problems, "queue not shown: "+err.Error())
@@ -185,9 +232,8 @@ func (b *tuiBackend) Load() (ui.Snapshot, error) {
 			s.Lessons = append(s.Lessons, ui.LessonRow{ID: l.ID, State: l.State, Target: l.Target, By: l.By, Age: decisions.Age(now.Sub(l.Created)), Summary: l.Summary})
 		}
 	}
-	sts, err := p.Manager.Status()
-	if err != nil {
-		return s, err
+	if statusErr != nil {
+		return s, statusErr
 	}
 	alerts, err := watch.Alerts(p.watcherState())
 	if err != nil && s.Nudges != nil {
@@ -207,12 +253,11 @@ func (b *tuiBackend) Load() (ui.Snapshot, error) {
 		}
 		s.Agents = append(s.Agents, r)
 	}
-	for _, box := range b.boxes() {
-		es, err := p.Store.List(box, false)
-		if err != nil {
-			return s, err
+	for i, box := range boxes {
+		if boxErrs[i] != nil {
+			return s, boxErrs[i]
 		}
-		for _, e := range es {
+		for _, e := range entries[i] {
 			m := e.Message
 			root := m.ID
 			if len(m.References) > 0 {

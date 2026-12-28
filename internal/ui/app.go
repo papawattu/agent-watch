@@ -11,6 +11,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"agent-watch/internal/task"
+	"agent-watch/internal/usage"
 )
 
 // Options configure the App.
@@ -95,6 +96,12 @@ type App struct {
 	flashAt  time.Time
 
 	gen int // bumped by each project switch (D134)
+
+	// The snapshot comes in two stages (T-4): Load's, which is fast, then the turns, whose first
+	// read parses every transcript. loaded and turnsIn say which stages this project has had;
+	// turnsBusy is set while a read is under way, so refreshes don't pile up behind a slow one.
+	loaded, turnsIn, turnsBusy bool
+	loads                      int // loads under way; a refresh waits for them to end
 }
 
 type tickMsg struct{}
@@ -112,6 +119,13 @@ type loadedMsg struct {
 	snap Snapshot
 	err  error
 	gen  int // the project generation it was loaded in; a load from before a switch is dropped
+}
+
+// turnsMsg is the snapshot's second stage: the turns read from the transcripts (T-4).
+type turnsMsg struct {
+	turns []usage.Turn
+	err   error
+	gen   int // as loadedMsg's
 }
 
 // switchedMsg reports a project switch (D134), with the new project's first snapshot, so the
@@ -159,7 +173,10 @@ func (a *App) now() time.Time { return a.opts.Now() }
 func (a *App) Init() tea.Cmd { return a.tick() }
 
 func (a *App) tick() tea.Cmd {
-	cmds := []tea.Cmd{a.load()}
+	var cmds []tea.Cmd
+	if a.loads == 0 { // a load slower than the refresh time would queue up behind itself
+		cmds = append(cmds, a.load())
+	}
 	if a.opts.Refresh > 0 {
 		cmds = append(cmds, tea.Tick(a.opts.Refresh, func(time.Time) tea.Msg { return tickMsg{} }))
 	}
@@ -169,9 +186,33 @@ func (a *App) tick() tea.Cmd {
 // load reads a snapshot off the UI goroutine (D24).
 func (a *App) load() tea.Cmd {
 	gen := a.gen
+	a.loads++
 	return func() tea.Msg {
 		s, err := a.b.Load()
 		return loadedMsg{snap: s, err: err, gen: gen}
+	}
+}
+
+// loadTurns reads the transcripts off the UI goroutine, unless a read is still under way. It
+// follows a load rather than running beside it, so the first view doesn't compete with the parse.
+func (a *App) loadTurns() tea.Cmd {
+	if a.turnsBusy {
+		return nil
+	}
+	a.turnsBusy = true
+	gen := a.gen
+	return func() tea.Msg {
+		ts, err := a.b.Turns()
+		return turnsMsg{turns: ts, err: err, gen: gen}
+	}
+}
+
+// recomputeTables rebuilds every table on the stack from the snapshot.
+func (a *App) recomputeTables() {
+	for _, v := range a.stack {
+		if t, ok := v.(*tableView); ok {
+			t.recompute(a)
+		}
 	}
 }
 
@@ -351,17 +392,26 @@ func (a *App) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.gen != a.gen {
 			return a, nil // loaded from the project before a switch
 		}
+		a.loads = max(a.loads-1, 0)
 		if m.err != nil {
 			a.flashError("load: " + m.err.Error())
 			return a, nil
 		}
-		a.snap = m.snap
-		for _, v := range a.stack {
-			if t, ok := v.(*tableView); ok {
-				t.recompute(a)
-			}
+		m.snap.Turns = a.snap.Turns // the last ones read stay until newer ones land
+		a.snap, a.loaded = m.snap, true
+		a.recomputeTables()
+		return a, tea.Batch(a.top().refresh(a), a.loadTurns())
+	case turnsMsg:
+		if m.gen != a.gen {
+			return a, nil // read from the project before a switch
 		}
-		return a, a.top().refresh(a)
+		a.turnsBusy = false
+		if m.err != nil {
+			a.flashError("usage: " + m.err.Error())
+			return a, nil
+		}
+		a.snap.Turns, a.turnsIn = m.turns, true
+		a.recomputeTables()
 	case textMsg:
 		m.v.set(m.text, m.err)
 		if m.v.after != nil && m.err == nil {
@@ -387,12 +437,13 @@ func (a *App) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		a.gen++
 		a.snap = m.snap
+		a.loaded, a.turnsIn, a.turnsBusy, a.loads = m.loadErr == nil, false, false, 0
 		if m.loadErr != nil {
 			a.flashError("switched to " + m.name + ", but loading it failed: " + m.loadErr.Error())
 		} else {
 			a.setFlash("switched to "+m.name, false)
 		}
-		return a, a.reset(newTable(agentsRes, "", ""))
+		return a, tea.Batch(a.reset(newTable(agentsRes, "", "")), a.loadTurns())
 	case actionMsg:
 		a.doing = ""
 		if m.err != nil {

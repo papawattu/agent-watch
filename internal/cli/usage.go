@@ -21,10 +21,10 @@ func (d Deps) claudeHome() string {
 }
 
 // usageSources are the transcripts of every session aw started for the team's agents (D69).
-func (p *project) usageSources(claudeHome string) ([]usage.Source, error) {
+func (p *project) usageSources(claudeHome string, agents []string) ([]usage.Source, error) {
 	var out []usage.Source
-	for _, a := range p.Config.Agents {
-		recs, err := p.Manager.Sessions(a.Name)
+	for _, name := range agents {
+		recs, err := p.Manager.Sessions(name)
 		if err != nil {
 			return nil, err
 		}
@@ -32,7 +32,7 @@ func (p *project) usageSources(claudeHome string) ([]usage.Source, error) {
 		for _, r := range recs {
 			ss = append(ss, usage.Session{ID: r.ID, Runtime: r.Runtime})
 		}
-		out = append(out, usage.Sources(claudeHome, a.Name, ss, p.Manager.SessionDir(a.Name))...)
+		out = append(out, usage.Sources(claudeHome, name, ss, p.Manager.SessionDir(name))...)
 	}
 	return out, nil
 }
@@ -72,7 +72,22 @@ func taskWindows(tasks []*task.Task) []usage.Window {
 
 // turns reads the team's transcripts with r and attributes each turn to a wake and a task.
 func (p *project) turns(claudeHome string, r *usage.Reader) ([]usage.Turn, error) {
-	srcs, err := p.usageSources(claudeHome)
+	return p.readTurns(claudeHome, p.agentNames(), r)
+}
+
+func (p *project) agentNames() []string {
+	var out []string
+	for _, a := range p.Config.Agents {
+		out = append(out, a.Name)
+	}
+	return out
+}
+
+// readTurns is turns for the named agents. It reads nothing of p that changes after it was
+// loaded, so the TUI runs it without its lock (T-4): finding the transcripts is a glob over every
+// Claude Code project, and parsing them takes longer still.
+func (p *project) readTurns(claudeHome string, agents []string, r *usage.Reader) ([]usage.Turn, error) {
+	srcs, err := p.usageSources(claudeHome, agents)
 	if err != nil {
 		return nil, err
 	}

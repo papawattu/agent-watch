@@ -56,6 +56,8 @@ func TestTUIBackendLoopsTimeoutFakeRunner(t *testing.T) {
 	e.clk = e.clk.Add(16 * time.Second)
 	n := len(e.ran)
 	e.respond = func([]string) ([]byte, error) {
+		e.clkMu.Lock() // Load's other reads call Now meanwhile (T-4)
+		defer e.clkMu.Unlock()
 		e.clk = e.clk.Add(20 * time.Second) // longer than poll
 		return nil, errors.New("kubectl: no answer in 20s")
 	}

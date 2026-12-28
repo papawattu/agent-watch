@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -17,6 +18,7 @@ import (
 	"github.com/muesli/termenv"
 
 	"agent-watch/internal/task"
+	"agent-watch/internal/usage"
 )
 
 var update = flag.Bool("update", false, "rewrite golden files")
@@ -37,6 +39,10 @@ type fake struct {
 	capErr  map[string]error
 	texts   map[string]string
 	calls   []string
+	// Turns waits for turnsGate when it is set (a slow transcript parse); turnsCalls counts the calls.
+	turnsGate  chan struct{}
+	turnsCalls atomic.Int32
+	turnsErr   error
 	// switchTo is the snapshot Load returns after a successful Switch (D134).
 	switchTo *Snapshot
 }
@@ -65,7 +71,19 @@ func fixture() *fake {
 
 func (f *fake) Load() (Snapshot, error) {
 	f.calls = append(f.calls, "load")
-	return f.snap, f.loadErr
+	s := f.snap
+	s.Turns = nil
+	return s, f.loadErr
+}
+
+// Turns is what Load used to carry; like the real backend, Load itself returns none.
+func (f *fake) Turns() ([]usage.Turn, error) {
+	turns, err, gate := f.snap.Turns, f.turnsErr, f.turnsGate
+	f.turnsCalls.Add(1) // after the reads: a test that saw the call may change them
+	if gate != nil {
+		<-gate
+	}
+	return turns, err
 }
 func (f *fake) Switch(home string) error {
 	f.calls = append(f.calls, "switch "+home)
