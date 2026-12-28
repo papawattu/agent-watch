@@ -2,7 +2,8 @@
 
 **Status:** built and merged into main (9c9bade, 2026-12-28) in T-4 to T-13, T-17 and T-18. The human ruled
 Q1–Q10 on 2026-12-28 (see Decisions). The under-1s targets for the first view and the project switch (§0,
-build order) are not confirmed: they are still targets. The status stripe (§1 C) is not built.
+build order) are not confirmed: they are still targets. The status stripe (§1 C) is not built, and whether
+it is still wanted is open for the human. The `light` theme (Q8) and `[ui] theme` (Q9) are not built either.
 Author: pi (review request from the human).
 Builds on [token observability](token-observability.md) (turns, rates), the task history events, the plan
 scanner's slice/task links and the watcher's hook statuses. Everything here renders from data the TUI
@@ -67,18 +68,21 @@ Causes, in order of cost:
   view shows the team in under a second on any project size; token numbers fade in.
 - **P2 — keep readers across switches.** `tuiBackend` holds `map[home]*usage.Reader` and
   `map[home]*plan.Scanner` instead of one of each, so switching away and back reuses parsed turns
-  and offsets. Persist per-file byte offsets to `.aw/state/usage-offsets.json` (written at most once
-  per refresh) so even a cold `aw tui` resumes incrementally; the first ever run is the only full
-  parse. `usage.Reader` gains a `Since` so old turns are skipped by file mtime before being read.
+  and offsets. Persist per-file byte offsets, and the turns read up to them, to
+  `.aw/state/usage-offsets.json` so even a cold `aw tui` resumes incrementally; the first ever run is
+  the only full parse. The file is written after a read once 1 MB of new transcript has come in since the
+  last write, and when the TUI ends. `usage.Reader` gains a `Since` so old turns are skipped by file
+  mtime before being read; only `aw usage` sets it, the TUI reads every turn.
 - **P3 — timeouts on cluster calls.** `execRunner.Run` uses `exec.CommandContext` with a
   `[coxswain] poll_timeout` (default 10s); a timeout marks `loopsErr` and the view shows
   "loops unavailable", never a stalled load.
 - **P4 — mail listing budget.** First List per box stays synchronous, but the TUI lists boxes in
   snapshot order with a cap (`[settings] mail_list_cap`, default 2,000 newest per box, older via
   the `:mail` view's own fetch). Refreshes after the first keep using `parsedCache` + ReadDir only.
-- **P5 — kill the OSC stall.** Set the colour profile explicitly before `tea.NewProgram` (from
-  `COLORTERM`/`TERM`, overridable by `[ui] color_profile`, §3), so lipgloss never queries the
-  terminal; or move to bubbletea v2, which removed the `init()` workaround. P5 is folded into §3.
+- **P5 — kill the OSC stall.** `internal/noquery` tells lipgloss that the background is dark, in an
+  `init()` that runs before bubbletea's, so the terminal is never queried (D220). Setting the colour
+  profile before `tea.NewProgram` would be too late: bubbletea asks before `main` starts, and for the
+  background, not the profile. The skin has no colour that depends on the background. Built with §3 A.
 
 Not in scope: fsnotify-driven refresh. PLAN.md §2 advertises fsnotify ("The TUI picks up new mail at
 once") but it was never implemented (no dependency, no watcher); the poll model works and the fix
@@ -121,10 +125,11 @@ cox-builder-1 builder      running  busy     T-148   ▁▂▂▃▅▇█▇▅
 orchestrator  orchestrator running  idle     -       ▁▁▁▁▁▁▁▁▁▁▂▁▁▁▁▁▁▁▁▁▁▁     15.5M
 ```
 
-- 20–40 cells (adaptive to width), one per minute of the window (`[ui] activity_window`, default
-  `1h`). Each cell is a block char (`▁▂▃▄▅▆▇█`, 8 levels) scaled to the window's peak, or to
-  `burn_alert` when `[ui] activity_scale = "burn"` — burning agents then clip at full bar, which is
-  the point.
+- 20–40 cells (adaptive to width) over the window (`[ui] activity_window`, default `1h`), but 15 for
+  the `15m` window, which has only 15 one-minute buckets. A cell that covers several buckets shows the
+  highest. Each cell is a block char (`▁▂▃▄▅▆▇█`, 8 levels). A full bar is the highest rate any agent of
+  the team had in the window, one scale for all so that they compare, or `burn_alert` when
+  `[ui] activity_scale = "burn"` — burning agents then clip at full bar, which is the point.
 - Cell colour ramps with intensity (see §3 for the palette): cool grey → team accent → warning →
   error red as it approaches/exceeds `burn_alert`. An agent over `burn_alert` gets the row's
   existing "burning" note plus a red bar — one glance says "this one is the problem".
@@ -137,12 +142,15 @@ orchestrator  orchestrator running  idle     -       ▁▁▁▁▁▁▁▁▁
 **B. Right-hand activity panel (when width allows, `[ui] activity = "panel"`).**
 btop's real estate use: a fixed right panel (28 columns, hidden below 120 columns). From 120 columns
 `auto` shows the panel and not the column; below 120, `auto` falls back to the column, and `panel` shows
-neither. Per agent:
+neither. One line per agent, beside its row in the table, so the panel has no names:
 
 ```
- ACTIVITY            burn/min   ctx
- cox-builder-1      ██████░░░░  412k   ▓▓▓▓▓▓░░░░░░░░  62%
- orchestrator       █░░░░░░░░░    8k   ▓░░░░░░░░░░░░░  12%
+┌──────── Activity ────────┐
+│ TOKENS/MIN    CONTEXT    │
+│ ██████  2.00M ▓▓▓░  90%! │
+│ ░░░░░░      0 ▓░░░  25%  │
+│ ▸ Verifying        1.20M │
+└──────────────────────────┘
 ```
 
 - Bar 1: tokens/min over the last 10 minutes, scaled to the team's max (or `burn_alert`).
@@ -150,9 +158,13 @@ neither. Per agent:
   warning colour, with a `!` after it, at the `context_handoff` threshold — the same number the watcher
   acts on, visible before it acts.
 - Rows follow the table's cursor (the panel is a view of the same snapshot, not a second state).
-- Remote agents (coxswain) show their Loop's `Tokens` and phase instead: `▸ Verifying · 1.2M · $3.40`.
+- Remote agents (coxswain) show their Loop's phase and `Tokens` instead, as in the last line above. The
+  cost isn't shown: it doesn't fit.
 
-**C. Status stripe (always, cheap).**
+**C. Status stripe (always, cheap) — not built.**
+*Not built as of 9c9bade (D222 and D224 left it for later). Whether it is still wanted is open for the
+human. The design, as proposed:*
+
 The STATE column already colours the row. Add a one-cell prefix glyph per agent reflecting hook
 status (● busy ◐ idle ○ waiting ✕ error) so the meter column's meaning is unambiguous even when the
 row is scrolled off. This is the "is it alive" layer; the meter is the "how hard" layer.
@@ -163,7 +175,7 @@ row is scrolled off. This is the "is it alive" layer; the meter is the "how hard
 [ui]
 activity        = "auto"   # off | column | panel (nothing when w < 120) | auto (panel when w ≥ 120, else column)
 activity_window = "1h"     # 15m | 1h | 6h | 24h
-activity_scale  = "peak"   # peak | burn (100% = burn_alert)
+activity_scale  = "peak"   # peak (100% = the team's highest rate) | burn (100% = burn_alert)
 ```
 
 ### Questions (ruled 2026-12-28 — see Decisions)
@@ -202,20 +214,23 @@ A 3–5 line strip between the table and the crumbs line, shown when body height
 terminal shrinks):
 
 ```
- T-148 ████████████░░░░░░░░░░░░░░░░░░░░░░░░░░  in-progress · builder-1 · 4h     ▏
- T-147 ░░░░░░░░░░██████████████████▓▓▓▓░░░░░░  in-review · reviewer             ▏
- PLAN  ▰▰▰▰▰▰▱▱▱▱▱▱  B1–B6 done (6/12)                                     now ▏
-       18:00                20:00                22:00                00:00      ▕
+ T-3                                                n░░░░░a░░p░░░░░░░░░░░░░r░░░░░░░█░▏ in-review · reviewer · 3h
+ T-2               n░░░░░░░░░░░░░░░░░░░░░░░░░a░░░░░░░░░░░░░░░░░░░p░░░░░░░░░░░░░░░░░░█▏ in-progress · cox-builder-1 · 6h
+ T-1  n░░░░░░░░░░░░a░░░░░p░░░░░░░░░░░░░░░░░░░r░░░░░░░░░░░░░░░░░░░■                   ▏ accepted · cox-builder-1 · 6h
+ PLAN B1▰▰▰▰▰▰▰▰▰ B2▓▓▓▓▓▓▓▓▓ B3▱▱▱▱▱▱▱▱▱                                            ▏ 1/3 PLAN-BETA
+      10:00              16:00               22:00               04:00            now  24h
 ```
 
 - **Time axis:** the strip covers a window ending "now" at the right edge (`[ui] timeline_window`,
   default `24h`; `12h`/`48h`/`7d`). Tick labels every quarter of the width. The right edge is the
   now marker; the strip pans with `[`/`]` and zooms with `-`/`+` (keys free on the agents view).
-- **Task lanes:** one line per open task (most recently updated first, capped at the available
-  height, `+N more` line at the bottom). Each lane draws its history as coloured segments between
-  event timestamps: new (grey), assigned (blue), in-progress (green/busy), in-review and in-qa
-  (yellow), changes-requested/QA-failed/blocked (red), approved and QA-passed (bright),
-  accepted/closed/rejected (dim: the whole lane is, up to its final mark).
+- **Task lanes:** one line per task, capped at the available height: the open tasks first, then the
+  finished ones that were last updated in the window (Q7), each group most recently updated first. How
+  many tasks and Loops don't show is on the axis line, after the window: `24h · +3 more`. Each lane
+  draws its history as coloured segments between event timestamps: new (grey), assigned (blue),
+  in-progress (green/busy), in-review and in-qa (yellow), changes-requested/QA-failed/blocked (red),
+  approved and QA-passed (bright), accepted/closed/rejected (dim: the whole lane is, up to its final
+  mark).
 - **Marks:** the first cell of a segment has its state's mark, so it reads without colours: `n` new, `a`
   assigned, `p` in progress, `r` in review, `c` changes requested, `q` in QA, `f` QA failed, `b` blocked,
   `✓` approved or QA passed, `■` accepted or closed, `✗` rejected.
@@ -275,7 +290,7 @@ it costs one recompute per refresh like any table.
 The default skin is 256-color palette indices (`style.go`: 51, 46, 226, 196, …). On a truecolor
 terminal (kitty, wezterm, alacritty, foot, iTerm2, and tmux ≥ 3.3 with an RGB outer terminal) the
 UI looks dated next to the agents it supervises, and the new meters/timelines need a ramp of
-intensities (8 levels of green, burn reds) that the 19 fixed skin keys can't express. `skin.yaml`
+intensities (8 levels of green, burn reds) that the 16 fixed skin keys can't express. `skin.yaml`
 already accepts `#rrggbb` (skin.go's hex regex) and lipgloss v1.1.0 converts RGB down for lower
 profiles — the mechanism exists, the design doesn't.
 
@@ -286,23 +301,25 @@ profiles — the mechanism exists, the design doesn't.
   so no hue changes: busy `#00ff00`, idle `#00ffff`, waiting `#ffff00`, error `#ff0000`, frame `#00afff`,
   crumbs `#ff8700`. lipgloss/termenv convert to 256/16/ascii automatically per the detected profile —
   no dual palettes to maintain.
-- `[ui] color_profile = "auto" | "truecolor" | "256" | "16" | "ascii"`: resolved at startup from
-  `COLORTERM=truecolor` → truecolor, `TERM=*-256color` → 256, else 16; `NO_COLOR` → ascii. The
-  resolved profile is set on lipgloss **before** `tea.NewProgram` runs (fixes the 5s OSC stall, §0
-  P5, because lipgloss then never queries the terminal), and shown in the header when not auto
-  (`:agents` footer already carries the version).
+- `[ui] color_profile = "auto" | "truecolor" | "256" | "16" | "ascii"`: `auto` is resolved at startup
+  from `COLORTERM=truecolor` → truecolor, `TERM=*-256color` → 256, else 16; `NO_COLOR`, `TERM=dumb` or
+  no `TERM` → ascii. The resolved profile is set on lipgloss before `tea.NewProgram` runs. That isn't
+  what fixes the 5s OSC stall: `internal/noquery` is (§0 P5). A profile that is set, not `auto`, shows
+  in the footer (`Colors: 256`).
 - tmux note for docs: inside tmux the app's RGB is rendered by tmux itself; tmux ≥ 3.3 passes RGB
   through when the outer terminal supports it. No `terminal-overrides` needed for the app's own
   colours; only the user's tmux `default-terminal` matters for key handling.
 
 **B. Skins grow from keys to themes.**
-- `skin.yaml` keeps working unchanged (all 19 keys, both colour forms). Add:
-  - `extends: <name>` — built-in themes (`dark` = today's defaults re-based on RGB, `light`,
-    `high-contrast`) overridden by the file's own keys.
+- `skin.yaml` keeps working unchanged (all 16 base keys, both colour forms). Add:
+  - `extends: <name>` — built-in themes (`dark` = today's defaults re-based on RGB, and
+    `high-contrast`) overridden by the file's own keys. `light` is not built (Q8): it is refused as an
+    unknown theme.
   - New keys for the new UI, all optional, all falling back to the base styles:
     `meter.low/.mid/.high/.burn` (activity ramp), `timeline.new/.assigned/.progress/.review/.failed/
     .done/.waiting`, `slice.done/.pending/.active`, `loop.build/.verify/.deliver`.
-  - `[ui] theme = "dark"` selects a built-in; file keys still win over the theme.
+  - `[ui] theme`, to select a built-in from `aw.toml`, is not built: colour is set in `skin.yaml` only
+    (Q9), with `extends`.
 - Validation keeps refusing unknown keys and bad colours (same error messages), extended with the
   new key names.
 
