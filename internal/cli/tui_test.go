@@ -290,8 +290,8 @@ func TestUIOptionsActivity(t *testing.T) {
 		want          time.Duration
 		burn          bool
 	}{{"1h", "peak", time.Hour, false}, {"24h", "burn", 24 * time.Hour, true}} {
-		o, err := uiOptions(config.UI{ActivityWindow: c.window, ActivityScale: c.scale})
-		if err != nil || o.ActivityWindow != c.want || o.ActivityBurn != c.burn {
+		o, err := uiOptions(config.UI{Activity: "column", ActivityWindow: c.window, ActivityScale: c.scale})
+		if err != nil || o.Activity != "column" || o.ActivityWindow != c.want || o.ActivityBurn != c.burn {
 			t.Errorf("%s %s: %s %v %v", c.window, c.scale, o.ActivityWindow, o.ActivityBurn, err)
 		}
 	}
@@ -461,5 +461,40 @@ func TestEndpointRows(t *testing.T) {
 	if v := s.Endpoints[1]; v.Name != "vllm-pi6" || v.Slots != 1 || !v.Local || strings.Join(v.Agents, ",") != "lp,lq" ||
 		strings.Join(v.Busy, ",") != "lq" || len(v.Held) != 1 || !strings.Contains(v.Held["lp"], "full") {
 		t.Errorf("vllm-pi6: %+v", v)
+	}
+}
+
+// D224: the panel's context goes by the window and the threshold the watcher uses.
+func TestTUIBackendContext(t *testing.T) {
+	e := mainTeam(t)
+	toml := filepath.Join(e.root, ".aw", "aw.toml")
+	os.WriteFile(toml, append(mustRead(t, toml), []byte("\n[context_windows]\n\"claude-opus-5-5\" = 123456\n")...), 0o644)
+	e.run("", "up")
+	d := e.deps("", &bytes.Buffer{}, &bytes.Buffer{}, "")
+	b, err := newTUIBackend(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := b.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := b.p.watcher(d)
+	if w.ContextWindow == nil || s.ContextHandoff == 0 || s.ContextHandoff != w.ContextHandoff {
+		t.Fatalf("threshold %d, the watcher's %d", s.ContextHandoff, w.ContextHandoff)
+	}
+	running := 0
+	for _, a := range s.Agents {
+		if a.State == "running" {
+			running++
+			if a.ContextWindow == 0 || a.ContextWindow != w.ContextWindow(a.Name) {
+				t.Errorf("%s (%s): window %d, the watcher's %d", a.Name, a.Model, a.ContextWindow, w.ContextWindow(a.Name))
+			}
+		} else if a.ContextWindow != 0 {
+			t.Errorf("%s is %s and has a window", a.Name, a.State)
+		}
+	}
+	if running == 0 {
+		t.Error("nobody runs")
 	}
 }

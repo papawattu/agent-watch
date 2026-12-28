@@ -267,6 +267,9 @@ func (b *tuiBackend) Load() (ui.Snapshot, error) {
 		return s, plansErr
 	}
 	s.BurnAlert = p.Config.Settings.BurnAlert
+	if h := p.Config.Settings.ContextHandoff; h != nil {
+		s.ContextHandoff = *h
+	}
 	s.Personas = personaRows(p)
 	s.Problems = slices.Clone(b.problems) // the appends below mustn't reach the cached findings
 	s.Projects = b.projects
@@ -310,6 +313,9 @@ func (b *tuiBackend) Load() (ui.Snapshot, error) {
 		}
 		if e, err := p.Manager.Effective(st.Agent); err == nil && st.State != agent.Orphan {
 			r.Runtime, r.Model = runtimeText(e), e.Model
+			if st.State == agent.Running {
+				r.ContextWindow = contextWindow(e, p.Config.ContextWindows, p.Manager.PiHome)
+			}
 		}
 		if recs, err := p.Manager.Sessions(st.Agent); err == nil && len(recs) > 0 { // D83
 			r.Restarts, r.Started = len(recs)-1, recs[len(recs)-1].Started
@@ -624,7 +630,7 @@ func uiOptions(u config.UI) (ui.Options, error) {
 	}
 	return ui.Options{Refresh: time.Duration(u.RefreshMS) * time.Millisecond, Spin: 100 * time.Millisecond, Version: Version,
 		DefaultView: u.DefaultView, Favorites: u.Favorites, Headless: u.Headless, Logoless: u.Logoless, Crumbsless: u.Crumbsless,
-		Colors: colors, ActivityWindow: window, ActivityBurn: u.ActivityScale == "burn"}, nil
+		Colors: colors, Activity: u.Activity, ActivityWindow: window, ActivityBurn: u.ActivityScale == "burn"}, nil
 }
 
 func tuiCmd(d Deps) *cobra.Command {

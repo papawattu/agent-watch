@@ -100,6 +100,7 @@ type UI struct {
 	ColorProfile ColorProfile `toml:"color_profile"`
 	// The ACTIVITY meters on :agents (D222): how far back they go, 15m, 1h (default), 6h or 24h, and
 	// what a full bar is: the team's peak (default) or burn, [settings] burn_alert.
+	Activity       string `toml:"activity"` // where: auto (default), column, panel or off (D224)
 	ActivityWindow string `toml:"activity_window"`
 	ActivityScale  string `toml:"activity_scale"`
 }
@@ -438,6 +439,12 @@ func Parse(data []byte, personas map[string]*persona.Persona) (*Config, error) {
 	}
 	if f.UI.ColorProfile == "" {
 		f.UI.ColorProfile = "auto"
+	}
+	if f.UI.Activity == "" {
+		f.UI.Activity = "auto"
+	}
+	if a := f.UI.Activity; !slices.Contains([]string{"auto", "column", "panel", "off"}, a) {
+		return nil, fmt.Errorf("ui: activity: %q is not auto, column, panel or off", a)
 	}
 	if f.UI.ActivityWindow == "" {
 		f.UI.ActivityWindow = "1h"

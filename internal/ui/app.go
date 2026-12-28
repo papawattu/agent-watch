@@ -25,6 +25,8 @@ type Options struct {
 	Favorites                      []string // agents for the number keys 2-9 (D87)
 	Headless, Logoless, Crumbsless bool
 	Colors                         string // the colour profile, shown when [ui] color_profile sets one (D220)
+	// Activity is where :agents shows it: auto ("" too), column, panel or off (D224).
+	Activity string
 	// ActivityWindow is how far back ACTIVITY on :agents goes, 0 = 1h; ActivityBurn makes a full bar
 	// burn_alert instead of the team's peak (D222).
 	ActivityWindow time.Duration
@@ -1073,16 +1075,20 @@ func hintColumns(hs []hint, w int) []string {
 
 func (a *App) box() []string {
 	inner := a.bodyHeight()
-	cw := a.w - 4
+	w := a.w
+	if a.panelOn() { // the table is drawn narrower, never covered (Q3, D224)
+		w -= panelWidth
+	}
+	cw := w - 4
 	title := " " + a.top().title() + " "
-	if ansi.StringWidth(title) > a.w-2 {
-		title = clip(title, max(a.w-2, 0))
+	if ansi.StringWidth(title) > w-2 {
+		title = clip(title, max(w-2, 0))
 	}
 	tw := ansi.StringWidth(title)
-	lft := max((a.w-2-tw)/2, 0)
-	rgt := max(a.w-2-tw-lft, 0)
+	lft := max((w-2-tw)/2, 0)
+	rgt := max(w-2-tw-lft, 0)
 	top := frameStyle.Render("┌"+strings.Repeat("─", lft)) + titleStyle.Render(title) + frameStyle.Render(strings.Repeat("─", rgt)+"┐")
-	out := []string{clip(top, a.w)}
+	out := []string{clip(top, w)}
 	body := a.top().body(a, cw, inner)
 	pointed, row := -1, "" // the selected row, when no colours show it (D221)
 	if t, ok := a.top().(*tableView); ok && t.line >= 0 && !hasColours() {
@@ -1107,9 +1113,14 @@ func (a *App) box() []string {
 		if i == pointed && l == row { // not when a box covers it
 			margin = ">"
 		}
-		out = append(out, clip(side+margin+fit(l, cw)+" "+side, a.w))
+		out = append(out, clip(side+margin+fit(l, cw)+" "+side, w))
 	}
-	out = append(out, clip(frameStyle.Render("└"+strings.Repeat("─", max(a.w-2, 0))+"┘"), a.w))
+	out = append(out, clip(frameStyle.Render("└"+strings.Repeat("─", max(w-2, 0))+"┘"), w))
+	if w < a.w {
+		for i, l := range a.panel(a.top().(*tableView), inner) {
+			out[i] += l
+		}
+	}
 	return out
 }
 

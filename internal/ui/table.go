@@ -23,6 +23,7 @@ type row struct {
 	style string
 	bold  bool
 	data  any
+	gauge *gauge    // the row's line in the panel (D224)
 	meter *activity // drawn in the resource's meter column; nil = the cell's text (D222)
 }
 
@@ -76,6 +77,7 @@ type tableView struct {
 	key    string // the selected row's key (D25)
 	offset int
 	page   int // rows the last render showed, for pgup/pgdown
+	rowsAt int // the line of the last render the first row shown is on (D224)
 	line   int // the line of the last render the selected row is on, -1 if none (D221)
 	sortBy *sortKey
 	desc   bool
@@ -383,11 +385,7 @@ func (v *tableView) body(a *App, w, h int) []string {
 		cols[meter] += " " + windowName(a.activityWindow())
 	}
 	if v.sortBy != nil {
-		arrow := "↑"
-		if v.desc {
-			arrow = "↓"
-		}
-		cols[v.sortBy.col] += arrow
+		cols[v.sortBy.col] += sortArrow(v.desc)
 	}
 	n := len(cols)
 	widths := slices.Clone(v.cellWidths(n)) // cut below to fit w
@@ -404,6 +402,10 @@ func (v *tableView) body(a *App, w, h int) []string {
 	}
 	const gap = 2
 	drop := make([]bool, n)
+	hidden := meter > 0 && !a.columnOn() // the panel shows it, or nothing does (D224)
+	if hidden {
+		drop[meter] = true
+	}
 	total := func() int {
 		t := -gap
 		for i, x := range widths {
@@ -425,7 +427,7 @@ func (v *tableView) body(a *App, w, h int) []string {
 		drop[meter] = true
 	}
 	for _, i := range slices.Backward(v.res.optional) { // a narrow one may fit after a wide one went
-		if drop[i] {
+		if drop[i] && !(hidden && i == meter) {
 			drop[i] = false
 			drop[i] = total() > w
 		}
@@ -480,7 +482,7 @@ func (v *tableView) body(a *App, w, h int) []string {
 	}
 	out := []string{line(cols, headerStyle, nil)}
 	visible := h - 1
-	v.page = visible
+	v.page, v.rowsAt = visible, len(top)+1
 	if v.cursor < v.offset {
 		v.offset = v.cursor
 	}
@@ -505,6 +507,13 @@ func (v *tableView) body(a *App, w, h int) []string {
 		}
 	}
 	return append(top, out...)
+}
+
+func sortArrow(desc bool) string {
+	if desc {
+		return "↓"
+	}
+	return "↑"
 }
 
 // emptyText explains an empty table: a filter that matches nothing, or a scope with no rows.
@@ -667,7 +676,7 @@ func init() {
 			var out []row
 			today, rates := a.usageToday(), a.rates()
 			burning := a.burning(rates)
-			meters := a.activities(burning)
+			meters, gauges := a.activities(burning), a.gauges(rates, burning)
 			approving := map[string]bool{}
 			for _, l := range a.awaiting() {
 				approving[l.Labels[coxswain.AgentLabel]] = true
@@ -707,7 +716,7 @@ func init() {
 				if len(notes) > 0 {
 					status += " (" + strings.Join(notes, ", ") + ")"
 				}
-				out = append(out, row{key: ag.Name, style: st, bold: bold, data: ag, meter: meters[ag.Name], cells: []string{
+				out = append(out, row{key: ag.Name, style: st, bold: bold, data: ag, meter: meters[ag.Name], gauge: gauges[ag.Name], cells: []string{
 					ag.Name, dash(ag.Persona), state, status, dash(ag.Task), dash(ag.Runtime), dash(ag.Model),
 					strconv.Itoa(ag.Unread), meter, tokens, cost, active,
 					restarts(ag), startedAge(a, ag)}})

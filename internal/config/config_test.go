@@ -290,7 +290,14 @@ func TestUISettings(t *testing.T) {
 	if u := parse(t, "[team]\norchestrator = 1\n[ui]\nactivity_window = \"24h\"\nactivity_scale = \"burn\"\n").UI; u.ActivityWindow != "24h" || u.ActivityScale != "burn" {
 		t.Errorf("activity: %q %q", u.ActivityWindow, u.ActivityScale)
 	}
+	// D224: where they are shown.
+	for doc, want := range map[string]string{"": "auto", "activity = \"auto\"\n": "auto", "activity = \"column\"\n": "column", "activity = \"panel\"\n": "panel", "activity = \"off\"\n": "off"} {
+		if u := parse(t, "[team]\norchestrator = 1\n[ui]\n"+doc).UI; u.Activity != want {
+			t.Errorf("%q: activity %q, want %q", doc, u.Activity, want)
+		}
+	}
 	for bad, mention := range map[string]string{
+		"[ui]\nactivity = \"side\"\n":      "activity",
 		"[ui]\nactivity_window = \"2h\"\n": "activity_window",
 		"[ui]\nactivity_scale = \"max\"\n": "activity_scale",
 		"[ui]\ncolor_profile = \"88\"\n":   "color_profile",

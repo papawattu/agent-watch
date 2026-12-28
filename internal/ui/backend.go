@@ -32,6 +32,8 @@ type AgentRow struct {
 	Cost      float64
 	CostKnown bool
 	Rate      float64 // tokens per minute now (usage.Rate), filled as Tokens is (D222)
+	// ContextWindow is the context window of a running local agent's model, in tokens; 0 = unknown (D224).
+	ContextWindow int64
 }
 
 // MailRow is one message in one mailbox.
@@ -57,8 +59,10 @@ type Snapshot struct {
 	Plans     []*plan.Plan // plan and backlog documents (D64)
 	Turns     []usage.Turn // model turns of the sessions aw started (D70); from Backend.Turns, not Load
 	BurnAlert int          // tokens per minute per agent; above it a row shows burning (D78); 0 = off
-	Personas  []PersonaRow // every persona the project knows (D79)
-	Nudges    []NudgeRow   // the watcher's view of each agent's mail (D82)
+	// ContextHandoff is the % of its context at which the watcher asks an agent for a hand-off; 0 = off (D224).
+	ContextHandoff int
+	Personas       []PersonaRow // every persona the project knows (D79)
+	Nudges         []NudgeRow   // the watcher's view of each agent's mail (D82)
 	// coxswain (D98): Coxswain is the context ("" = not configured); LoopsErr is why Loops is stale.
 	Coxswain string
 	Loops    []coxswain.Loop
