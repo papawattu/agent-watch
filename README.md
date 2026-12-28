@@ -64,7 +64,8 @@ aw usage             # tokens, cost, tool calls and errors per agent (--by model
                      #   wake = what aw typed before the turn (kickoff, mail kinds, work nudge, your prompt).
                      #   TUI: TOKENS/COST on :agents (T sorts; "burning" past burn_alert), TOKENS on :tasks,
                      #   (… until the transcripts are read), today's total on the bottom line, :usage (1-4 period, m by model, w by wake, enter
-                     #   for turns). Claude cost needs [prices."<model>"] input/output/cache_write/cache_read
+                      #   for turns). What it has read is kept in .aw/state/usage-offsets.json, so the next
+                      #   aw tui reads only what is new (a cache: safe to delete). Claude cost needs [prices."<model>"] input/output/cache_write/cache_read
                      #   (USD per million tokens) in aw.toml; aw ships none, so unpriced shows -.
                      #   [settings] daily_budget (USD) and burn_alert (tokens/min, for burn_for) make the
                      #   watcher mail you; nothing is ever paused

@@ -35,33 +35,62 @@ import (
 type tuiBackend struct {
 	// mu serializes Load and PlanFile: the UI runs them on command goroutines that can
 	// overlap (a tick while a slow load is still going), and they share the caches below.
-	mu    sync.Mutex
-	d     Deps
-	p     *project
-	plans *plan.Scanner // kept, so its mtime cache spans refreshes (D64)
-	usage *turnReader   // kept, so transcripts are read incrementally (D72)
+	mu sync.Mutex
+	d  Deps
+	p  *project
+	// The shown project's caches, and those of every project shown so far, by its home: switching
+	// back doesn't read again what is still fresh (D217).
+	*projectCaches
+	shown map[string]*projectCaches
+	// shownMu guards shown, on top of mu, for saveUsage: it can't wait for a Load.
+	shownMu sync.Mutex
+	cfgErr  string // why a later edit of aw.toml failed to load (D114)
+	// How many times more mail was asked for, by mailbox, or "" for every one (D218). A switch resets it.
+	moreMail map[string]int
+}
+
+// projectCaches is what the TUI keeps of one project between loads.
+type projectCaches struct {
+	plans *plan.Scanner // its mtime cache spans refreshes (D64)
+	usage *turnReader   // transcripts are read incrementally (D72)
 	// Loops are listed at most once per [coxswain] poll (D98).
 	loops    []coxswain.Loop
 	loopsErr string
 	loopsAt  time.Time
-	// aw.toml's mtime when p was loaded, and why a later edit failed to load (D114).
-	cfgMod time.Time
-	cfgErr string
+	cfgMod   time.Time // aw.toml's mtime when the project was loaded (D114)
 	// The doctor's findings, re-checked at most every doctorEvery (D132).
 	problems   []string
 	problemsAt time.Time
 	// The other projects on this machine, re-checked at most every doctorEvery (D134).
 	projects   []ui.ProjectRow
 	projectsAt time.Time
-	// How many times more mail was asked for, by mailbox, or "" for every one (D218).
-	moreMail map[string]int
 }
 
 // turnReader is one project's usage.Reader with a lock of its own: a first read takes many
-// seconds, and Load must not wait for it (T-4). A switch makes a new one, so it doesn't either.
+// seconds, and neither Load nor another project's turns must wait for it (T-4).
 type turnReader struct {
 	mu sync.Mutex
 	usage.Reader
+	path     string // where its state is kept between runs (D217)
+	restored bool
+}
+
+// saveEvery is how many new transcript bytes are worth writing the state file for during a run.
+// Reading them again takes a few milliseconds; the file is megabytes on a big project.
+const saveEvery = 1 << 20
+
+// saveUsage saves what every project's reader took in since its last save, when the TUI ends. It
+// doesn't wait for a read or a Load still under way. The file is a cache, so an error only costs
+// time later.
+func (b *tuiBackend) saveUsage() {
+	b.shownMu.Lock()
+	defer b.shownMu.Unlock()
+	for _, c := range b.shown {
+		if r := c.usage; r.mu.TryLock() {
+			_ = r.Save(r.path, 1)
+			r.mu.Unlock()
+		}
+	}
 }
 
 // doctorEvery: the doctor reads /proc, so the TUI doesn't run it on every refresh (D132).
@@ -73,20 +102,26 @@ func newTUIBackend(d Deps) (*tuiBackend, error) {
 	if err != nil {
 		return nil, err
 	}
-	b := &tuiBackend{d: d}
+	b := &tuiBackend{d: d, shown: map[string]*projectCaches{}}
 	b.use(p)
 	return b, nil
 }
 
-// use makes p the project the backend shows, dropping every cache of the last one (D134).
+// use makes p the project the backend shows, with the caches it had when last shown (D134, D217).
+// Each is checked against its files, or has an age limit, just as when the project stays shown.
+// An aw.toml edited meanwhile is seen by the next Load's reload.
 func (b *tuiBackend) use(p *project) {
-	b.p = p
-	b.plans = &plan.Scanner{Root: p.Root, Exclude: p.Config.Settings.PlansExclude, Now: b.d.Now}
-	b.usage = &turnReader{}
-	b.loops, b.loopsErr, b.loopsAt = nil, "", time.Time{}
-	b.cfgErr, b.problems, b.problemsAt, b.projectsAt = "", nil, time.Time{}, time.Time{}
-	b.moreMail = map[string]int{}
-	b.cfgMod = b.configMod()
+	b.p, b.cfgErr, b.moreMail = p, "", map[string]int{}
+	c := b.shown[p.Home]
+	if c == nil {
+		c = &projectCaches{plans: &plan.Scanner{Root: p.Root, Now: b.d.Now},
+			usage: &turnReader{path: filepath.Join(p.Home, "state", "usage-offsets.json")}, cfgMod: b.configMod()}
+		b.shownMu.Lock()
+		b.shown[p.Home] = c
+		b.shownMu.Unlock()
+	}
+	b.projectCaches = c
+	b.plans.Exclude = p.Config.Settings.PlansExclude
 	b.d.remember(p.Home)
 }
 
@@ -158,8 +193,16 @@ func (b *tuiBackend) Turns() ([]usage.Turn, error) {
 	b.mu.Unlock()
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if !r.restored {
+		r.Restore(r.path)
+		r.restored = true
+	}
 	r.Prices = p.Config.Prices // aw.toml may have been reloaded
-	return p.readTurns(claudeHome, agents, &r.Reader)
+	turns, err := p.readTurns(claudeHome, agents, &r.Reader)
+	if err == nil {
+		_ = r.Save(r.path, saveEvery) // a cache: the turns are good without it
+	}
+	return turns, err
 }
 
 // parallel runs every f at once and returns when all have ended.
@@ -578,6 +621,7 @@ func tuiCmd(d Deps) *cobra.Command {
 			if err != nil {
 				return err
 			}
+			defer b.saveUsage()
 			u := b.p.Config.UI
 			if u.DefaultView != "" && !ui.ValidView(u.DefaultView) {
 				return fmt.Errorf("[ui] default_view: %q is not a view", u.DefaultView)
