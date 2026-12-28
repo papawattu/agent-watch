@@ -7,9 +7,15 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
+	"github.com/muesli/termenv"
 
 	"agent-watch/internal/persona"
 	"agent-watch/internal/tmux"
@@ -226,6 +232,53 @@ func TestTUICommand(t *testing.T) {
 	}
 	if _, ok := e.tuis[0].(*ui.App); !ok {
 		t.Fatalf("model is %T", e.tuis[0])
+	}
+}
+
+// D220: aw tui draws with [ui] color_profile, or with what the environment says, while it runs.
+func TestTUIColorProfile(t *testing.T) {
+	e := newEnv(t)
+	e.run("", "init")
+	toml := filepath.Join(e.root, ".aw", "aw.toml")
+	base, err := os.ReadFile(toml)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := lipgloss.ColorProfile()
+	for _, c := range []struct {
+		conf, footer string
+		want         termenv.Profile
+	}{
+		{"", "", termenv.TrueColor},
+		{"\n[ui]\ncolor_profile = \"auto\"\n", "", termenv.TrueColor},
+		{"\n[ui]\ncolor_profile = \"256\"\n", "Colors: 256", termenv.ANSI256},
+	} {
+		if err := os.WriteFile(toml, append(slices.Clone(base), c.conf...), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		var out, errb bytes.Buffer
+		d := e.deps("", &out, &errb, "")
+		d.Getenv = func(k string) string { return map[string]string{"TERM": "xterm-256color", "COLORTERM": "truecolor"}[k] }
+		ran := false
+		d.RunTUI = func(m tea.Model) error {
+			ran = true
+			if got := lipgloss.ColorProfile(); got != c.want {
+				t.Errorf("%q: %s, want %s", c.conf, got.Name(), c.want.Name())
+			}
+			m, _ = m.Update(tea.WindowSizeMsg{Width: 120, Height: 30})
+			if v := ansi.Strip(m.View()); strings.Contains(v, "Colors:") != (c.footer != "") || !strings.Contains(v, c.footer) {
+				t.Errorf("%q: footer, want %q:\n%s", c.conf, c.footer, v)
+			}
+			return nil
+		}
+		root := NewRoot(d)
+		root.SetArgs([]string{"tui"})
+		if err := root.Execute(); err != nil || !ran {
+			t.Fatalf("%q: ran %v: %v %s", c.conf, ran, err, errb.String())
+		}
+		if lipgloss.ColorProfile() != before {
+			t.Fatalf("%q: the profile wasn't put back", c.conf)
+		}
 	}
 }
 

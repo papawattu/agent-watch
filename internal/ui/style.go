@@ -11,28 +11,30 @@ import (
 	"agent-watch/internal/task"
 )
 
-// The dark default skin (PLAN §7.4). Row styles are named so tests can check them (D20).
+// The dark default skin (PLAN §7.4). Row styles are named so tests can check them (D20). Each colour
+// is one of the 256-colour palette's, so terminals with fewer colours get what they always had, but
+// for the greys on 256 colours: termenv never picks the palette's grey ramp, so they are a step lighter (D220).
 var (
 	styles = map[string]lipgloss.Style{
-		"idle":    lipgloss.NewStyle().Foreground(lipgloss.Color("51")),
-		"busy":    lipgloss.NewStyle().Foreground(lipgloss.Color("46")),
-		"waiting": lipgloss.NewStyle().Foreground(lipgloss.Color("226")),
-		"error":   lipgloss.NewStyle().Foreground(lipgloss.Color("196")),
-		"stopped": lipgloss.NewStyle().Foreground(lipgloss.Color("244")),
-		"":        lipgloss.NewStyle().Foreground(lipgloss.Color("252")),
+		"idle":    lipgloss.NewStyle().Foreground(lipgloss.Color("#00ffff")),
+		"busy":    lipgloss.NewStyle().Foreground(lipgloss.Color("#00ff00")),
+		"waiting": lipgloss.NewStyle().Foreground(lipgloss.Color("#ffff00")),
+		"error":   lipgloss.NewStyle().Foreground(lipgloss.Color("#ff0000")),
+		"stopped": lipgloss.NewStyle().Foreground(lipgloss.Color("#808080")),
+		"":        lipgloss.NewStyle().Foreground(lipgloss.Color("#d0d0d0")),
 	}
-	frameStyle  = lipgloss.NewStyle().Foreground(lipgloss.Color("39"))
-	titleStyle  = lipgloss.NewStyle().Foreground(lipgloss.Color("51")).Bold(true)
-	headerStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("255")).Bold(true)
-	keyStyle    = lipgloss.NewStyle().Foreground(lipgloss.Color("33"))
-	labelStyle  = lipgloss.NewStyle().Foreground(lipgloss.Color("208"))
-	logoStyle   = lipgloss.NewStyle().Foreground(lipgloss.Color("208"))
-	crumbStyle  = lipgloss.NewStyle().Foreground(lipgloss.Color("0")).Background(lipgloss.Color("208"))
-	flashStyle  = lipgloss.NewStyle().Foreground(lipgloss.Color("51"))
-	flashErr    = lipgloss.NewStyle().Foreground(lipgloss.Color("196")).Bold(true)
-	dialogStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("226"))
+	frameStyle  = lipgloss.NewStyle().Foreground(lipgloss.Color("#00afff"))
+	titleStyle  = lipgloss.NewStyle().Foreground(lipgloss.Color("#00ffff")).Bold(true)
+	headerStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("#eeeeee")).Bold(true)
+	keyStyle    = lipgloss.NewStyle().Foreground(lipgloss.Color("#0087ff"))
+	labelStyle  = lipgloss.NewStyle().Foreground(lipgloss.Color("#ff8700"))
+	logoStyle   = lipgloss.NewStyle().Foreground(lipgloss.Color("#ff8700"))
+	crumbStyle  = lipgloss.NewStyle().Foreground(lipgloss.Color("#000000")).Background(lipgloss.Color("#ff8700"))
+	flashStyle  = lipgloss.NewStyle().Foreground(lipgloss.Color("#00ffff"))
+	flashErr    = lipgloss.NewStyle().Foreground(lipgloss.Color("#ff0000")).Bold(true)
+	dialogStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("#ffff00"))
 	// attnStyle is for what waits on the human, such as a Loop plan to approve (D140).
-	attnStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("0")).Background(lipgloss.Color("226")).Bold(true)
+	attnStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("#000000")).Background(lipgloss.Color("#ffff00")).Bold(true)
 )
 
 // agentStyle names the style of an agent row (V2): the session state wins over the hook status.

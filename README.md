@@ -20,6 +20,8 @@ aw tui                # k9s-style UI: :agents :tasks :mail :inbox :threads :log 
                       #   :projects lists every aw project on this machine; enter switches the TUI to one
                       #   0-9 scope :mail/:agents/:tasks (1 human, 2-9 [ui] favorites); e edits
                       #   skin: .aw/skin.yaml or ~/.config/aw/skin.yaml (status.busy: "#00ff00", ...)
+                      #   colours: [ui] color_profile = auto (from NO_COLOR, COLORTERM and TERM), truecolor,
+                      #   256, 16 or ascii; try truecolor if ssh drops COLORTERM and the colours look coarse
 aw loop list          # coxswain Loops ([coxswain] context/namespaces in aw.toml); show/history/plan/diff/logs <loop>
 aw loop approve <loop> # human only, as are reject --reason, pause, resume, retry, redeliver
 aw loop purge         # human only: delete finished Loops aw no longer needs, and finished tasks'

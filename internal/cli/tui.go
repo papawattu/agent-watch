@@ -635,8 +635,14 @@ func tuiCmd(d Deps) *cobra.Command {
 				return err
 			}
 			defer ui.ApplySkin(skin)()
+			colors := string(u.ColorProfile)
+			defer ui.SetColorProfile(ui.ColorProfile(colors, d.Getenv))()
+			if colors == "auto" {
+				colors = ""
+			}
 			m := ui.New(b, ui.Options{Now: d.Now, Refresh: time.Duration(u.RefreshMS) * time.Millisecond, Spin: 100 * time.Millisecond, Version: Version,
-				DefaultView: u.DefaultView, Favorites: u.Favorites, Headless: u.Headless, Logoless: u.Logoless, Crumbsless: u.Crumbsless})
+				DefaultView: u.DefaultView, Favorites: u.Favorites, Headless: u.Headless, Logoless: u.Logoless, Crumbsless: u.Crumbsless,
+				Colors: colors})
 			if d.RunTUI != nil {
 				return d.RunTUI(m)
 			}

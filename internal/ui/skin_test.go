@@ -34,7 +34,7 @@ func TestSkin(t *testing.T) {
 	if styles["busy"].GetForeground() != lipgloss.Color("#00ff00") || crumbStyle.GetBackground() != lipgloss.Color("21") {
 		t.Fatalf("applied: %v %v", styles["busy"].GetForeground(), crumbStyle.GetBackground())
 	}
-	if styles["idle"].GetForeground() != lipgloss.Color("51") {
+	if styles["idle"].GetForeground() != lipgloss.Color("#00ffff") {
 		t.Fatal("a partial skin keeps the other colours")
 	}
 	restore()
