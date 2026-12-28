@@ -72,8 +72,6 @@ type resource struct {
 	// colour unless noteInfo.
 	note     func(a *App, scope string) string
 	noteInfo bool
-	draw     func(a *App, v *tableView, w, h int) []string // draws the rows instead of a table (D227); nil = a table
-	keys     func(a *App, v *tableView, k string) bool     // takes a key before the cursor does; nil = none
 	// scope applies number key n (0 all, 1 human, 2-9 favourites) to the view (D87); nil = none.
 	scope func(a *App, v *tableView, n int, who string) bool
 }
@@ -242,21 +240,10 @@ func (v *tableView) helpHints() []hint {
 	for _, sk := range v.res.sorts {
 		hs = append(hs, hint{sk.key, "Sort " + sk.label})
 	}
-	if v.res == agentsRes {
-		hs = append(hs, stripHints...)
-	}
 	return hs
 }
 
 func (v *tableView) handle(a *App, k tea.KeyMsg) (tea.Cmd, bool) {
-	if v.res == agentsRes { // D226
-		if cmd, ok := a.stripKey(k.String()); ok {
-			return cmd, true
-		}
-	}
-	if v.res.keys != nil && v.res.keys(a, v, k.String()) {
-		return nil, true
-	}
 	switch k.String() {
 	case "j", "down":
 		v.move(v.cursor + 1)
@@ -415,9 +402,6 @@ func (v *tableView) body(a *App, w, h int) []string {
 	v.line = -1
 	if h <= 0 {
 		return nil
-	}
-	if v.res.draw != nil {
-		return v.res.draw(a, v, w, h)
 	}
 	var top []string
 	if v.res.note != nil && h > 1 {

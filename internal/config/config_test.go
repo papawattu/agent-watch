@@ -296,16 +296,21 @@ func TestUISettings(t *testing.T) {
 			t.Errorf("%q: activity %q, want %q", doc, u.Activity, want)
 		}
 	}
-	// D226: the timeline.
-	if u := parse(t, "[team]\norchestrator = 1\n").UI; u.Timeline != "auto" || u.TimelineWindow != "24h" {
-		t.Errorf("timeline defaults: %q %q", u.Timeline, u.TimelineWindow)
+	// D237: the task list, and the settings and the view of the timeline that was there before.
+	for doc, want := range map[string]string{"": "auto", "task_list = \"auto\"\n": "auto", "task_list = \"off\"\n": "off",
+		"timeline = \"auto\"\n": "auto", "timeline = \"off\"\ntimeline_window = \"7d\"\n": "off", "timeline = \"off\"\ntask_list = \"auto\"\n": "auto"} {
+		if u := parse(t, "[team]\norchestrator = 1\n[ui]\n"+doc).UI; u.TaskList != want {
+			t.Errorf("%q: task_list %q, want %q", doc, u.TaskList, want)
+		}
 	}
-	if u := parse(t, "[team]\norchestrator = 1\n[ui]\ntimeline = \"off\"\ntimeline_window = \"7d\"\n").UI; u.Timeline != "off" || u.TimelineWindow != "7d" {
-		t.Errorf("timeline: %q %q", u.Timeline, u.TimelineWindow)
+	for _, view := range []string{"timeline", "tl"} {
+		if u := parse(t, "[team]\norchestrator = 1\n[ui]\ndefault_view = \""+view+"\"\n").UI; u.DefaultView != "" {
+			t.Errorf("default_view %s: %q, want :agents", view, u.DefaultView)
+		}
 	}
 	for bad, mention := range map[string]string{
+		"[ui]\ntask_list = \"on\"\n":       "task_list",
 		"[ui]\ntimeline = \"on\"\n":        "timeline",
-		"[ui]\ntimeline_window = \"3d\"\n": "timeline_window",
 		"[ui]\nactivity = \"side\"\n":      "activity",
 		"[ui]\nactivity_window = \"2h\"\n": "activity_window",
 		"[ui]\nactivity_scale = \"max\"\n": "activity_scale",
