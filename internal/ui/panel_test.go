@@ -197,6 +197,7 @@ func TestPanelFollows(t *testing.T) {
 	h.lacks("cox-builder-1")
 	check(h, "scrolled", "reviewer")
 	// A note above the header moves the rows down.
+	defer func() { agentsRes.note = nil }()
 	agentsRes.note = func(*App, string) string { return "a note" }
 	h = newOpts(t, panelTeam(0), 120, 20, Options{})
 	h.has("a note")

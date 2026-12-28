@@ -73,7 +73,16 @@ aw usage             # tokens, cost, tool calls and errors per agent (--by model
                      #   24h), red from burn_alert; a full bar is the team's peak, or burn_alert with
                      #   activity_scale = "burn"; B sorts by the rate now. From 120 columns a panel on the right has it
                      #   instead: tokens/min over 10 minutes, and how full each context is, with ! from context_handoff
-                     #   (a remote agent: its Loop's phase and tokens). [ui] activity = auto|column|panel|off,
+                     #   (a remote agent: its Loop's phase and tokens). [ui] activity = auto|column|panel|off
+                     #   (panel shows nothing below 120 columns; only auto falls back to the column).
+                     #   A timeline under :agents from 90 columns and 21 lines: tasks (open ones first, finished ones
+                     #   dimmed), the remote agents' Loops and the plan with the most linked tasks. A letter begins
+                     #   each state: n new, a assigned, p in progress, r review, c changes requested, ✓ approved or
+                     #   QA passed, q in QA, f QA failed, b blocked, ■ accepted or closed, ✗ rejected; then █ whoever
+                     #   it waits on worked, ░ they didn't, ▒ not known (remote agents, you). Plans: ▰ done, ▓ started,
+                     #   ▱ to do. [ and ] move it, + and - zoom, J/K select a line: then enter opens it, d
+                     #   shows a task's diff and esc (or moving in the table) goes back.
+                     #   [ui] timeline = auto|off, timeline_window = 12h|24h|48h|7d;
                      #   today's total on the bottom line, :usage (1-4 period, m by model, w by wake, enter
                       #   for turns). What it has read is kept in .aw/state/usage-offsets.json, so the next
                       #   aw tui reads only what is new (a cache: safe to delete). Claude cost needs [prices."<model>"] input/output/cache_write/cache_read

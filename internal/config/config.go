@@ -103,6 +103,10 @@ type UI struct {
 	Activity       string `toml:"activity"` // where: auto (default), column, panel or off (D224)
 	ActivityWindow string `toml:"activity_window"`
 	ActivityScale  string `toml:"activity_scale"`
+	// The timeline under :agents (D226): auto (default) or off, and the time it shows, 12h, 24h (default),
+	// 48h or 7d.
+	Timeline       string `toml:"timeline"`
+	TimelineWindow string `toml:"timeline_window"`
 }
 
 // ColorProfile is auto, truecolor, 256, 16 or ascii. The numbers may be written without quotes.
@@ -457,6 +461,18 @@ func Parse(data []byte, personas map[string]*persona.Persona) (*Config, error) {
 	}
 	if s := f.UI.ActivityScale; s != "peak" && s != "burn" {
 		return nil, fmt.Errorf("ui: activity_scale: %q is not peak or burn", s)
+	}
+	if f.UI.Timeline == "" {
+		f.UI.Timeline = "auto"
+	}
+	if f.UI.TimelineWindow == "" {
+		f.UI.TimelineWindow = "24h"
+	}
+	if s := f.UI.Timeline; s != "auto" && s != "off" {
+		return nil, fmt.Errorf("ui: timeline: %q is not auto or off", s)
+	}
+	if w := f.UI.TimelineWindow; !slices.Contains([]string{"12h", "24h", "48h", "7d"}, w) {
+		return nil, fmt.Errorf("ui: timeline_window: %q is not 12h, 24h, 48h or 7d", w)
 	}
 	if f.UI.RefreshMS < 100 {
 		return nil, fmt.Errorf("ui: refresh_ms must be at least 100, got %d", f.UI.RefreshMS)
