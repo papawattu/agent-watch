@@ -114,6 +114,8 @@ type App struct {
 	// turnsBusy is set while a read is under way, so refreshes don't pile up behind a slow one.
 	loaded, turnsIn, turnsBusy bool
 	loads                      int // loads under way; a refresh waits for them to end
+	// loopsWait is set while a wait for the list of Loops runs (D228).
+	loopsWait bool
 
 	// The timelines: when each agent had a turn, what the strip (D226) and :timeline (D227) show, and
 	// the key of the strip's selected lane.
@@ -144,6 +146,11 @@ type turnsMsg struct {
 	turns []usage.Turn
 	err   error
 	gen   int // as loadedMsg's
+}
+
+// loopsMsg says that the list of Loops a load left under way has ended (D228).
+type loopsMsg struct {
+	gen int // as loadedMsg's
 }
 
 // switchedMsg reports a project switch (D134), with the new project's first snapshot, so the
@@ -222,6 +229,20 @@ func (a *App) loadTurns() tea.Cmd {
 	return func() tea.Msg {
 		ts, err := a.b.Turns()
 		return turnsMsg{turns: ts, err: err, gen: gen}
+	}
+}
+
+// awaitLoops waits off the UI goroutine for the list of Loops the last load left under way, if any,
+// and then loads again: Load never waits for kubectl (D228).
+func (a *App) awaitLoops() tea.Cmd {
+	if !a.snap.LoopsBusy || a.loopsWait {
+		return nil
+	}
+	a.loopsWait = true
+	gen := a.gen
+	return func() tea.Msg {
+		a.b.AwaitLoops()
+		return loopsMsg{gen: gen}
 	}
 }
 
@@ -417,7 +438,13 @@ func (a *App) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.snap.Turns = a.snap.Turns // the last ones read stay until newer ones land
 		a.snap, a.loaded = m.snap, true
 		a.recomputeTop()
-		return a, tea.Batch(a.top().refresh(a), a.loadTurns())
+		return a, tea.Batch(a.top().refresh(a), a.loadTurns(), a.awaitLoops())
+	case loopsMsg:
+		if m.gen != a.gen {
+			return a, nil // of the project before a switch
+		}
+		a.loopsWait = false
+		return a, a.load()
 	case turnsMsg:
 		if m.gen != a.gen {
 			return a, nil // read from the project before a switch
@@ -457,14 +484,14 @@ func (a *App) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		a.gen++
 		a.snap = m.snap
-		a.loaded, a.turnsIn, a.turnsBusy, a.loads = m.loadErr == nil, false, false, 0
+		a.loaded, a.turnsIn, a.turnsBusy, a.loads, a.loopsWait = m.loadErr == nil, false, false, 0, false
 		a.work, a.stripAt.back = nil, 0
 		if m.loadErr != nil {
 			a.flashError("switched to " + m.name + ", but loading it failed: " + m.loadErr.Error())
 		} else {
 			a.setFlash("switched to "+m.name, false)
 		}
-		return a, tea.Batch(a.reset(newTable(agentsRes, "", "")), a.loadTurns())
+		return a, tea.Batch(a.reset(newTable(agentsRes, "", "")), a.loadTurns(), a.awaitLoops())
 	case actionMsg:
 		a.doing = ""
 		if m.err != nil {

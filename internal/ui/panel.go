@@ -80,6 +80,9 @@ func (a *App) loopGauge(agent string) (text, tokens string) {
 	if a.snap.Coxswain == "" || a.snap.LoopsErr != "" {
 		return "?", "" // as its STATUS
 	}
+	if a.snap.LoopsLoading {
+		return pending, ""
+	}
 	var l coxswain.Loop
 	l, ok := agentLoop(a.snap.Loops, agent)
 	if !ok {

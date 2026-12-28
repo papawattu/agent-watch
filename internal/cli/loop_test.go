@@ -115,21 +115,25 @@ func TestTUIBackendLoops(t *testing.T) {
 		}
 		return n
 	}
-	s, err := b.Load()
-	if err != nil || s.Coxswain != "kc" || len(s.Loops) != 5 || s.LoopsErr != "" {
-		t.Fatalf("load: %v %q %d %q", err, s.Coxswain, len(s.Loops), s.LoopsErr)
+	s := load(t, b)
+	if s.Coxswain != "kc" || len(s.Loops) != 5 || s.LoopsErr != "" {
+		t.Fatalf("load: %q %d %q", s.Coxswain, len(s.Loops), s.LoopsErr)
 	}
-	s, _ = b.Load() // a second later: the cached list
+	s = load(t, b) // a second later: the cached list
 	if lists() != 1 || len(s.Loops) != 5 {
 		t.Fatalf("listed %d times; %d loops", lists(), len(s.Loops))
 	}
 	e.clk = e.clk.Add(16 * time.Second)
 	e.clusterErr = errors.New("connection refused")
-	s, err = b.Load()
-	if err != nil || lists() != 2 || s.LoopsErr == "" || !strings.Contains(s.LoopsErr, "connection refused") {
-		t.Fatalf("after the poll interval, unreachable: %v, %d lists, %q", err, lists(), s.LoopsErr)
+	s = load(t, b)
+	if lists() != 2 || len(s.Loops) != 5 || !strings.Contains(s.LoopsErr, "connection refused") {
+		t.Fatalf("after the poll interval, unreachable: %d lists, %d loops, %q", lists(), len(s.Loops), s.LoopsErr)
 	}
 	e.clusterErr = nil
+	e.clk = e.clk.Add(16 * time.Second)
+	if s = load(t, b); lists() != 3 || s.LoopsErr != "" || len(s.Loops) != 5 {
+		t.Fatalf("reachable again: %d lists, %d loops, %q", lists(), len(s.Loops), s.LoopsErr)
+	}
 	e.cluster["kubectl-cox --context kc -n samples history paused"] = []byte("decisions\n")
 	if out, err := b.Loop("samples", "paused", "history"); err != nil || out != "decisions\n" {
 		t.Fatalf("Loop: %q %v", out, err)

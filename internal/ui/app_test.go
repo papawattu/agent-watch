@@ -43,6 +43,9 @@ type fake struct {
 	turnsGate  chan struct{}
 	turnsCalls atomic.Int32
 	turnsErr   error
+	// loopsGate and loopsCalls are the same for AwaitLoops.
+	loopsGate  chan struct{}
+	loopsCalls atomic.Int32
 	// switchTo is the snapshot Load returns after a successful Switch (D134).
 	switchTo *Snapshot
 }
@@ -84,6 +87,15 @@ func (f *fake) Turns() ([]usage.Turn, error) {
 		<-gate
 	}
 	return turns, err
+}
+
+// AwaitLoops ends when loopsGate closes; a snapshot with LoopsBusy needs one.
+func (f *fake) AwaitLoops() {
+	gate := f.loopsGate
+	f.loopsCalls.Add(1)
+	if gate != nil {
+		<-gate
+	}
 }
 func (f *fake) Switch(home string) error {
 	f.calls = append(f.calls, "switch "+home)

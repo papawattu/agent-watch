@@ -67,6 +67,9 @@ type Snapshot struct {
 	Coxswain string
 	Loops    []coxswain.Loop
 	LoopsErr string
+	// LoopsLoading: no list has answered yet, so an empty Loops says nothing. LoopsBusy: a list is
+	// under way, and AwaitLoops waits for it (D228).
+	LoopsLoading, LoopsBusy bool
 	// ConfigErr is why an edit to aw.toml wasn't applied: the TUI keeps the last good config (D114).
 	ConfigErr string
 	// Problems are the doctor's findings, worst first (D132): duplicate teams, a damaged state.
@@ -192,6 +195,9 @@ type Backend interface {
 	Edit(kind, name string) (*exec.Cmd, error)
 	// Loop runs kubectl-cox <args...> for a Loop and returns its output (D99).
 	Loop(ns, name string, args ...string) (string, error)
+	// AwaitLoops returns when the list of Loops under way, if there is one, has ended. The next Load
+	// has its Loops (D228).
+	AwaitLoops()
 	// Switch makes the backend show the project whose .aw is home (D134).
 	Switch(home string) error
 	// SetHarness switches an agent to "<runtime> [model]", or back to its persona's harnesses
