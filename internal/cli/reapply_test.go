@@ -44,6 +44,15 @@ func (e *env) onMain(want bool, files ...string) {
 	}
 }
 
+// wantOut checks how many reverts keep T-1's work off main.
+func (e *env) wantOut(n int) {
+	e.t.Helper()
+	p := e.project()
+	if rs, err := p.takenOut(e.onFile("T-1"), "main"); err != nil || len(rs) != n {
+		e.t.Fatalf("taken out by %v, %v; want %d", rs, err, n)
+	}
+}
+
 func (e *env) revertHead() {
 	e.t.Helper()
 	args := []string{"revert", "--no-edit", "HEAD"}
@@ -95,6 +104,7 @@ func TestMergeFixAfterRevert(t *testing.T) {
 		before := e.git(e.root, "rev-parse", "HEAD")
 		e.run("devops", "merge", "T-1")
 		e.onMain(true, all...)
+		e.wantOut(0)
 		e.noTrees()
 		if s := e.git(e.root, "log", "-1", "--format=%s"); !strings.HasPrefix(s, "Merge T-1: ") {
 			t.Fatalf("subject: %s", s)
@@ -110,6 +120,7 @@ func TestMergeFixAfterRevert(t *testing.T) {
 		}
 		e.revertHead() // one revert takes all of it out again
 		e.onMain(false, all...)
+		e.wantOut(1) // the newest revert only: what it took out had the older work in it
 	}
 	// Reverted with nothing new on the branch: re-applied as before, whole.
 	e.fixedTask("T-1", "builder-1", "", "", nil)
@@ -322,11 +333,7 @@ func TestMergeFixOldMessages(t *testing.T) {
 	e.git(e.root, "revert", "--no-edit", "HEAD")
 	e.git(e.root, "commit", "-q", "--amend", "-m", "Reapply T-1: Feature T-1 (revert "+e.git(e.root, "rev-parse", "HEAD~1")[:10]+")")
 	e.fixedTask("T-1", "builder-1", "two.go", "package feature\n", nil)
-	p := e.project()
-	tk, _ := p.Tasks.Get("T-1")
-	if rs, err := p.takenOut(tk, "main"); err != nil || len(rs) != 0 {
-		t.Fatalf("re-applied, but taken out by %v, %v", rs, err)
-	}
+	e.wantOut(0)
 	e.git(e.root, "revert", "--no-edit", "HEAD")
 	reword()
 	e.run("devops", "merge", "T-1")
@@ -367,4 +374,18 @@ func TestMergeFixFileInTheWay(t *testing.T) {
 	if b, _ := os.ReadFile(one); string(b) != "mine\n" {
 		t.Fatalf("one.go: %q", b)
 	}
+}
+
+// D239 with D233: the merge that puts work back is announced once it is pushed, like any other.
+func TestMergeFixPushed(t *testing.T) {
+	e, _ := pushProject(t, "", "")
+	e.approvedTask("T-1", "builder-1", "one.go")
+	e.run("devops", "merge", "T-1")
+	e.revertHead()
+	e.fixedTask("T-1", "builder-1", "two.go", "package feature\n", nil)
+	e.run("devops", "merge", "T-1")
+	e.wantState("T-1", task.Approved, 0)
+	e.git(e.root, "push", "-q", "origin", "main")
+	e.run("", "watch", "--once")
+	e.wantState("T-1", task.InQA, 1)
 }
