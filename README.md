@@ -120,6 +120,13 @@ aw watch --once       # one watcher pass: restart crashed agents, start new sess
                       #   idle agent waits until the newest is that old (at most 3x that for the
                       #   oldest), so a burst is one 📬; urgent mail doesn't wait. Both are logged to
                       #   .aw/state/typed.jsonl and counted by aw usage
+                      #   Reminders: a newer one about a task replaces the unread older one. Nobody is
+                      #   reminded of new tasks while every running builder has one; when a builder
+                      #   frees up, whoever assigns is told at once, with the new tasks; also when every
+                      #   T-n that aw task wait --until names is approved (or merged, when the text
+                      #   says so), and when a review has no reviewer for task_stale. Tasks nobody on
+                      #   the team can move (in QA with no qa agent) are a line in your summary, or one
+                      #   mail to you with the summary off
 aw schedule           # scheduled jobs: name, kind, every/at, last run, result, next (--json). The
                       #   watcher starts due jobs in the background each pass (one run per job at a
                       #   time, sh -c in the project root, its process group killed at timeout) and keeps
@@ -330,6 +337,8 @@ the full commit:
 
 Where the header has no room for a long one without covering a key hint, it is shortened: `v0.2.0+3*` is 3
 commits after v0.2.0, and `*` stands for `-dirty`.
+
+Releases are the human's, with `make release`: [docs/RELEASING.md](docs/RELEASING.md) has when, which number, and how.
 
 Each agent gets an **agent-watch skill** (how to use `aw`: mail, tasks, hand-offs, with only the
 references its capabilities need), installed per agent at launch: claude-code `--plugin-dir`,

@@ -216,6 +216,40 @@ func TestPushAfterRevertOrDrop(t *testing.T) {
 	}
 }
 
+// D233: the steps devops is told to take when the build breaks before the push, with a later merge on
+// top: send the task back, drop the merge, merge the later task again. The fix then brings all the
+// work in, and each task is announced once.
+func TestDropBrokenMerge(t *testing.T) {
+	e, _ := pushProject(t, "", "")
+	e.approvedTask("T-1", "builder-1", "one.go")
+	e.approvedTask("T-2", "builder-2", "two.go")
+	e.run("devops", "merge", "T-1")
+	broken := e.git(e.root, "rev-parse", "--short=10", "HEAD")
+	e.run("devops", "merge", "T-2")
+
+	e.run("devops", "mail", "send", "builder-1", "-s", "broken", "--kind", "changes-requested", "--task", "T-1", "-m", "the build")
+	e.git(e.root, "reset", "-q", "--keep", broken+"^1")
+	if out := e.run("devops", "merge", "T-2"); !strings.Contains(out, "merged T-2 into main") {
+		t.Fatalf("the later task again: %s", out)
+	}
+	e.run("builder-1", "task", "start", "T-1")
+	e.commit(e.worktree("builder-1"), "fix.go", "package feature\n", "fix")
+	e.run("builder-1", "mail", "send", "reviewer", "-s", "again", "--kind", "review-request", "--task", "T-1", "-m", "please")
+	e.run("reviewer", "mail", "send", "devops", "-s", "ok", "--kind", "approved", "--task", "T-1", "-m", "LGTM")
+	e.run("devops", "merge", "T-1")
+	for _, f := range []string{"one.go", "two.go", "fix.go"} {
+		if _, err := os.Stat(filepath.Join(e.root, f)); err != nil {
+			t.Errorf("%s isn't on main", f)
+		}
+	}
+	e.wantState("T-1", task.Approved, 0)
+	e.wantState("T-2", task.Approved, 0)
+	e.git(e.root, "push", "-q", "origin", "main")
+	e.run("", "watch", "--once")
+	e.wantState("T-1", task.InQA, 1)
+	e.wantState("T-2", task.InQA, 1)
+}
+
 // D233: a revert that was itself reverted leaves the merge in place.
 func TestPushAfterRevertedRevert(t *testing.T) {
 	e, _ := pushProject(t, "", "")

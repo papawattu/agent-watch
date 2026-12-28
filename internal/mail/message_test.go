@@ -20,6 +20,7 @@ func sampleMessage() *Message {
 		Priority:   "urgent",
 		Kind:       "task",
 		Task:       "T-7",
+		Topic:      "task:T-7",
 		Body:       "Line one.\n\nLine three after a blank line.\n",
 	}
 }
@@ -37,7 +38,7 @@ func TestFormatParseRoundTrip(t *testing.T) {
 	}
 	if got.ID != want.ID || got.From != want.From || got.Subject != want.Subject ||
 		!got.Date.Equal(want.Date) || got.InReplyTo != want.InReplyTo || got.Hops != want.Hops ||
-		got.Priority != want.Priority || got.Kind != want.Kind || got.Task != want.Task || got.Body != want.Body {
+		got.Priority != want.Priority || got.Kind != want.Kind || got.Task != want.Task || got.Topic != want.Topic || got.Body != want.Body {
 		t.Fatalf("round trip mismatch:\nwant %+v\ngot  %+v", want, got)
 	}
 	if strings.Join(got.To, ",") != "builder-1,builder-2" || strings.Join(got.Cc, ",") != "human" ||

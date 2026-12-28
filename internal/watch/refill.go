@@ -97,19 +97,19 @@ func (w *Watcher) refill(st *state, tasks []*task.Task, now time.Time, r *Report
 	}
 	switch {
 	case d.Mailed.IsZero():
-		if _, err := w.Store.Send(&mail.Message{From: mail.Watcher, To: to, Cc: cc, Kind: "request", Priority: "normal",
+		if _, err := w.Store.Send(&mail.Message{From: mail.Watcher, To: to, Cc: cc, Kind: "request", Priority: "normal", Topic: dryTopic,
 			Subject: "The task board is dry: cut the next work", Body: state + "\n\n" + ask + "\n"}); err != nil {
 			return fmt.Errorf("refill mail: %w", err)
 		}
 		d.Mailed, r.Refill = now, "asked"
 	case d.Reminded.IsZero() && now.Sub(d.Mailed) >= or(w.RefillRemind, 2*time.Hour):
-		if _, err := w.Store.Send(&mail.Message{From: mail.Watcher, To: to, Cc: cc, Kind: "request", Priority: "normal",
+		if _, err := w.Store.Send(&mail.Message{From: mail.Watcher, To: to, Cc: cc, Kind: "request", Priority: "normal", Topic: dryTopic,
 			Subject: "Still dry: the task board needs work", Body: state + " You were asked " + ago(now.Sub(d.Mailed)) + " ago.\n\n" + ask + "\n"}); err != nil {
 			return fmt.Errorf("refill reminder: %w", err)
 		}
 		d.Reminded, r.Refill = now, "reminded"
 	case !d.Escalated && w.RefillEscalate > 0 && now.Sub(d.Mailed) >= w.RefillEscalate:
-		if _, err := w.Store.Send(&mail.Message{From: mail.Watcher, To: []string{mail.Human}, Kind: "status",
+		if _, err := w.Store.Send(&mail.Message{From: mail.Watcher, To: []string{mail.Human}, Kind: "status", Topic: dryTopic,
 			Subject: fmt.Sprintf("The task board has been dry for %s", ago(dry)),
 			Body: state + "\n\n" + strings.Join(to, ", ") + " were asked for work " + ago(now.Sub(d.Mailed)) +
 				" ago and reminded, and no work has come. Check their inbox and notes (aw peek " + to[0] + "), or give them the next goal.\n"}); err != nil {
