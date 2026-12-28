@@ -13,7 +13,7 @@ func TestVersion(t *testing.T) {
 	if got, want := e.run("", "--version"), version.Get().String()+"\n"; got != want || got == "\n" {
 		t.Errorf("aw --version: %q, want %q", got, want)
 	}
-	o, err := uiOptions(config.UI{ActivityWindow: "30m", TimelineWindow: "24h"})
+	o, err := uiOptions(config.UI{ActivityWindow: "30m"})
 	if err != nil {
 		t.Fatal(err)
 	}

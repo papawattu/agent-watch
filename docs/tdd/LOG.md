@@ -4327,6 +4327,23 @@ The gap: when a remote task's Loop fails, D118 blocks the task. When the human u
 - **Mutants caught:** 8: tags that aren't versions, only annotated tags, no `-dirty` from git or from the build info, no commit, a version over a hint, never whole, cut instead of shortened.
 - **Left for later:** the release command and docs/RELEASING.md. The strategy came while this was being built, and is too much for one review with it.
 
+## Cycle 132: make release, with the release strategy built in (D231, T-23)
+
+- **Why.** The human asked for versioned releases on GitHub that follow a strategy. The strategy is in docs/RELEASING.md; the command enforces what it can of it.
+- **D231.**
+  - **A Go program, `go run ./scripts/release`,** behind `make release`, with only the standard library. The shell script of the first draft had no good place for comparing versions and counting reverts. It isn't an `aw` command, since it is about this repo only and is the human's: it refuses when `AW_AGENT` is set, in a dry run too.
+  - **The version** is `BUMP=minor|patch` from the newest final tag, or `VERSION`, which must be higher than the newest tag of either kind. So with v0.3.0-rc.1 out, `BUMP=patch` from v0.2.0 is refused.
+  - **Origin is asked, not the tracking refs,** with `git ls-remote`: they may be old, and a dry run shouldn't fetch. A release tag that isn't the same here and there stops it, also one that is only here, which an interrupted run leaves.
+  - **Notes** count merges and reverts per task, so a task merged twice and reverted once still ships. Reverts nest: git writes `Revert "Revert "Merge …` or `Reapply "Merge …`, `aw merge` writes `Reapply T-n: …`, and a revert of any of those takes the task out again, so each `Revert` around a subject turns its sign. A task of an earlier release that was reverted since is under `Taken out again`: the amendment doesn't ask for it, but it would ship unmentioned. `<` and `@` in titles are escaped, since GitHub would drop a `<loop>` and notify an `@name`.
+  - **The tag comes before the build,** so that the build says it, and is pushed after it. A failure before the push deletes the local tag. When a push reports an error, origin is asked whether it has the tag; if it can't be asked, the tag is kept.
+  - **Finishing** is the same command with `VERSION` and the tag on main's commit. It runs the tests and the build again, and takes over a draft that a failed `gh release create` left.
+  - **`make build` on a commit with a final and a candidate** stamps the final. `git describe` alone takes the newer annotated tag.
+  - **`DRY_RUN` and `YES`** take 1 or 0 (yes, no, true, false too); anything else is refused.
+- **Tests:** TestParseAndOrder, TestChoose, TestPrevious, TestNotes. In throwaway repos with the real Makefile, a bare origin and a stub gh: TestFirstRelease, TestReleaseInTurn, TestReleaseRefuses (23 refusals), TestReleaseNotForAgents, TestUncheckedTasks, TestReleaseAsks (on a pty), TestFinishRelease, TestReleasePushUnclear, and TestBuildVersion for the stamp. Those aren't in `make test-short`.
+- **Mutants caught:** 20, in each refusal that protects a tag, the push, the draft, the prerelease mark, the questions, the notes and the stamp. One only after a test was added: a `y` from a pipe confirmed the release when the terminal check was gone.
+- **Rehearsed** as a dry run in a clone of this repo with a scratch origin and a stub gh: v0.2.0 would list the 22 tasks merged so far, and every earlier commit under `Other commits`. Against GitHub only `gh release view` was run, by hand, for the words it uses when there is no release. **No tag, release or push was made.**
+- **Left to the human:** whether a change breaks something, and so needs a minor and an upgrade note. The command can't tell.
+
 ## Cycle 133: mail that moves a task goes to whoever acts next (D232, T-24)
 
 - **Why.** The human asked for less mail per task (0896767e24). Every approved, merged, qa-passed and accepted mail also went to people with nothing to do: in pixme the orchestrator gets 38% of all copies, and 22 of 400 qa-passed mails reached the product-owner. Persona text alone didn't settle who gets what.
@@ -4342,3 +4359,19 @@ The gap: when a remote task's Loop fails, D118 blocks the task. When the human u
 - **Existing projects** with their own copies of the personas keep the old text until they are edited. The routing holds for them anyway.
 - **Tests:** TestHears, TestRoute (mail), TestRouteFullTeam (each kind, without an address and with extra to and cc), TestRouteNoHolder, TestRouteSenderActsNext, TestRouteHuman, TestRouteOnlyMoves, TestRouteRemoteBuilder, TestRouteLocalBuilderWithRules, TestTaskListChanged. TestMerge expects the merged mail at qa alone, and TestAutoMergeCheck checks who hears with no qa.
 - **Mutants caught:** 14: review-request routed too, accepted or rejected to the wrong people, the managers in place of the human, mail back to its sender, the human's copies or own mail cut, the watcher's qa-passed sent to somebody, rules for a local owner or with a merge holder, an owner that is gone, `--changed` with one's own changes or with finished tasks the first time, mail with no address.
+
+## Cycle 139: a plain list of the open tasks under :agents, and no timeline (D237, T-30)
+
+- **Why.** The human found the timeline of Cycles 127 and 128 too complex: its marks and shades had to be learned, and it didn't say who has the next move. They chose this list on 2026-12-28; it overrules Q4 to Q7 and §2 of the spec, which now describes the list.
+- **D237.**
+  - **A line per open task:** icon, ID, title, a word for the state, who has the next move, the time in this state. The states, their groups and their words are in one place, `groupOf` in internal/ui/tasklist.go. The word is always there, so neither the icon nor the colour has to be known.
+  - **Who** is the watcher's `movers`, worked out from the snapshot's personas, and the human where nobody on the team has the capability. In this team that is `merge`, `qa` and `accept`.
+  - **A task that waits for something is under waiting,** whatever its state, and says for what. But what is stuck stays stuck, and what is in QA is only counted.
+  - **A title and what a task waits for are made one line,** without escapes: agents write them, and a line break in one made the frame higher than the terminal.
+  - **Rejected isn't stuck,** although the task said so: it is a finished state, nobody can move it on, and it would stay on the list for ever.
+  - **The table comes first.** The list has the lines the table leaves but one, which a filter or a prompt is typed on, so nothing moves then. The strip took at least 3 lines, whatever the table needed. It shows on narrow terminals too; the strip needed 90 columns.
+  - **Settings.** `[ui] task_list = auto|off` is new. The old ones still load: `timeline = "off"` turns the list off too unless `task_list` is set, `timeline_window` and the skin's `timeline.*`, `slice.*` and `loop.*` do nothing, and `default_view = "timeline"` is `:agents`. The list has the `status.*` colours, so a skin needs no new keys.
+- **Removed:** the strip, `:timeline` and `:tl`, their keys (`J` `K` `[` `]` `+` `-` `W`), the renderer, and the resource fields only it used. enter and d on `:agents` are the table's alone.
+- **Tests:** TestTaskStates (every state, with and without a wait), TestTaskListOrder, TestTaskListRoom (40 to 8 lines, with and without header and crumbs), TestTaskListWidths (24 to 200 columns), TestTaskListOneLine, TestTaskListEmpty, TestTaskListNoKeys, TestTaskListColours, TestTaskListGolden, TestSkinTimelineKeys, TestUIOptionsTaskList, and the settings in TestUISettings. Both `:agents` goldens have the list now.
+- **Mutants caught:** 27, in the groups, who moves, the order, the counts, the room, the widths and the old settings.
+- **Seen live** on this project's board at 60, 80 and 160 columns.

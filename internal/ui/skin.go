@@ -40,26 +40,21 @@ var skinKeys = map[string]func(c lipgloss.Color){
 
 var hexColour = regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)
 
-// themed are the keys of the meters and timelines. Each names a style of its own in styles, with the
+// themed are the keys of the meters. Each names a style of its own in styles, with the
 // colour of the base style given here unless the skin sets it (D221).
 var themed = map[string]func() lipgloss.Style{
-	"meter.low":         rowStyle("stopped"),
-	"meter.mid":         rowStyle("busy"),
-	"meter.high":        rowStyle("waiting"),
-	"meter.burn":        rowStyle("error"),
-	"timeline.new":      rowStyle("stopped"),
-	"timeline.assigned": func() lipgloss.Style { return frameStyle },
-	"timeline.progress": rowStyle("busy"),
-	"timeline.review":   rowStyle("waiting"),
-	"timeline.failed":   rowStyle("error"),
-	"timeline.done":     rowStyle("stopped"),
-	"timeline.waiting":  rowStyle("stopped"),
-	"slice.done":        rowStyle("idle"),
-	"slice.pending":     rowStyle("stopped"),
-	"slice.active":      rowStyle("busy"),
-	"loop.build":        rowStyle("busy"),
-	"loop.verify":       rowStyle("waiting"),
-	"loop.deliver":      rowStyle("idle"),
+	"meter.low":  rowStyle("stopped"),
+	"meter.mid":  rowStyle("busy"),
+	"meter.high": rowStyle("waiting"),
+	"meter.burn": rowStyle("error"),
+}
+
+// unused are the keys of the timeline that was under :agents until D237. A skin that has them still loads.
+var unused = map[string]bool{
+	"timeline.new": true, "timeline.assigned": true, "timeline.progress": true, "timeline.review": true,
+	"timeline.failed": true, "timeline.done": true, "timeline.waiting": true,
+	"slice.done": true, "slice.pending": true, "slice.active": true,
+	"loop.build": true, "loop.verify": true, "loop.deliver": true,
 }
 
 func rowStyle(name string) func() lipgloss.Style {
@@ -93,7 +88,7 @@ var themes = map[string]Skin{
 }
 
 func checkColour(k, v string) error {
-	if skinKeys[k] == nil && themed[k] == nil {
+	if skinKeys[k] == nil && themed[k] == nil && !unused[k] {
 		return fmt.Errorf("unknown skin key %q", k)
 	}
 	if n, err := strconv.Atoi(v); (err != nil || n < 0 || n > 255) && !hexColour.MatchString(v) {
