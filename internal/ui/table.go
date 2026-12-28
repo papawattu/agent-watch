@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
 
 	"agent-watch/internal/coxswain"
@@ -22,6 +23,7 @@ type row struct {
 	style string
 	bold  bool
 	data  any
+	meter *activity // drawn in the resource's meter column; nil = the cell's text (D222)
 }
 
 type hint struct{ key, label string }
@@ -48,6 +50,7 @@ type resource struct {
 	bindings    []binding // enter is bindings[0] when its key is "enter"
 	sorts       []sortKey
 	tail        bool                      // follow the last row, like kubectl get -w (D43)
+	meter       int                       // the column of row.meter, minMeter to maxMeter cells wide; 0 = none (D222)
 	optional    []int                     // columns dropped, in this order, before any is cut when space runs out (D74)
 	markable    bool                      // space marks rows for bulk actions (D84)
 	noRow       map[string]bool           // binding keys that work on an empty table too (the row is zero)
@@ -374,9 +377,12 @@ func (v *tableView) body(a *App, w, h int) []string {
 		}
 	}
 	// The header as drawn: the sorted column carries its arrow, and its width counts (D44).
-	cols := v.res.cols
+	cols := slices.Clone(v.res.cols)
+	meter := v.res.meter
+	if meter > 0 {
+		cols[meter] += " " + windowName(a.activityWindow())
+	}
 	if v.sortBy != nil {
-		cols = append([]string{}, cols...)
 		arrow := "↑"
 		if v.desc {
 			arrow = "↓"
@@ -387,6 +393,14 @@ func (v *tableView) body(a *App, w, h int) []string {
 	widths := slices.Clone(v.cellWidths(n)) // cut below to fit w
 	for i, c := range cols {
 		widths[i] = max(widths[i], ansi.StringWidth(c))
+	}
+	buckets := 0 // in the meters, all alike
+	for _, r := range v.rows {
+		if meter > 0 && r.meter != nil {
+			buckets = len(r.meter.rates)
+			widths[meter] = max(widths[meter], min(minMeter, buckets))
+			break
+		}
 	}
 	const gap = 2
 	drop := make([]bool, n)
@@ -407,6 +421,15 @@ func (v *tableView) body(a *App, w, h int) []string {
 			drop[i] = true
 		}
 	}
+	for _, i := range slices.Backward(v.res.optional) { // a narrow one may fit after a wide one went
+		if drop[i] {
+			drop[i] = false
+			drop[i] = total() > w
+		}
+	}
+	if buckets > 0 && !drop[meter] { // the meters take what is left over
+		widths[meter] += max(min(w-total(), min(maxMeter, buckets)-widths[meter]), 0)
+	}
 	for total() > w && widths[v.res.wide] > 12 {
 		widths[v.res.wide]--
 	}
@@ -422,8 +445,10 @@ func (v *tableView) body(a *App, w, h int) []string {
 		}
 		widths[widest]--
 	}
-	line := func(cells []string) string {
+	// line draws the cells in st, but for a meter, which has colours of its own.
+	line := func(cells []string, st lipgloss.Style, m *activity) string {
 		var b strings.Builder
+		done := "" // what comes before b
 		first := true
 		for i := range widths {
 			if drop[i] {
@@ -437,11 +462,20 @@ func (v *tableView) body(a *App, w, h int) []string {
 			if i < len(cells) {
 				c = cells[i]
 			}
+			if m != nil && i == meter {
+				done = st.Render(b.String()) + m.draw(widths[i])
+				b.Reset()
+				b.WriteString(strings.Repeat(" ", max(widths[i]-len(m.rates), 0)))
+				continue
+			}
 			b.WriteString(fit(c, widths[i]))
 		}
-		return fit(b.String(), w)
+		if done == "" {
+			return st.Render(fit(b.String(), w))
+		}
+		return fit(done+st.Render(b.String()+strings.Repeat(" ", max(w-total(), 0))), w)
 	}
-	out := []string{headerStyle.Render(line(cols))}
+	out := []string{line(cols, headerStyle, nil)}
 	visible := h - 1
 	v.page = visible
 	if v.cursor < v.offset {
@@ -460,7 +494,7 @@ func (v *tableView) body(a *App, w, h int) []string {
 			st = st.Reverse(true)
 			v.line = len(top) + len(out)
 		}
-		out = append(out, st.Render(line(r.cells)))
+		out = append(out, line(r.cells, st, r.meter))
 	}
 	if len(v.rows) == 0 && len(out) < h { // D115: an empty view says why
 		if e := v.emptyText(a); e != "" {
@@ -620,14 +654,17 @@ func logRows(a *App, _ string) []row {
 func init() {
 	agentsRes = &resource{
 		name: "Agents", crumb: "agents",
-		cols:     []string{"NAME", "PERSONA", "STATE", "STATUS", "TASK", "RUNTIME", "MODEL", "UNREAD", "TOKENS", "COST", "ACTIVE", "RESTARTS", "AGE"},
+		cols:     []string{"NAME", "PERSONA", "STATE", "STATUS", "TASK", "RUNTIME", "MODEL", "UNREAD", "ACTIVITY", "TOKENS", "COST", "ACTIVE", "RESTARTS", "AGE"},
 		wide:     0,
-		optional: []int{12, 11, 9, 8}, // AGE, RESTARTS, COST, then TOKENS
+		meter:    8,
+		optional: []int{13, 12, 10, 8, 9}, // AGE, RESTARTS, COST, ACTIVITY, then TOKENS
 		markable: true,
 		scope:    filterScope(true),
 		rows: func(a *App, _ string) []row {
 			var out []row
-			today, burning := a.usageToday(), a.burning()
+			today, rates := a.usageToday(), a.rates()
+			burning := a.burning(rates)
+			meters := a.activities(burning)
 			approving := map[string]bool{}
 			for _, l := range a.awaiting() {
 				approving[l.Labels[coxswain.AgentLabel]] = true
@@ -635,9 +672,13 @@ func init() {
 			for _, ag := range a.snap.Agents {
 				u := today[ag.Name]
 				ag.Tokens, ag.Cost, ag.CostKnown = u.Tokens(), u.Cost, u.Turns == 0 || u.CostKnown
+				ag.Rate = rates[ag.Name]
 				tokens, cost := usage.Human(ag.Tokens), usage.Money(ag.Cost, ag.CostKnown)
+				meter := "-"
 				if !a.turnsIn {
-					tokens, cost = pending, pending
+					tokens, cost, meter = pending, pending, pending
+				} else if meters[ag.Name] != nil {
+					meter = "" // drawn to fit
 				}
 				state := ag.State
 				if state == "exited" {
@@ -663,9 +704,9 @@ func init() {
 				if len(notes) > 0 {
 					status += " (" + strings.Join(notes, ", ") + ")"
 				}
-				out = append(out, row{key: ag.Name, style: st, bold: bold, data: ag, cells: []string{
+				out = append(out, row{key: ag.Name, style: st, bold: bold, data: ag, meter: meters[ag.Name], cells: []string{
 					ag.Name, dash(ag.Persona), state, status, dash(ag.Task), dash(ag.Runtime), dash(ag.Model),
-					strconv.Itoa(ag.Unread), tokens, cost, active,
+					strconv.Itoa(ag.Unread), meter, tokens, cost, active,
 					restarts(ag), startedAge(a, ag)}})
 			}
 			return out
@@ -718,8 +759,9 @@ func init() {
 			{"N", "name", 0, byCell(0)},
 			{"S", "status", 3, byCell(3)},
 			{"U", "unread", 7, func(x, y row) bool { return x.data.(AgentRow).Unread < y.data.(AgentRow).Unread }},
-			{"T", "tokens", 8, func(x, y row) bool { return x.data.(AgentRow).Tokens < y.data.(AgentRow).Tokens }},
-			{"A", "activity", 10, func(x, y row) bool { return x.data.(AgentRow).Activity.Before(y.data.(AgentRow).Activity) }},
+			{"B", "burn rate", 8, func(x, y row) bool { return x.data.(AgentRow).Rate < y.data.(AgentRow).Rate }},
+			{"T", "tokens", 9, func(x, y row) bool { return x.data.(AgentRow).Tokens < y.data.(AgentRow).Tokens }},
+			{"A", "last active", 11, func(x, y row) bool { return x.data.(AgentRow).Activity.Before(y.data.(AgentRow).Activity) }},
 		},
 	}
 	tasksRes = &resource{

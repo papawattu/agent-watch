@@ -283,7 +283,16 @@ func TestUISettings(t *testing.T) {
 			t.Errorf("%q: color_profile %q, want %q", doc, c.UI.ColorProfile, want)
 		}
 	}
+	// D222: the ACTIVITY meters.
+	if u := parse(t, "[team]\norchestrator = 1\n").UI; u.ActivityWindow != "1h" || u.ActivityScale != "peak" {
+		t.Errorf("activity defaults: %q %q", u.ActivityWindow, u.ActivityScale)
+	}
+	if u := parse(t, "[team]\norchestrator = 1\n[ui]\nactivity_window = \"24h\"\nactivity_scale = \"burn\"\n").UI; u.ActivityWindow != "24h" || u.ActivityScale != "burn" {
+		t.Errorf("activity: %q %q", u.ActivityWindow, u.ActivityScale)
+	}
 	for bad, mention := range map[string]string{
+		"[ui]\nactivity_window = \"2h\"\n": "activity_window",
+		"[ui]\nactivity_scale = \"max\"\n": "activity_scale",
 		"[ui]\ncolor_profile = \"88\"\n":   "color_profile",
 		"[ui]\nrefresh_ms = 50\n":          "refresh_ms",
 		"[ui]\nfavorites = [\"nobody\"]\n": "nobody",

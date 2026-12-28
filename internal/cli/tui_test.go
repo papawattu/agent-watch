@@ -17,6 +17,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	"github.com/muesli/termenv"
 
+	"agent-watch/internal/config"
 	"agent-watch/internal/persona"
 	"agent-watch/internal/tmux"
 	"agent-watch/internal/ui"
@@ -278,6 +279,20 @@ func TestTUIColorProfile(t *testing.T) {
 		}
 		if lipgloss.ColorProfile() != before {
 			t.Fatalf("%q: the profile wasn't put back", c.conf)
+		}
+	}
+}
+
+// D222: the ACTIVITY settings reach the TUI.
+func TestUIOptionsActivity(t *testing.T) {
+	for _, c := range []struct {
+		window, scale string
+		want          time.Duration
+		burn          bool
+	}{{"1h", "peak", time.Hour, false}, {"24h", "burn", 24 * time.Hour, true}} {
+		o, err := uiOptions(config.UI{ActivityWindow: c.window, ActivityScale: c.scale})
+		if err != nil || o.ActivityWindow != c.want || o.ActivityBurn != c.burn {
+			t.Errorf("%s %s: %s %v %v", c.window, c.scale, o.ActivityWindow, o.ActivityBurn, err)
 		}
 	}
 }

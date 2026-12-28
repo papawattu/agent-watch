@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"agent-watch/internal/config"
 	"agent-watch/internal/coxswain"
 	"agent-watch/internal/persona"
 	"bytes"
@@ -611,6 +612,21 @@ func (b *tuiBackend) Thread(box, id string) (string, error) {
 	return w.String(), nil
 }
 
+// uiOptions is [ui] as the TUI takes it.
+func uiOptions(u config.UI) (ui.Options, error) {
+	window, err := time.ParseDuration(u.ActivityWindow)
+	if err != nil {
+		return ui.Options{}, fmt.Errorf("[ui] activity_window: %w", err)
+	}
+	colors := string(u.ColorProfile)
+	if colors == "auto" {
+		colors = ""
+	}
+	return ui.Options{Refresh: time.Duration(u.RefreshMS) * time.Millisecond, Spin: 100 * time.Millisecond, Version: Version,
+		DefaultView: u.DefaultView, Favorites: u.Favorites, Headless: u.Headless, Logoless: u.Logoless, Crumbsless: u.Crumbsless,
+		Colors: colors, ActivityWindow: window, ActivityBurn: u.ActivityScale == "burn"}, nil
+}
+
 func tuiCmd(d Deps) *cobra.Command {
 	return &cobra.Command{
 		Use:   "tui",
@@ -635,14 +651,13 @@ func tuiCmd(d Deps) *cobra.Command {
 				return err
 			}
 			defer ui.ApplySkin(skin)()
-			colors := string(u.ColorProfile)
-			defer ui.SetColorProfile(ui.ColorProfile(colors, d.Getenv))()
-			if colors == "auto" {
-				colors = ""
+			defer ui.SetColorProfile(ui.ColorProfile(string(u.ColorProfile), d.Getenv))()
+			o, err := uiOptions(u)
+			if err != nil {
+				return err
 			}
-			m := ui.New(b, ui.Options{Now: d.Now, Refresh: time.Duration(u.RefreshMS) * time.Millisecond, Spin: 100 * time.Millisecond, Version: Version,
-				DefaultView: u.DefaultView, Favorites: u.Favorites, Headless: u.Headless, Logoless: u.Logoless, Crumbsless: u.Crumbsless,
-				Colors: colors})
+			o.Now = d.Now
+			m := ui.New(b, o)
 			if d.RunTUI != nil {
 				return d.RunTUI(m)
 			}

@@ -181,18 +181,24 @@ func init() {
 	}
 }
 
-// burning is the agents whose rate is above the snapshot's BurnAlert (D78).
-func (a *App) burning() map[string]bool {
-	out := map[string]bool{}
-	if a.snap.BurnAlert <= 0 {
-		return out
-	}
+// rates is each agent's usage.Rate: tokens per minute now.
+func (a *App) rates() map[string]float64 {
 	byAgent := map[string][]usage.Turn{}
 	for _, t := range a.snap.Turns {
 		byAgent[t.Agent] = append(byAgent[t.Agent], t)
 	}
+	out := map[string]float64{}
 	for name, ts := range byAgent {
-		if usage.Rate(ts, a.now()) > float64(a.snap.BurnAlert) {
+		out[name] = usage.Rate(ts, a.now())
+	}
+	return out
+}
+
+// burning is the agents whose rate is above the snapshot's BurnAlert (D78).
+func (a *App) burning(rates map[string]float64) map[string]bool {
+	out := map[string]bool{}
+	for name, r := range rates {
+		if alert := a.snap.BurnAlert; alert > 0 && r > float64(alert) {
 			out[name] = true
 		}
 	}

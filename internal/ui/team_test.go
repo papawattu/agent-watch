@@ -92,7 +92,7 @@ func TestRestartsAndAge(t *testing.T) {
 	h.has("RESTARTS", "AGE")
 	for _, r := range h.a.top().(*tableView).rows {
 		want := map[string]string{"builder-1": "3 2h", "builder-2": "- -", "reviewer": "- -"}[r.key]
-		if got := r.cells[11] + " " + r.cells[12]; got != want {
+		if got := r.cells[12] + " " + r.cells[13]; got != want {
 			t.Errorf("%s RESTARTS AGE %q, want %q", r.key, got, want)
 		}
 	}
