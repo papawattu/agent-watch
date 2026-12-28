@@ -159,6 +159,18 @@ func TestSelfReviewProposals(t *testing.T) {
 			}
 		}
 	}
+	// The human sees what each patch changes before ruling, not only where it is.
+	diff := "    " + strings.ReplaceAll(strings.TrimSuffix(builderPatch, "\n"), "\n", "\n    ") + "\n"
+	for name, text := range map[string]string{"the mail": e.latest(""), "proposals": e.run("", "lessons", "proposals")} {
+		if !strings.Contains(text, "patch: .aw/state/reviews/R-1.diff\n"+diff) {
+			t.Fatalf("%s doesn't show the patch:\n%s", name, text)
+		}
+	}
+	var shown []struct{ ID, Proposal, Diff string }
+	if err := json.Unmarshal([]byte(e.run("", "lessons", "proposals", "--json")), &shown); err != nil || len(shown) != 4 ||
+		shown[0].ID != "R-1" || shown[0].Proposal == "" || shown[0].Diff != builderPatch || shown[1].Diff != "" {
+		t.Fatalf("--json: %v %+v", err, shown)
+	}
 	if _, err := os.Stat(filepath.Join(e.root, ".aw", "state", "reviews", "2026-12-03.md")); err != nil {
 		t.Fatal(err)
 	}
@@ -236,11 +248,26 @@ func TestSelfReviewProposals(t *testing.T) {
 		t.Fatalf("a stale patch: %q", out)
 	}
 
-	// A patch changed since to reach outside .aw/ is refused, and the proposal stays to be ruled.
-	e.answers("FINDING 4 threads | PROPOSAL Name the endpoint | WHERE persona | RISK low", "--patch", "1=builder.diff")
-	os.WriteFile(filepath.Join(e.root, ".aw", "state", "reviews", "R-6.diff"), mustRead(t, filepath.Join(e.root, "code.diff")), 0o644)
-	e.fails("", "only files under .aw/", "lessons", "rule", "R-6", "adopt")
-	if out := e.run("", "lessons", "proposals"); !strings.Contains(out, "R-6 ") || string(mustRead(t, filepath.Join(e.root, "main.go"))) != "package main\n" {
-		t.Fatalf("tampered:\n%s", out)
+	// A patch changed since it was proposed is refused, also for the same file, and the proposal
+	// stays to be ruled.
+	e.answers("FINDING 4 threads | PROPOSAL Name the endpoint | WHERE config | RISK low", "--patch", "1=config.diff")
+	toml = string(mustRead(t, filepath.Join(e.root, ".aw", "aw.toml")))
+	for _, patch := range []string{strings.Replace(fmt.Sprintf(configPatch, head), "from the self-review", "something else", 1), string(mustRead(t, filepath.Join(e.root, "code.diff")))} {
+		e.writeFile(".aw/state/reviews/R-6.diff", patch)
+		e.fails("", "R-6.diff has changed since it was proposed", "lessons", "rule", "R-6", "adopt")
+		if out := e.run("", "lessons", "proposals"); !strings.Contains(out, "R-6 ") || !strings.Contains(out, "R-6.diff has changed since it was proposed") ||
+			strings.Contains(out, "+") {
+			t.Fatalf("a changed patch:\n%s", out)
+		}
+		if out := e.run("", "lessons", "proposals", "--json"); !strings.Contains(out, "\"diff_error\": \"R-6.diff has changed") {
+			t.Fatalf("a changed patch, --json:\n%s", out)
+		}
+	}
+	if string(mustRead(t, filepath.Join(e.root, ".aw", "aw.toml"))) != toml || string(mustRead(t, filepath.Join(e.root, "main.go"))) != "package main\n" {
+		t.Fatal("applied a changed patch")
+	}
+	e.writeFile(".aw/state/reviews/R-6.diff", fmt.Sprintf(configPatch, head))
+	if out := e.run("", "lessons", "rule", "R-6", "adopt"); !strings.Contains(out, "applied: patched .aw/aw.toml") {
+		t.Fatalf("the patch as proposed: %q", out)
 	}
 }

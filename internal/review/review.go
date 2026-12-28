@@ -14,6 +14,8 @@ package review
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -75,7 +77,8 @@ type Proposal struct {
 	Risk     string    `yaml:"risk" json:"risk"`
 	By       string    `yaml:"by" json:"by"`
 	At       time.Time `yaml:"at" json:"at"`
-	Patch    string    `yaml:"patch,omitempty" json:"patch,omitempty"` // the patch beside the review, R-<n>.diff
+	Patch    string    `yaml:"patch,omitempty" json:"patch,omitempty"`               // the patch beside the review, R-<n>.diff
+	PatchSum string    `yaml:"patch_sha256,omitempty" json:"patch_sha256,omitempty"` // of the patch as proposed
 	// Verdict is the human's ("" = not ruled), with why and what it did.
 	Verdict string    `yaml:"verdict,omitempty" json:"verdict,omitempty"`
 	Reason  string    `yaml:"reason,omitempty" json:"reason,omitempty"`
@@ -332,7 +335,7 @@ func (s *Store) Add(ps []Proposal, patches map[int][]byte, found []groom.Finding
 		last++
 		p.ID, p.By, p.At, p.Patch = "R-"+strconv.Itoa(last), by, now, ""
 		if patch := patches[place]; len(patch) > 0 {
-			p.Patch = p.ID + ".diff"
+			p.Patch, p.PatchSum = p.ID+".diff", sum(patch)
 			if err := fsutil.WriteAtomic(filepath.Join(s.Dir, p.Patch), patch, 0o644); err != nil {
 				return nil, nil, err
 			}
@@ -373,11 +376,46 @@ func (s *Store) Rule(id string, rule func(p *Proposal) error) (Proposal, error) 
 	return Proposal{}, fmt.Errorf("no proposal %s (aw lessons proposals --all lists them)", id)
 }
 
-// Text is a proposal for people: its line, its patch, and its ruling.
-func Text(p Proposal) string {
+func sum(patch []byte) string {
+	h := sha256.Sum256(patch)
+	return hex.EncodeToString(h[:])
+}
+
+// Patch is a proposal's patch (nil = it has none), as it was proposed: one that has changed since
+// is an error, as the human was shown another.
+func (s *Store) Patch(p Proposal) ([]byte, error) {
+	if p.Patch == "" {
+		return nil, nil
+	}
+	raw, err := os.ReadFile(filepath.Join(s.Dir, p.Patch))
+	if err != nil {
+		return nil, err
+	}
+	if sum(raw) != p.PatchSum {
+		return nil, fmt.Errorf("%s has changed since it was proposed", p.Patch)
+	}
+	return raw, nil
+}
+
+// Show is Text with what the patch changes, for the human to read before ruling.
+func (s *Store) Show(p Proposal) string {
+	raw, err := s.Patch(p)
+	if err != nil {
+		return text(p, "can't be adopted: "+err.Error())
+	}
+	return text(p, string(raw))
+}
+
+// Text is a proposal for people: its line, where its patch is, and its ruling.
+func Text(p Proposal) string { return text(p, "") }
+
+func text(p Proposal, patch string) string {
 	s := p.ID + " " + p.Line() + "\n"
 	if p.Patch != "" {
 		s += "    patch: .aw/state/reviews/" + p.Patch + "\n"
+	}
+	if patch != "" {
+		s += "    " + strings.ReplaceAll(strings.TrimSuffix(patch, "\n"), "\n", "\n    ") + "\n"
 	}
 	if p.Verdict != "" {
 		s += "    " + p.Verdict + " " + p.Decided.Local().Format("2006-01-02")

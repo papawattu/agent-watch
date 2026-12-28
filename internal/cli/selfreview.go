@@ -255,11 +255,11 @@ the orchestrator.`,
 			var b strings.Builder
 			fmt.Fprintf(&b, "%s reviewed its own process and proposes:\n\n", me)
 			for _, pr := range kept {
-				b.WriteString(review.Text(pr) + "\n")
+				b.WriteString(p.reviews().Show(pr) + "\n")
 			}
 			b.WriteString("The human rules each one; nothing changes before that:\n" +
 				"  aw lessons rule R-n adopt | reject -m \"why\" | defer\n" +
-				"Adopting one with a patch applies it. aw lessons proposals lists what waits.\n")
+				"Adopting one with a patch applies it, so read the patch first. aw lessons proposals lists what waits.\n")
 			if _, err := p.Store.Send(&mail.Message{From: mail.Watcher, To: to, Kind: "lessons", Priority: "normal",
 				Subject: fmt.Sprintf("self-review %s: %d proposed", now.Local().Format("2006-01-02"), len(kept)), Body: b.String()}); err != nil {
 				return fmt.Errorf("the proposals are filed, but mailing them failed: %w", err)
@@ -277,6 +277,13 @@ the orchestrator.`,
 	f.StringArrayVar(&patches, "patch", nil, "n=file.diff: the change the n-th proposal makes")
 	f.BoolVar(&none, "none", false, "nothing is worth proposing")
 	return c
+}
+
+// shownProposal is a proposal in --json, with what its patch changes.
+type shownProposal struct {
+	review.Proposal
+	Diff      string `json:"diff,omitempty"`
+	DiffError string `json:"diff_error,omitempty"`
 }
 
 func proposalsCmd(d Deps) *cobra.Command {
@@ -297,17 +304,23 @@ func proposalsCmd(d Deps) *cobra.Command {
 			}
 			out := cmd.OutOrStdout()
 			if asJSON {
-				if ps == nil {
-					ps = []review.Proposal{}
+				shown := make([]shownProposal, len(ps))
+				for i, pr := range ps {
+					shown[i].Proposal = pr
+					raw, err := p.reviews().Patch(pr)
+					if err != nil {
+						shown[i].DiffError = err.Error()
+					}
+					shown[i].Diff = string(raw)
 				}
-				return writeJSON(out, ps)
+				return writeJSON(out, shown)
 			}
 			if len(ps) == 0 {
 				fmt.Fprintln(out, "no proposals")
 				return nil
 			}
 			for _, pr := range ps {
-				fmt.Fprint(out, review.Text(pr))
+				fmt.Fprint(out, p.reviews().Show(pr))
 			}
 			if !all {
 				fmt.Fprintln(out, "\naw lessons rule R-n adopt | reject -m \"why\" | defer")
@@ -332,7 +345,7 @@ func (p *project) adopt(d Deps, pr *review.Proposal) error {
 			l, err = s.Get(pr.Lesson)
 		} else {
 			var patch []byte
-			if patch, err = os.ReadFile(filepath.Join(p.reviews().Dir, pr.Patch)); err != nil {
+			if patch, err = p.reviews().Patch(*pr); err != nil {
 				return err
 			}
 			var target string
@@ -391,7 +404,8 @@ func ruleCmd(d Deps) *cobra.Command {
 		Long: `Rules one proposal of a self-review (D219). The human only.
 
   adopt   with a patch: files it as a lesson and accepts it, which applies the patch, only to files
-          under .aw/ (as aw lesson accept does). Without one, the agent that proposed it is mailed:
+          under .aw/ (as aw lesson accept does). Read it first: aw lessons proposals shows it. One
+          that has changed since it was proposed is refused. Without one, the agent that proposed it is mailed:
           to file the patch as a lesson for you to accept (persona, config), or to write it in its
           own notes (habit, notes).
   reject  needs -m "why", which is recorded, and shown to the orchestrator at its next review

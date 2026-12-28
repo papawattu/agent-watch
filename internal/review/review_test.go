@@ -104,6 +104,22 @@ func TestStore(t *testing.T) {
 	if raw, _ := os.ReadFile(filepath.Join(s.Dir, "R-2.diff")); string(raw) != "patch c" {
 		t.Fatalf("patch: %q", raw)
 	}
+	if raw, err := s.Patch(kept[1]); err != nil || string(raw) != "patch c" {
+		t.Fatalf("Patch: %q %v", raw, err)
+	}
+	if raw, err := s.Patch(kept[0]); err != nil || raw != nil {
+		t.Fatalf("Patch of one without: %q %v", raw, err)
+	}
+	if got := s.Show(kept[1]); !strings.HasSuffix(got, "patch: .aw/state/reviews/R-2.diff\n    patch c\n") {
+		t.Fatalf("Show: %q", got)
+	}
+	os.WriteFile(filepath.Join(s.Dir, "R-2.diff"), []byte("patch d"), 0o644)
+	if _, err := s.Patch(kept[1]); err == nil || !strings.Contains(err.Error(), "R-2.diff has changed since it was proposed") {
+		t.Fatalf("a changed patch: %v", err)
+	}
+	if got := s.Show(kept[1]); strings.Contains(got, "patch d") || !strings.Contains(got, "has changed since") {
+		t.Fatalf("Show, changed: %q", got)
+	}
 	if kept, _, err := s.Add([]Proposal{b}, nil, nil, "orchestrator", t0.Add(Every)); err != nil || kept[0].ID != "R-3" {
 		t.Fatalf("%+v %v", kept, err)
 	}
