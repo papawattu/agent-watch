@@ -241,6 +241,113 @@ func TestActivityWidths(t *testing.T) {
 	newOpts(t, activityFixture(), 134, 20, Options{}).has("TOKENS", "COST")
 }
 
+// teamOfFour is a team like the one that builds aw: long names, one runtime, every column in use.
+func teamOfFour(burnAlert int) *fake {
+	f := fixture()
+	agent := func(name, persona, status, task string) AgentRow {
+		return AgentRow{Name: name, Persona: persona, State: "running", Status: status, Task: task,
+			Runtime: "claude-code", Model: "claude-opus-5-6", Activity: t0, Started: t0.Add(-3 * time.Hour)}
+	}
+	f.snap.Agents = []AgentRow{agent("cox-builder-1", "builder", "busy", "T-10"), agent("cox-builder-2", "builder", "busy", "T-11"),
+		agent("orchestrator", "orchestrator", "idle", ""), agent("reviewer", "reviewer", "busy", "")}
+	f.snap.BurnAlert, f.snap.Turns = burnAlert, nil
+	for i := time.Duration(0); i < 10; i++ {
+		f.snap.Turns = append(f.snap.Turns, turn("cox-builder-1", i*time.Minute, 2_000_000), turn("reviewer", (20+i)*time.Minute, 50_000))
+	}
+	return f
+}
+
+// agentsHeader is the names of the columns shown on :agents.
+func agentsHeader(t *testing.T, h *harness) string {
+	t.Helper()
+	for _, l := range strings.Split(ansi.Strip(h.view()), "\n") {
+		if strings.HasPrefix(l, "│ NAME") {
+			return strings.Join(strings.Fields(strings.Trim(l, "│")), " ")
+		}
+	}
+	t.Fatalf("no header in\n%s", h.view())
+	return ""
+}
+
+// D223: the meter is what a terminal below 120 columns has instead of the panel (Q3), so columns that
+// change less go before it.
+func TestActivityNarrow(t *testing.T) {
+	const alert = 1000
+	for _, c := range []struct {
+		w, alert int
+		cols     string
+	}{
+		{160, 0, "NAME PERSONA STATE STATUS TASK RUNTIME MODEL UNREAD ACTIVITY 1h TOKENS COST ACTIVE RESTARTS AGE"},
+		{110, 0, "NAME PERSONA STATE STATUS TASK MODEL UNREAD ACTIVITY 1h TOKENS"},
+		{110, alert, "NAME STATE STATUS TASK MODEL UNREAD ACTIVITY 1h TOKENS COST"},
+		{80, 0, "NAME STATE STATUS TASK MODEL UNREAD TOKENS COST"},
+		{80, alert, "NAME STATE STATUS TASK MODEL UNREAD COST"},
+	} {
+		h := newOpts(t, teamOfFour(c.alert), c.w, 20, Options{})
+		if got := agentsHeader(t, h); got != c.cols {
+			t.Errorf("width %d, burn_alert %d:\n got %s\nwant %s", c.w, c.alert, got, c.cols)
+		}
+		// Nothing that stays is cut.
+		h.has("cox-builder-1", "orchestrator", "claude-opus-5-6", "T-10")
+		if c.alert > 0 {
+			h.has("busy (burning)")
+		}
+		for _, l := range strings.Split(h.view(), "\n") {
+			if strings.HasPrefix(l, "│") && ansi.StringWidth(l) != c.w {
+				t.Errorf("width %d: a line of %d: %s", c.w, ansi.StringWidth(l), l)
+			}
+		}
+	}
+	// The order, one column at a time as the terminal narrows. One that fits again may come back.
+	var order []string
+	for w := 220; w >= 60; w-- {
+		got := " " + agentsHeader(t, newOpts(t, teamOfFour(0), w, 20, Options{})) + " "
+		for _, c := range []string{"AGE", "RESTARTS", "COST", "RUNTIME", "ACTIVE", "PERSONA", "ACTIVITY", "TOKENS"} {
+			if !strings.Contains(got, " "+c+" ") && !slices.Contains(order, c) {
+				order = append(order, c)
+			}
+		}
+	}
+	if got := strings.Join(order, " "); got != "AGE RESTARTS COST RUNTIME ACTIVE PERSONA ACTIVITY TOKENS" {
+		t.Errorf("dropped in the order %s", got)
+	}
+}
+
+// D223: a sorted column stays when space runs out, but a meter below its 20 cells says little: it goes,
+// and the rows stay sorted by the rate.
+func TestActivityNarrowSorted(t *testing.T) {
+	seen := map[bool]bool{}
+	for w := 60; w <= 160; w++ {
+		h := newOpts(t, teamOfFour(1000), w, 20, Options{})
+		h.keys("B")
+		h.keys("B")
+		n, shown := cells(agentLine(t, h, "│>")), strings.Contains(h.view(), "ACTIVITY")
+		seen[shown] = true
+		if shown != (n > 0) || shown && n < 20 {
+			t.Errorf("width %d: header %v, %d cells", w, shown, n)
+		}
+		if got := h.rowKeys(); !strings.HasPrefix(got, "cox-builder-1,") {
+			t.Errorf("width %d: sorted as %s", w, got)
+		}
+	}
+	if !seen[true] || !seen[false] {
+		t.Errorf("shown: %v", seen)
+	}
+	// Sorted, the meter outlasts TOKENS, as any sorted column does.
+	s := newOpts(t, teamOfFour(0), 90, 20, Options{})
+	s.lacks("ACTIVITY")
+	s.keys("B")
+	if got := agentsHeader(t, s); !strings.Contains(got, "ACTIVITY") || strings.Contains(got, "TOKENS") {
+		t.Errorf("90 columns, sorted by B: %s", got)
+	}
+	// What was dropped to keep the meter is back once the meter is gone.
+	h := newOpts(t, teamOfFour(0), 80, 20, Options{})
+	h.keys("B")
+	if got := agentsHeader(t, h); !strings.Contains(got, "TOKENS") || strings.Contains(got, "ACTIVITY") {
+		t.Errorf("80 columns, sorted by B: %s", got)
+	}
+}
+
 // A7 (D222): B sorts by the rate now, not by the window's tokens; as with T, B again reverses.
 func TestSortByRate(t *testing.T) {
 	f := activityFixture()
