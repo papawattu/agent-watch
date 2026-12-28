@@ -16,13 +16,13 @@ aw tui                # k9s-style UI: :agents :tasks :mail :inbox :threads :log 
                       #   each mailbox and say how many are older,
                       #   shift-letter sorts (see ?), ctrl-r refresh, text views: / search, n/N next/prev, w wrap
                       # views: :agents :tasks :personas :team :groups :nudges :mail :inbox :threads :log
-                      #   :plans :backlog :usage :timeline (":" lists them all; arrows, tab, enter); space marks agents for bulk r/ctrl-d/m
+                      #   :plans :backlog :usage (":" lists them all; arrows, tab, enter); space marks agents for bulk r/ctrl-d/m
                       #   :projects lists every aw project on this machine; enter switches the TUI to one
                       #   0-9 scope :mail/:agents/:tasks (1 human, 2-9 [ui] favorites); e edits
                       #   skin: .aw/skin.yaml or ~/.config/aw/skin.yaml (status.busy: "#00ff00", ...);
                       #   extends: dark (the default) or high-contrast starts from that theme, the file's own keys win;
-                      #   meters and timelines: meter.low/.mid/.high/.burn, timeline.new/.assigned/.progress/.review/
-                      #   .failed/.done/.waiting, slice.done/.pending/.active, loop.build/.verify/.deliver
+                      #   the ACTIVITY meters: meter.low/.mid/.high/.burn (timeline.*, slice.* and loop.* keys of
+                      #   the timeline there was before still load, and do nothing)
                       #   colours: [ui] color_profile = auto (from NO_COLOR, COLORTERM and TERM), truecolor,
                       #   256, 16 or ascii; try truecolor if ssh drops COLORTERM and the colours look coarse
 aw loop list          # coxswain Loops ([coxswain] context/namespaces in aw.toml); show/history/plan/diff/logs <loop>
@@ -77,17 +77,12 @@ aw usage             # tokens, cost, tool calls and errors per agent (--by model
                      #   (a remote agent: its Loop's phase and tokens). [ui] activity = auto|column|panel|off
                      #   (panel shows nothing below 120 columns; only auto falls back to the column).
                      #   Where :agents is too narrow for RUNTIME, STATUS says (fallback) or (switched).
-                     #   A timeline under :agents from 90 columns and 21 lines: tasks (open ones first, finished ones
-                     #   dimmed), the remote agents' Loops and the plan with the most linked tasks. A letter begins
-                     #   each state: n new, a assigned, p in progress, r review, c changes requested, ✓ approved or
-                     #   QA passed, q in QA, f QA failed, b blocked, ■ accepted or closed, ✗ rejected; then █ whoever
-                     #   it waits on worked, ░ they didn't, ▒ not known (remote agents, you). Plans: ▰ done, ▓ started,
-                     #   ▱ to do. [ and ] move it, + and - zoom, J/K select a line: then enter opens it, d
-                     #   shows a task's diff and esc (or moving in the table) goes back.
-                     #   :timeline (:tl) is the same over the whole screen, with every task that is open or ended in
-                     #   the window: enter opens a line, d is its diff, g has a line per agent instead (the task that
-                     #   waited on it, · none; +n more wait on it now), W the last week and back. home is its top.
-                     #   [ui] timeline = auto|off (the one under :agents), timeline_window = 12h|24h|48h|7d;
+                     #   Under :agents is a list of the open tasks: ● active, ✗ stuck (blocked, changes requested, QA
+                     #   failed), ○ waiting (new, or for what it says), with who has the next move and the time in this
+                     #   state. Stuck ones and yours come first, then active, then waiting, the oldest first in each.
+                     #   ◆ in QA are only counted, in the last line, which counts every open task. It shows as many
+                     #   tasks as fit under the table, and has no keys: :tasks opens one. [ui] task_list = auto|off
+                     #   (timeline = "off" still works; timeline_window does nothing);
                      #   today's total on the bottom line, :usage (1-4 period, m by model, w by wake, enter
                       #   for turns). What it has read is kept in .aw/state/usage-offsets.json, so the next
                       #   aw tui reads only what is new (a cache: safe to delete). Claude cost needs [prices."<model>"] input/output/cache_write/cache_read

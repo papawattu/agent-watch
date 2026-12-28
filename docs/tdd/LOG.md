@@ -4342,3 +4342,19 @@ The gap: when a remote task's Loop fails, D118 blocks the task. When the human u
 - **Existing projects** with their own copies of the personas keep the old text until they are edited. The routing holds for them anyway.
 - **Tests:** TestHears, TestRoute (mail), TestRouteFullTeam (each kind, without an address and with extra to and cc), TestRouteNoHolder, TestRouteSenderActsNext, TestRouteHuman, TestRouteOnlyMoves, TestRouteRemoteBuilder, TestRouteLocalBuilderWithRules, TestTaskListChanged. TestMerge expects the merged mail at qa alone, and TestAutoMergeCheck checks who hears with no qa.
 - **Mutants caught:** 14: review-request routed too, accepted or rejected to the wrong people, the managers in place of the human, mail back to its sender, the human's copies or own mail cut, the watcher's qa-passed sent to somebody, rules for a local owner or with a merge holder, an owner that is gone, `--changed` with one's own changes or with finished tasks the first time, mail with no address.
+
+## Cycle 139: a plain list of the open tasks under :agents, and no timeline (D237, T-30)
+
+- **Why.** The human found the timeline of Cycles 127 and 128 too complex: its marks and shades had to be learned, and it didn't say who has the next move. They chose this list on 2026-12-28; it overrules Q4 to Q7 and §2 of the spec, which now describes the list.
+- **D237.**
+  - **A line per open task:** icon, ID, title, a word for the state, who has the next move, the time in this state. The states, their groups and their words are in one place, `groupOf` in internal/ui/tasklist.go. The word is always there, so neither the icon nor the colour has to be known.
+  - **Who** is the watcher's `movers`, worked out from the snapshot's personas, and the human where nobody on the team has the capability. In this team that is `merge`, `qa` and `accept`.
+  - **A task that waits for something is under waiting,** whatever its state, and says for what. But what is stuck stays stuck, and what is in QA is only counted.
+  - **A title and what a task waits for are made one line,** without escapes: agents write them, and a line break in one made the frame higher than the terminal.
+  - **Rejected isn't stuck,** although the task said so: it is a finished state, nobody can move it on, and it would stay on the list for ever.
+  - **The table comes first.** The list has the lines the table leaves but one, which a filter or a prompt is typed on, so nothing moves then. The strip took at least 3 lines, whatever the table needed. It shows on narrow terminals too; the strip needed 90 columns.
+  - **Settings.** `[ui] task_list = auto|off` is new. The old ones still load: `timeline = "off"` turns the list off too unless `task_list` is set, `timeline_window` and the skin's `timeline.*`, `slice.*` and `loop.*` do nothing, and `default_view = "timeline"` is `:agents`. The list has the `status.*` colours, so a skin needs no new keys.
+- **Removed:** the strip, `:timeline` and `:tl`, their keys (`J` `K` `[` `]` `+` `-` `W`), the renderer, and the resource fields only it used. enter and d on `:agents` are the table's alone.
+- **Tests:** TestTaskStates (every state, with and without a wait), TestTaskListOrder, TestTaskListRoom (40 to 8 lines, with and without header and crumbs), TestTaskListWidths (24 to 200 columns), TestTaskListOneLine, TestTaskListEmpty, TestTaskListNoKeys, TestTaskListColours, TestTaskListGolden, TestSkinTimelineKeys, TestUIOptionsTaskList, and the settings in TestUISettings. Both `:agents` goldens have the list now.
+- **Mutants caught:** 27, in the groups, who moves, the order, the counts, the room, the widths and the old settings.
+- **Seen live** on this project's board at 60, 80 and 160 columns.
