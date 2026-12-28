@@ -130,18 +130,17 @@ func (p *project) otherPre(t *task.Task) string {
 // checkGrace. A trial merge that conflicts runs no check: the real merge reports the conflict.
 func (p *project) startPre(t *task.Task, tip, line string) (*preCheck, remote.MergeResult, bool) {
 	dir := filepath.Join(p.Home, "state", "pre-merge", t.ID+".tree")
-	exec.Command("git", "-C", p.Root, "worktree", "remove", "--force", dir).Run()
-	os.RemoveAll(dir)
-	exec.Command("git", "-C", p.Root, "worktree", "prune").Run()
 	integ := p.Config.Settings.IntegrationBranch
-	if out, err := exec.Command("git", "-C", p.Root, "worktree", "add", "-q", "--detach", dir, integ).CombinedOutput(); err != nil {
-		return nil, remote.MergeResult{Err: fmt.Errorf("making a trial merge of %s: %v: %s", t.ID, err, strings.TrimSpace(string(out)))}, true
+	cleanup, err := p.scratch(dir, integ)
+	if err != nil {
+		return nil, remote.MergeResult{Err: fmt.Errorf("making a trial merge of %s: %w", t.ID, err)}, true
 	}
-	cleanup := func() {
-		exec.Command("git", "-C", p.Root, "worktree", "remove", "--force", dir).Run()
-		os.RemoveAll(dir)
+	reverts, err := p.takenOut(t, "refs/heads/"+integ) // D239
+	if err != nil {
+		cleanup()
+		return nil, remote.MergeResult{Err: fmt.Errorf("trial merge of %s: %w", t.ID, err)}, true
 	}
-	conflicts, err := workspace.Merge(dir, t.Branch, fmt.Sprintf("Trial merge %s (before_merge_check)", t.ID))
+	conflicts, err := mergeIn(dir, t, reverts, fmt.Sprintf("Trial merge %s (before_merge_check)", t.ID))
 	if err != nil || len(conflicts) > 0 {
 		cleanup()
 		if err != nil {
