@@ -83,7 +83,11 @@ aw usage             # tokens, cost, tool calls and errors per agent (--by model
                      #   context hand-off: at [settings] context_handoff % (default 80, 0 = off) of its
                      #   context window, an idle local agent is asked to write a hand-off in its notes and
                      #   stop; then it's restarted fresh and told to read it. Windows: pi's models.json,
-                     #   claude-code 200k (1M for a [1m] model), or [context_windows] "<model>" = tokens.
+                     #   claude-code 1M for a [1m] model and those Claude Code runs at 1M by itself (Opus 4.7
+                     #   and later, Sonnet 5 and later, Fable 5 and later, Haiku 5.5), else 200k, or
+                     #   [context_windows] "<model>" = tokens, which wins. Claude Code compacts such a 1M
+                     #   model near 400k by default, before 80% of 1M: "claude-opus-5-6" = 400000 there
+                     #   asks for the hand-off first, at 320k.
                      #   No hand-off within handoff_wait (15m) mails you.
                      #   Last line: "Wakes saved: n (... mail not woken for: cc 1, status 2; ... by batching)"
 aw merge T-1         # devops: merge an approved task (conflicts go back to the builder)

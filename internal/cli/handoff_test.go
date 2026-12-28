@@ -13,13 +13,14 @@ import (
 )
 
 // H5 (D131): a model's context window: [context_windows] first, then pi's models.json, then
-// claude-code's 200k (1M for a [1m] model); else unknown.
+// claude-code's: 1M for a [1m] model and the ones Claude Code runs at 1M (D225), else 200k; else
+// unknown.
 func TestContextWindow(t *testing.T) {
 	pi := t.TempDir()
 	os.WriteFile(filepath.Join(pi, "models.json"), []byte(`{"providers":{
 		"vllm":{"models":[{"id":"qwen3.8-27b","contextWindow":131072},{"id":"small"}]},
 		"vllm-pi8":{"models":[{"id":"qwen3.8-27b","contextWindow":65536}]}}}`), 0o644)
-	over := map[string]int64{"claude-opus-5-5": 500_000}
+	over := map[string]int64{"claude-opus-5-5": 500_000, "claude-opus-5[1m]": 300_000}
 	for _, c := range []struct {
 		runtime, model string
 		want           int64
@@ -29,10 +30,19 @@ func TestContextWindow(t *testing.T) {
 		{"pi", "vllm/small", 0},
 		{"pi", "vllm/nope", 0},
 		{"pi", "qwen3.8-27b", 0},
-		{"claude-code", "claude-sonnet-5-5", 200_000},
+		{"claude-code", "claude-opus-5-6", 1_000_000},
+		{"claude-code", "claude-haiku-5-5", 1_000_000},
+		{"claude-code", "claude-haiku-4-5-20251001", 200_000},
+		{"claude-code", "claude-opus-4-6", 200_000}, // 1M on the API, but in Claude Code only with [1m]
+		{"claude-code", "claude-opus-4-6[1m]", 1_000_000},
+		{"claude-code", "claude-opus-9", 200_000}, // not in the table
+		{"claude-code", "opus", 200_000},
+		{"claude-code", "", 200_000},
 		{"claude-code", "claude-sonnet-5-5[1m]", 1_000_000},
-		{"claude-code", "claude-opus-5-5", 500_000},
+		{"claude-code", "claude-opus-5-5", 500_000}, // the override wins over the table, and over [1m]
+		{"claude-code", "claude-opus-5[1m]", 300_000},
 		{"codex", "gpt", 0},
+		{"codex", "claude-opus-5-6", 0},
 	} {
 		if got := contextWindow(agent.Effective{Runtime: c.runtime, Model: c.model}, over, pi); got != c.want {
 			t.Errorf("%s %s: %d, want %d", c.runtime, c.model, got, c.want)

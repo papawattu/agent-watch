@@ -327,6 +327,26 @@ func (p *project) refillMin() int {
 	return n
 }
 
+// claude1M are the models Claude Code runs with a 1M window without the [1m] suffix (D225), read
+// 2026-12-28. The IDs and windows are from https://platform.claude.com/docs/en/models/overview (and
+// each model's own page), and which have it by default is from "Extended context" in
+// https://code.claude.com/docs/en/model-config: Opus 4.6 and Sonnet 4.6 have 1M on the API, but in
+// Claude Code only with [1m], so they aren't here. Any other model is taken to have 200k.
+var claude1M = map[string]bool{
+	"claude-fable-5-2":  true,
+	"claude-fable-5-1":  true,
+	"claude-fable-5":    true,
+	"claude-opus-5-6":   true,
+	"claude-opus-5-5":   true,
+	"claude-opus-5":     true,
+	"claude-opus-4-8":   true,
+	"claude-opus-4-7":   true,
+	"claude-sonnet-5-6": true,
+	"claude-sonnet-5-5": true,
+	"claude-sonnet-5":   true,
+	"claude-haiku-5-5":  true,
+}
+
 // contextWindow is a model's context window in tokens, 0 = unknown (D131).
 func contextWindow(e agent.Effective, overrides map[string]int64, piHome string) int64 {
 	if n, ok := overrides[e.Model]; ok {
@@ -334,7 +354,7 @@ func contextWindow(e agent.Effective, overrides map[string]int64, piHome string)
 	}
 	switch e.Runtime {
 	case "claude-code":
-		if strings.HasSuffix(e.Model, "[1m]") {
+		if strings.HasSuffix(e.Model, "[1m]") || claude1M[e.Model] {
 			return 1_000_000
 		}
 		return 200_000
