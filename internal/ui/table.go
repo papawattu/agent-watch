@@ -421,6 +421,9 @@ func (v *tableView) body(a *App, w, h int) []string {
 			drop[i] = true
 		}
 	}
+	if buckets > 0 && total() > w { // only a sorted meter is left here; it goes rather than be cut (D223)
+		drop[meter] = true
+	}
 	for _, i := range slices.Backward(v.res.optional) { // a narrow one may fit after a wide one went
 		if drop[i] {
 			drop[i] = false
@@ -657,7 +660,7 @@ func init() {
 		cols:     []string{"NAME", "PERSONA", "STATE", "STATUS", "TASK", "RUNTIME", "MODEL", "UNREAD", "ACTIVITY", "TOKENS", "COST", "ACTIVE", "RESTARTS", "AGE"},
 		wide:     0,
 		meter:    8,
-		optional: []int{13, 12, 10, 8, 9}, // AGE, RESTARTS, COST, ACTIVITY, then TOKENS
+		optional: []int{13, 12, 10, 5, 11, 1, 8, 9}, // AGE, RESTARTS, COST, RUNTIME, ACTIVE, PERSONA, ACTIVITY, TOKENS (D223)
 		markable: true,
 		scope:    filterScope(true),
 		rows: func(a *App, _ string) []row {

@@ -318,9 +318,9 @@ func golden(t *testing.T, name, got string) {
 func TestFrameGolden(t *testing.T) {
 	h := newH(t, 100, 20)
 	h.has("acme", "3 (1 busy)", "2 (1 in review)", "watcher: ok", "Agents(all)[3]", "<agents>",
-		"<ctrl-d>", "Kill", "<s>", "Attach", "exited(1)", "sonnet-5-5", "T-1",
-		"RUNTIME", "claude-code (fallback)") // D2: the effective runtime
+		"<ctrl-d>", "Kill", "<s>", "Attach", "exited(1)", "sonnet-5-5", "T-1")
 	golden(t, "agents", h.view())
+	newH(t, 160, 20).has("RUNTIME", "claude-code (fallback)") // D2: the effective runtime; too wide for 100 columns (D223)
 
 	h.f.snap.WatcherUp = false
 	h.send(tickMsg{})
