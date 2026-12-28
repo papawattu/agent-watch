@@ -296,7 +296,16 @@ func TestUISettings(t *testing.T) {
 			t.Errorf("%q: activity %q, want %q", doc, u.Activity, want)
 		}
 	}
+	// D226: the timeline.
+	if u := parse(t, "[team]\norchestrator = 1\n").UI; u.Timeline != "auto" || u.TimelineWindow != "24h" {
+		t.Errorf("timeline defaults: %q %q", u.Timeline, u.TimelineWindow)
+	}
+	if u := parse(t, "[team]\norchestrator = 1\n[ui]\ntimeline = \"off\"\ntimeline_window = \"7d\"\n").UI; u.Timeline != "off" || u.TimelineWindow != "7d" {
+		t.Errorf("timeline: %q %q", u.Timeline, u.TimelineWindow)
+	}
 	for bad, mention := range map[string]string{
+		"[ui]\ntimeline = \"on\"\n":        "timeline",
+		"[ui]\ntimeline_window = \"3d\"\n": "timeline_window",
 		"[ui]\nactivity = \"side\"\n":      "activity",
 		"[ui]\nactivity_window = \"2h\"\n": "activity_window",
 		"[ui]\nactivity_scale = \"max\"\n": "activity_scale",

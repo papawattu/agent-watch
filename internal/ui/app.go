@@ -31,6 +31,10 @@ type Options struct {
 	// burn_alert instead of the team's peak (D222).
 	ActivityWindow time.Duration
 	ActivityBurn   bool
+	// Timeline is the strip under :agents, auto ("" too) or off; TimelineWindow is how much time it
+	// shows, 0 = 24h (D226).
+	Timeline       string
+	TimelineWindow time.Duration
 }
 
 // view is one screen on the stack: a table or a text view.
@@ -109,6 +113,13 @@ type App struct {
 	// turnsBusy is set while a read is under way, so refreshes don't pile up behind a slow one.
 	loaded, turnsIn, turnsBusy bool
 	loads                      int // loads under way; a refresh waits for them to end
+
+	// The timeline strip (D226): when each agent had a turn, how far before now it ends, its window when
+	// + or - changed it, and the selected lane's key.
+	work map[string][]time.Time
+	back time.Duration
+	zoom time.Duration
+	lane string
 }
 
 type tickMsg struct{}
@@ -241,7 +252,7 @@ func (a *App) push(v view) tea.Cmd {
 
 // reset replaces the whole stack (D27).
 func (a *App) reset(v view) tea.Cmd {
-	a.stack = []view{v}
+	a.stack, a.lane = []view{v}, ""
 	return a.enter(v)
 }
 
@@ -417,6 +428,9 @@ func (a *App) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return a, nil
 		}
 		a.snap.Turns, a.turnsIn = m.turns, true
+		if a.opts.Timeline != "off" {
+			a.work = workTimes(m.turns)
+		}
 		if t, ok := a.top().(*tableView); !ok || !t.res.noTurns { // D218
 			a.recomputeTop()
 		}
@@ -446,6 +460,7 @@ func (a *App) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		a.gen++
 		a.snap = m.snap
 		a.loaded, a.turnsIn, a.turnsBusy, a.loads = m.loadErr == nil, false, false, 0
+		a.work, a.back = nil, 0
 		if m.loadErr != nil {
 			a.flashError("switched to " + m.name + ", but loading it failed: " + m.loadErr.Error())
 		} else {
@@ -564,6 +579,10 @@ func (a *App) keyMsg(k tea.KeyMsg) tea.Cmd {
 		}
 		return nil
 	case "esc":
+		if a.lane != "" && a.stripOn() { // D226
+			a.lane = ""
+			return nil
+		}
 		if t, ok := a.top().(*tableView); ok && t.filter != "" {
 			t.filter = ""
 			t.recompute(a)
@@ -943,8 +962,8 @@ const headerLines = 4
 
 func (a *App) showHeader() bool { return a.h >= 10 && !a.opts.Headless }
 
-// bodyHeight is the number of content lines inside the box.
-func (a *App) bodyHeight() int {
+// fullBody is bodyHeight without the line a command, a filter or a prompt is typed on.
+func (a *App) fullBody() int {
 	h := a.h - 2 // box borders
 	if !a.opts.Crumbsless {
 		h-- // the crumbs line
@@ -952,13 +971,16 @@ func (a *App) bodyHeight() int {
 	if a.showHeader() {
 		h -= headerLines
 	}
+	return max(h, 0)
+}
+
+// bodyHeight is the number of content lines inside the box, the timeline strip's included.
+func (a *App) bodyHeight() int {
+	h := a.fullBody()
 	if a.mode == command || a.mode == filtering || a.mode == prompting || a.mode == searching {
 		h--
 	}
-	if h < 0 {
-		h = 0
-	}
-	return h
+	return max(h, 0)
 }
 
 func (a *App) View() string {
@@ -979,7 +1001,9 @@ func (a *App) View() string {
 	case prompting:
 		lines = append(lines, clip(" "+titleStyle.Render(a.prompt.label)+" "+string(a.input)+"█", a.w))
 	}
-	lines = append(lines, a.box()...)
+	strip := a.strip()
+	lines = append(lines, a.box(max(a.bodyHeight()-len(strip), 0))...)
+	lines = append(lines, strip...)
 	if !a.opts.Crumbsless {
 		lines = append(lines, a.footer())
 	} else if f := a.footer(); a.flash != "" && a.now().Sub(a.flashAt) < flashFor {
@@ -1073,8 +1097,8 @@ func hintColumns(hs []hint, w int) []string {
 	return rows
 }
 
-func (a *App) box() []string {
-	inner := a.bodyHeight()
+// box is the view on top in its frame, with inner lines.
+func (a *App) box(inner int) []string {
 	w := a.w
 	if a.panelOn() { // the table is drawn narrower, never covered (Q3, D224)
 		w -= panelWidth

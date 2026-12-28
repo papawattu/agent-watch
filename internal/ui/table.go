@@ -221,10 +221,18 @@ func (v *tableView) helpHints() []hint {
 	for _, sk := range v.res.sorts {
 		hs = append(hs, hint{sk.key, "Sort " + sk.label})
 	}
+	if v.res == agentsRes {
+		hs = append(hs, stripHints...)
+	}
 	return hs
 }
 
 func (v *tableView) handle(a *App, k tea.KeyMsg) (tea.Cmd, bool) {
+	if v.res == agentsRes { // D226
+		if cmd, ok := a.stripKey(k.String()); ok {
+			return cmd, true
+		}
+	}
 	switch k.String() {
 	case "j", "down":
 		v.move(v.cursor + 1)

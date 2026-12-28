@@ -4225,3 +4225,24 @@ The gap: when a remote task's Loop fails, D118 blocks the task. When the human u
 - **What it brings with it:** Claude Code compacts a 1M model near 400k by default, so a hand-off at 80% of 1M (800k) usually doesn't come: the context is compacted instead. The README and the spec say how to have the hand-off first (400000 in `[context_windows]`). aw's own default doesn't do it: the task asks for the real window, and what to do about compaction is the human's to decide.
 - **Tests:** TestContextWindow (listed, unlisted, `[1m]`, an override of each, an alias, no model, another runtime).
 - **Left for later:** `CLAUDE_CODE_DISABLE_1M_CONTEXT` and the auto-compact window aren't read. A new model needs a line in the table; until then it's handed off early, never late.
+
+## Cycle 127: a timeline under :agents (D226, T-12, tui-progress-and-colors §2 A)
+
+- **Why.** `:agents` says what the team does now; nothing showed what happened, how long a task has waited and on whom.
+- **D226.**
+  - **A strip of up to five lines** between the boxes and the crumbs line: a lane per task, Loop and plan, and an axis. From 90 columns and a body of 14 lines (21 in all with the header). It takes the lines the agents leave, at least 3 and at most 5, and no more than it has lanes for. `[ui] timeline` = `auto` (default) or `off`, `timeline_window` = 12h, 24h (default), 48h or 7d.
+  - **At full width, under the panel too:** only the panel's lines have to be beside their rows, and the axis gains the cells. It has no frame, which would cost two lines.
+  - **How Q5 is read** (agreed with the orchestrator): `enter` on `:agents` is the pane and stays so. `J`/`K` select a lane, marked `>`; then `enter` opens it (the task, the plan's slices, the remote agent's pane) and `d` shows a task's diff. `esc` or moving in the table lets go. `[` `]` move by a quarter of the window, not past now or the oldest task; `+` `-` zoom. It is no view of its own on the stack.
+  - **States by letter.** The first cell of a state has its mark (`n a p r c q f b ✓ ■ ✗`), the rest say whether whoever the task waits on had a turn then: `█` yes, `░` no, `▒` not known (a remote agent, the human, turns not read yet). So new, done and waiting, one grey by default, differ without colours. The reviewer is who a review waits on; an approved, new or blocked task waits on nobody in particular.
+  - **A gap is in timeline.waiting,** the key T-9 made for it, not in the owner's colour at 40% as the spec has it: `░` is already a quarter of its colour, and the mark says the state.
+  - **A new owner** starts a new segment, from aw's own `owner X` note, and its name is written in it where it fits.
+  - **Finished tasks** come after the open ones while the window holds their end, all in timeline.done, up to the final mark (Q7).
+  - **The plan lane** (Q6) isn't on the axis: a cell per slice. In review, approved or in QA counts as started: the spec's sketch would show it as to do.
+  - **A Loop's lane** has one colour, its phase's now: the snapshot doesn't say when the earlier phases were. Stale Loops have none.
+  - **+N more** is on the axis' line, with the window and how far back it is, so it doesn't cost a lane.
+  - A `:` list or a form has the strip's lines; a filter being typed doesn't make it jump.
+- **Tests:** TestTaskSegments, TestDrawSpans, TestTaskLane, TestTimelineColours, TestPlanLane, TestLoopLanes, TestPickLanes, TestStripWhere, TestStripFrame (every width from 90 to 200, so with the panel and without), TestStripOrder, TestStripKeys (and no backend calls), TestStripClockMoves, TestStripOpen, TestStripDiff, TestStripKeysFree, TestStripGolden (ui); TestUISettings, TestUIOptionsTimeline.
+- **Mutants caught:** 30: owner and state cuts, who is waited on, what isn't known claimed as a gap, marks alike or misplaced, the plan of equals, stale and others' Loops, sizes off by one, panning past either end, the strip over a list or a form, no reset on a project switch.
+- **Found on the way:** in the real binary the now marker never showed: the clock moves between two readings in one frame, and the tests' clock stood still. TestStripClockMoves has one that moves.
+- **Cost:** 0.4 ms a frame with 500 tasks; only the lanes that show are made (before that it doubled the frame).
+- **Left for later:** `:timeline`, the full view, which can use timeline() with every lane.
