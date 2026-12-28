@@ -4305,6 +4305,17 @@ The gap: when a remote task's Loop fails, D118 blocks the task. When the human u
 - **Not measured** on coxswain: the load was 55 to 81 each time I looked. The under-1s targets of T-4 and T-5 are still open; a run with this change waits for a quiet machine. Seen live on agent-watch at load 70, with a kubectl slowed to 6.8s: agents after 2.1s with `Loops: loading…`, the Loops 0.6s after kubectl answered, and nothing changing on screen at the next poll. It has no Loops now, so rows of old Loops during a refresh weren't seen live.
 - **Left for later:** after an approve or a reject, `:loops` shows the old phase until the next poll, as before.
 
+## Cycle 130: STATUS says (fallback) or (switched) when RUNTIME is hidden (D229, T-20)
+
+- **Why.** Since D223 a narrow `:agents` has no RUNTIME, and `(fallback)` and `(switched)` went with it: nothing said that an agent runs on another runtime than configured.
+- **D229.**
+  - **The word moves.** While RUNTIME is dropped, the same word is the last note in STATUS: `busy (switched)`, `busy (burning, fallback)`. While it is shown, STATUS is as before, so it is never said twice; RUNTIME stays dropped even if it would fit again after the wider STATUS drops more. It is only how the row is drawn: sorting and `/` see the cells as before.
+  - **Where both don't fit, the other note wins**: burning, the watcher's alert or `approve plan`. Both are shown only where nothing has to be cut for them. With T-17's team, one agent fallen back and burning, and two switched, that is **from 83 columns; from 60 to 82 it says only `(burning)`**. An agent with no other note says its word at every width from 60.
+  - **STATUS is cut last** on `:agents`: the other columns go down to 6 cells first, NAME and MODEL in practice. Before, `busy (burning)` was itself cut below about 75 columns. This holds for teams without a switch too.
+  - **What it costs.** The order of dropping and the meter's 20 cells are D223's. With that team ACTIVITY shows from 104 columns instead of 95, from 104 instead of 103 when the agent that burns isn't the one with the word, and from 113 when it has both. At 80 columns nothing is cut.
+- **Tests:** TestRuntimeNote (every width from 60 to 220, column and auto, ascii; every tenth in truecolor), TestRuntimeNoteColumns, TestRuntimeNoteRemote, TestRuntimeNoteFilterAndSort, TestRuntimeNoteOnceWithWidePersona, TestRuntimeNoteLeavesNothing, TestLongStatusLeavesNames. Both `:agents` goldens changed: `- (fallback)` and AGE in, PERSONA out. TestSelectedRowInAscii expects STATE after NAME, for the same reason.
+- **Mutants caught:** 11: RUNTIME back beside the note, the note beside RUNTIME, both notes where they don't fit, STATUS cut like the others or never, one word only, the word first, widths or cells left from before. Four of them only after tests were added.
+
 ## Cycle 131: the real version of aw (D230, T-22)
 
 - **Why.** The header said v0.1.0 whatever build was running, from a constant nobody changed. There were no tags and no `aw --version`.

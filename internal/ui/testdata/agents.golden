@@ -3,10 +3,10 @@
  Tasks:   2 (1 in review)     <p>     Prompt  <s>      Start    <e> Edit aw.toml           ┴ ┴└┴┘   
  Unread:  1   watcher: ok     <m>     Mail    <space>  Mark     <d> Describe               test     
 ┌───────────────────────────────────────── Agents(all)[3] ─────────────────────────────────────────┐
-│ NAME       PERSONA   STATE      STATUS  TASK  MODEL       UNREAD  ACTIVITY 1h             TOKENS │
-│>builder-1  builder   running    busy    T-1   sonnet-5-5  0       ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁  0      │
-│ builder-2  builder   exited(1)  -       -     sonnet-5-5  1       ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁  0      │
-│ reviewer   reviewer  running    idle    -     opus-5-5    0       ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁  0      │
+│ NAME       STATE      STATUS        TASK  MODEL       UNREAD  ACTIVITY 1h            TOKENS  AGE │
+│>builder-1  running    busy          T-1   sonnet-5-5  0       ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁  0       -   │
+│ builder-2  exited(1)  - (fallback)  -     sonnet-5-5  1       ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁  0       -   │
+│ reviewer   running    idle          -     opus-5-5    0       ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁  0       -   │
 │                                                                                                  │
 │                                                                                                  │
 │                                                                                                  │
