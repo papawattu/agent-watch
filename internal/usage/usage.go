@@ -98,26 +98,30 @@ func transcripts(claudeHome, id string) []string {
 
 // Reader reads transcripts incrementally (D72). It isn't safe for concurrent use.
 type Reader struct {
-	Prices    map[string]Price
-	BytesRead int64 // bytes read from disk, over the reader's life
-	Skipped   int   // lines that didn't parse
+	Prices    map[string]Price // applied on every Read, to old turns too
+	Since     time.Time        // a transcript last written before this isn't opened (zero = read all)
+	BytesRead int64            // bytes read from disk, over the reader's life
+	Skipped   int              // lines that didn't parse
 
-	files map[string]*file
+	files   map[string]*file
+	unsaved int64 // bytes taken in since the last Save
 }
 
 type file struct {
 	offset int64
-	turns  []Turn
+	turns  []Turn         // with the cost the harness reported, before Prices
 	byMsg  map[string]int // claude message id -> turn
 	byTool map[string]int // tool call id -> turn
 }
 
-// Read returns every turn of the sources, reading only what was added since the last call.
+// Read returns every turn of the sources, reading only what was added since the last call. It
+// forgets transcripts that are no longer among them.
 func (r *Reader) Read(srcs []Source) ([]Turn, error) {
 	if r.files == nil {
 		r.files = map[string]*file{}
 	}
 	var out []Turn
+	seen := map[string]bool{}
 	for _, s := range srcs {
 		paths := []string{s.Path}
 		if st, err := os.Stat(s.Path); err == nil && st.IsDir() {
@@ -130,7 +134,12 @@ func (r *Reader) Read(srcs []Source) ([]Turn, error) {
 				return nil, err
 			}
 			out = append(out, f.turns...)
+			seen[p] = true
 		}
+	}
+	maps.DeleteFunc(r.files, func(p string, _ *file) bool { return !seen[p] })
+	for i := range out {
+		r.price(&out[i])
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].Time.Before(out[j].Time) })
 	return out, nil
@@ -145,6 +154,9 @@ func (r *Reader) read(s Source, path string) (*file, error) {
 			return &file{}, nil
 		}
 		return nil, err
+	}
+	if f == nil && st.ModTime().Before(r.Since) {
+		return &file{}, nil // a turn is never newer than its file
 	}
 	if f == nil || st.Size() < f.offset {
 		f = &file{byMsg: map[string]int{}, byTool: map[string]int{}}
@@ -185,6 +197,7 @@ func (r *Reader) read(s Source, path string) (*file, error) {
 		}
 	}
 	f.offset += int64(end + 1)
+	r.unsaved += int64(end + 1)
 	return f, nil
 }
 
@@ -241,7 +254,6 @@ func (r *Reader) claudeLine(f *file, s Source, line []byte) bool {
 			u := l.Message.Usage
 			t := Turn{Agent: s.Agent, Runtime: s.Runtime, Model: l.Message.Model, Time: l.Timestamp,
 				In: u.In, Out: u.Out, CacheWrite: u.CacheWrite, CacheRead: u.CacheRead}
-			r.price(&t, 0, false)
 			f.turns = append(f.turns, t)
 			i = len(f.turns) - 1
 			f.byMsg[l.Message.ID] = i
@@ -308,11 +320,9 @@ func (r *Reader) piLine(f *file, s Source, line []byte) bool {
 		u := m.Usage
 		t := Turn{Agent: s.Agent, Runtime: s.Runtime, Model: m.Model, Time: l.Timestamp,
 			In: u.In, Out: u.Out, CacheWrite: u.CacheWrite, CacheRead: u.CacheRead}
-		reported, known := 0.0, u.Cost != nil
-		if known {
-			reported = u.Cost.Total
+		if u.Cost != nil {
+			t.Cost, t.CostKnown = u.Cost.Total, true
 		}
-		r.price(&t, reported, known)
 		f.turns = append(f.turns, t)
 		i := len(f.turns) - 1
 		for _, b := range blocks(m.Content) {
@@ -329,15 +339,13 @@ func (r *Reader) piLine(f *file, s Source, line []byte) bool {
 	return true
 }
 
-// price sets a turn's cost (D71): a [prices] row wins, then what the harness reported.
-func (r *Reader) price(t *Turn, reported float64, known bool) {
+// price sets a turn's cost (D71): a [prices] row wins over what the harness reported.
+func (r *Reader) price(t *Turn) {
 	if p, ok := r.Prices[t.Model]; ok {
 		t.Cost = (float64(t.In)*p.Input + float64(t.Out)*p.Output +
 			float64(t.CacheWrite)*p.CacheWrite + float64(t.CacheRead)*p.CacheRead) / 1e6
 		t.CostKnown = true
-		return
 	}
-	t.Cost, t.CostKnown = reported, known
 }
 
 // Row is a sum of turns.

@@ -132,7 +132,7 @@ func usageCmd(d Deps) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			r := &usage.Reader{Prices: p.Config.Prices}
+			r := &usage.Reader{Prices: p.Config.Prices, Since: from}
 			turns, err := p.turns(d.claudeHome(), r)
 			if err != nil {
 				return err

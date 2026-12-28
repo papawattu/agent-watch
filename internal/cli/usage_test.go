@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	tea "github.com/charmbracelet/bubbletea"
+
 	"agent-watch/internal/usage"
 )
 
@@ -108,10 +110,174 @@ func TestTUIBackendTurns(t *testing.T) {
 	}
 }
 
+// T-5 (D217): switching away and back keeps the project's parsed transcripts and plans.
+func TestTUIBackendSwitchKeepsCaches(t *testing.T) {
+	e := usageEnv(t)
+	e.vars["XDG_STATE_HOME"] = t.TempDir()
+	home, other := filepath.Join(e.root, ".aw"), projectIn(t, e, "other")
+	b := e.backend("")
+	if ts, err := b.Turns(); err != nil || len(ts) != 4 {
+		t.Fatalf("%d turns, %v", len(ts), err)
+	}
+	usage, plans, read := b.usage, b.plans, b.usage.BytesRead
+	if err := b.Switch(other); err != nil {
+		t.Fatal(err)
+	}
+	if ts, err := b.Turns(); err != nil || len(ts) != 0 || b.usage == usage || b.plans == plans {
+		t.Fatalf("the other project shows this one's: %d turns, %v", len(ts), err)
+	}
+	toml := filepath.Join(home, "aw.toml") // edited while another project was shown
+	os.WriteFile(toml, []byte(strings.Replace(string(mustRead(t, toml)), "[settings]", "[settings]\nplans_exclude = [\"old/**\"]", 1)), 0o644)
+	if err := b.Switch(home); err != nil {
+		t.Fatal(err)
+	}
+	if ts, err := b.Turns(); err != nil || len(ts) != 4 || b.usage.BytesRead != read {
+		t.Fatalf("back again: %d turns, %d bytes read again, %v", len(ts), b.usage.BytesRead-read, err)
+	}
+	if b.plans != plans || strings.Join(b.plans.Exclude, ",") != "old/**" {
+		t.Fatalf("plans: kept %v, exclude %v", b.plans == plans, b.plans.Exclude)
+	}
+}
+
+// T-5 (D217): the Loops are kept across a switch too, for as long as they would be without one
+// (kubectl is the slowest part of showing a project again), unless aw.toml has changed.
+func TestTUIBackendSwitchKeepsLoops(t *testing.T) {
+	e := coxEnv(t)
+	e.vars["XDG_STATE_HOME"] = t.TempDir()
+	home, other := filepath.Join(e.root, ".aw"), projectIn(t, e, "other")
+	b := e.backend("")
+	if s := load(t, b); len(s.Loops) != 5 {
+		t.Fatalf("%d loops", len(s.Loops))
+	}
+	back := func() (loops, listed int) {
+		t.Helper()
+		if err := b.Switch(other); err != nil {
+			t.Fatal(err)
+		}
+		if s := load(t, b); len(s.Loops) != 0 {
+			t.Fatalf("the other project shows this one's loops: %d", len(s.Loops))
+		}
+		n := len(e.ran)
+		if err := b.Switch(home); err != nil {
+			t.Fatal(err)
+		}
+		return len(load(t, b).Loops), len(e.ran) - n
+	}
+	if loops, listed := back(); loops != 5 || listed != 0 {
+		t.Fatalf("within the poll: %d loops, listed %d times", loops, listed)
+	}
+	e.clk = e.clk.Add(time.Minute)
+	if loops, listed := back(); loops != 5 || listed == 0 {
+		t.Fatalf("after the poll: %d loops, listed %d times", loops, listed)
+	}
+	toml := filepath.Join(home, "aw.toml")
+	os.Chtimes(toml, e.clk, e.clk.Add(time.Hour))
+	if loops, listed := back(); loops != 5 || listed == 0 {
+		t.Fatalf("aw.toml changed: %d loops, listed %d times", loops, listed)
+	}
+}
+
+// T-5 (D217): a TUI saves what it read when it ends, and the next one reads only what's new.
+func TestTUIBackendColdResume(t *testing.T) {
+	e := usageEnv(t)
+	d := e.deps("", &bytes.Buffer{}, &bytes.Buffer{}, "")
+	b, err := newTUIBackend(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := b.Turns()
+	if err != nil || len(want) != 4 {
+		t.Fatalf("%d turns, %v", len(want), err)
+	}
+	b.mu.Lock() // a Load that hangs mustn't keep the TUI from ending
+	b.saveUsage()
+	b.mu.Unlock()
+	if _, err := os.Stat(filepath.Join(e.root, ".aw", "state", "usage-offsets.json")); err != nil {
+		t.Fatal(err)
+	}
+	line := `{"type":"assistant","timestamp":"2026-12-05T09:20:00.000Z","message":{"id":"msg_9","model":"claude-opus-5-5","content":[],"usage":{"input_tokens":1,"output_tokens":1}}}` + "\n"
+	f, err := os.OpenFile(filepath.Join(e.vars["HOME"], ".claude", "projects", "-w", "11111111-1111-4111-8111-111111111111.jsonl"), os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.WriteString(line)
+	f.Close()
+	cold := e.backend("")
+	if ts, err := cold.Turns(); err != nil || len(ts) != 5 || cold.usage.BytesRead != int64(len(line)) {
+		t.Fatalf("cold: %d turns, %d bytes read (want %d), %v", len(ts), cold.usage.BytesRead, len(line), err)
+	}
+	if ts, _ := cold.Turns(); len(ts) != 5 || cold.usage.BytesRead != int64(len(line)) {
+		t.Fatalf("a refresh went back to the saved state: %d turns, %d bytes read", len(ts), cold.usage.BytesRead)
+	}
+}
+
+// pump runs cmd and gives m its message, then does the same with what Update returns, depth times.
+func pump(m tea.Model, cmd tea.Cmd, depth int) {
+	if cmd == nil || depth == 0 {
+		return
+	}
+	msg := cmd()
+	if cs, ok := msg.(tea.BatchMsg); ok {
+		for _, c := range cs {
+			pump(m, c, depth)
+		}
+		return
+	}
+	_, next := m.Update(msg)
+	pump(m, next, depth-1)
+}
+
+// T-5: a big read is saved at once, so a killed TUI doesn't lose it; aw tui saves the rest when it ends.
+func TestTUIUsageSaved(t *testing.T) {
+	e := usageEnv(t)
+	state := filepath.Join(e.root, ".aw", "state", "usage-offsets.json")
+	b := e.backend("")
+	b.Turns()
+	if _, err := os.Stat(state); err == nil {
+		t.Fatal("a small read is written on every refresh")
+	}
+	d := e.deps("", &bytes.Buffer{}, &bytes.Buffer{}, "")
+	d.RunTUI = func(m tea.Model) error {
+		pump(m, m.Init(), 2) // the load, then the turns
+		return nil
+	}
+	c := tuiCmd(d)
+	c.SetArgs([]string{})
+	if err := c.Execute(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(state); err != nil {
+		t.Fatalf("not saved when the TUI ends: %v", err)
+	}
+	os.Remove(state)
+	pi := filepath.Join(e.root, ".aw", "state", "qa.sessions", "big.jsonl")
+	os.WriteFile(pi, bytes.Repeat([]byte(`{"type":"other"}`+"\n"), saveEvery/10), 0o644)
+	b.Turns()
+	if _, err := os.Stat(state); err != nil {
+		t.Fatalf("a big read isn't saved: %v", err)
+	}
+}
+
+// T-5: aw usage --since doesn't open a transcript that ended before the period.
+func TestUsageSinceSkipsOld(t *testing.T) {
+	e := usageEnv(t)
+	pi := filepath.Join(e.root, ".aw", "state", "qa.sessions", "s.jsonl")
+	os.WriteFile(pi, append([]byte("junk\n"), mustRead(t, pi)...), 0o644)
+	os.Chtimes(pi, e.clk, e.clk.Add(-2*time.Hour))
+	if out := e.run("", "usage"); !strings.Contains(out, "1 transcript lines didn't parse") {
+		t.Fatalf("all:\n%s", out)
+	}
+	if out := e.run("", "usage", "--since", "1h"); strings.Contains(out, "didn't parse") || !strings.Contains(out, "orchestrator") {
+		t.Fatalf("the old transcript was read:\n%s", out)
+	}
+}
+
 // T-4: while a transcript parse is under way, Load and Switch don't wait for it, and the switched
 // project's own turns don't either.
 func TestTUIBackendLoadDuringTurns(t *testing.T) {
 	e := usageEnv(t)
+	e.vars["XDG_STATE_HOME"] = t.TempDir()
+	other := projectIn(t, e, "other")
 	b := e.backend("")
 	parsing := b.usage
 	parsing.mu.Lock() // a parse that doesn't end
@@ -129,7 +295,7 @@ func TestTUIBackendLoadDuringTurns(t *testing.T) {
 	go func() {
 		_, err := b.Load()
 		if err == nil {
-			err = b.Switch(filepath.Join(e.root, ".aw"))
+			err = b.Switch(other)
 		}
 		if err == nil {
 			_, err = b.Turns()
