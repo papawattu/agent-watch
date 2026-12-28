@@ -142,6 +142,9 @@ func saveHarness(d Deps, p *project, name string) (string, error) {
 		return "", err
 	}
 	msg := fmt.Sprintf("saved %s's harness to aw.toml: %s; it's no longer a switch", name, agent.HarnessText(&agent.Override{Runtime: rt, Model: model}))
+	if a.Template != "" && rt != agent.Coxswain {
+		msg += "; its template line is commented out (templates are for coxswain Loops)"
+	}
 	if p.Tmux.HasSession(tmux.WatcherSession) {
 		if err := p.Tmux.Kill(tmux.WatcherSession); err != nil {
 			return "", err
