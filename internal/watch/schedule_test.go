@@ -72,6 +72,28 @@ func TestSummaryCleanupLine(t *testing.T) {
 	}
 }
 
+// D219: the self-review's line, asked for the time since the last summary; none when it has nothing.
+func TestSummaryReviewLine(t *testing.T) {
+	fx := setup(t, "[team]\norchestrator = 1\n")
+	fx.w.Summary = true
+	line := "Self-review 2026-12-21: nothing proposed"
+	var since []time.Time
+	fx.w.ReviewLine = func(s time.Time) string { since = append(since, s); return line }
+	fx.tick()
+	first := fx.clk.Now()
+	fx.clk.Add(24 * time.Hour)
+	fx.tick()
+	if ms := human(fx, "summary"); len(ms) != 1 || !strings.Contains(ms[0].Body, "\n"+line+"\n") || len(since) != 1 || !since[0].Equal(first) {
+		t.Fatalf("summary: %v\n%v", since, ms)
+	}
+	line = ""
+	fx.clk.Add(24 * time.Hour)
+	fx.tick()
+	if ms := human(fx, "summary"); len(ms) != 2 || strings.Contains(ms[1].Body, "elf-review") {
+		t.Fatalf("no line: %v", ms)
+	}
+}
+
 // D201: the summary's last line is the health job's: "Health: ok", or the checks that aren't.
 func TestSummaryHealthLine(t *testing.T) {
 	fx := setup(t, "[team]\norchestrator = 1\n")

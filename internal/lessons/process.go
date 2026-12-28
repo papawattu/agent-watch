@@ -161,10 +161,10 @@ func process(in_ Inputs) *Process {
 	return p
 }
 
-// findings reports whether the sections hold anything worth a review by itself. Volume isn't:
+// Findings reports whether the sections hold anything worth a review by itself. Volume isn't:
 // the last digest and the daily summary are mail too, so there would always be a next digest.
 // Nor is how long starts and verdicts took: work that went well has those too.
-func (p *Process) findings() bool {
+func (p *Process) Findings() bool {
 	return p != nil && (p.Mail != nil && len(p.Mail.Unanswered)+len(p.Mail.HumanUnanswered) > 0 ||
 		len(p.Ignored) > 0 ||
 		p.Orchestration != nil && len(p.Orchestration.Stalled)+len(p.Orchestration.Busy)+len(p.Orchestration.Reassigned) > 0 ||
@@ -597,6 +597,13 @@ func lagText(ls []Lag, what string) string {
 	return some(ls, ", ", func(l Lag) string {
 		return fmt.Sprintf("%s %s (longest %s, %s; %s)", l.Who, took(l.Avg), took(l.Longest), l.Task, plural(l.N, what))
 	})
+}
+
+// FormatProcess is the process sections alone, as the digest prints them; "" with none (D219).
+func FormatProcess(p *Process, now time.Time) string {
+	var b strings.Builder
+	p.format(&b, now)
+	return b.String()
 }
 
 func (p *Process) format(b *strings.Builder, now time.Time) {

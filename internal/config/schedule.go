@@ -219,6 +219,9 @@ func parseSchedule(md toml.MetaData, raw map[string]toml.Primitive) (Schedule, e
 			s.Lessons, s.LessonsPeriod, s.LessonsOff = true, lj.Every, lj.Off
 			continue
 		}
+		if name == "review" { // D219: built in, set in [review]
+			return s, fmt.Errorf("schedule.review: review is the built-in weekly self-review: turn it on or off with enabled in [review]; a command job needs another name")
+		}
 		j := ScheduleJob{Name: name}
 		if err := md.PrimitiveDecode(prim, &j); err != nil {
 			return s, fmt.Errorf("schedule.%s: %w", name, err)

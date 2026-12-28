@@ -57,6 +57,10 @@ One line each. `aw <command> --help` has the flags and the detail; most lists ta
 ## Lessons
 - `aw lessons digest`: what tokens, mail and checks did since the last review; `aw lessons read <id>` prints a message it names.
 - `aw lessons review`: mail that digest now. **Human.**
+- `aw lessons self-review`: ask the orchestrator to review its own process now. **Human.**
+- `aw lessons propose [-m "…"] [--patch 1=file.diff]`, or `aw lessons propose --none`: answer a self-review, one proposal a line [task.manage].
+- `aw lessons proposals [--all]`: a self-review's proposals.
+- `aw lessons rule R-n adopt|reject|defer [-m "why"]`: rule one. **Human.**
 - `aw lesson new --target <t> -s "…" -m "Evidence: … Change: …" [--patch file.diff]`: propose a change.
 - `aw lesson list`, `aw lesson show L-n`.
 - `aw lesson accept L-n`, `aw lesson reject L-n -m "why"`: one with no patch is only recorded, and the change is yours to make. **Human.**

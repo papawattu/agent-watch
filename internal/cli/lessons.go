@@ -264,7 +264,7 @@ func lessonsCmd(d Deps) *cobra.Command {
 		},
 	}
 	read.Flags().BoolVar(&thread, "thread", false, "the whole thread")
-	c.AddCommand(digest, review, read)
+	c.AddCommand(digest, review, read, selfReviewCmd(d), proposeCmd(d), proposalsCmd(d), ruleCmd(d))
 	return c
 }
 
@@ -451,53 +451,62 @@ is added to agent-watch's backlog ([lessons] aw_backlog), or kept in .aw/lessons
 			if l.State != lessons.Proposed {
 				return fmt.Errorf("%s is %s: only a proposed lesson is decided", l.ID, l.State)
 			}
-			now := d.Now()
-			state, outcome := lessons.Accepted, "it has no patch: make the change by hand"
-			switch {
-			case l.Target == lessons.AW:
-				state, outcome = lessons.Accepted, "kept in .aw/lessons only: set [lessons] aw_backlog to agent-watch's PLAN.md to file it there"
-				if plan := p.Config.Lessons.AWBacklog; plan != "" {
-					if !filepath.IsAbs(plan) {
-						plan = filepath.Join(p.Root, plan)
-					}
-					line := fmt.Sprintf("%s (lesson %s from %s, %s): %s", l.Summary, l.ID, p.Config.Settings.Project, now.Local().Format("2006-01-02"),
-						strings.Join(strings.Fields(l.Body), " "))
-					if err := lessons.AppendBacklog(plan, line); err != nil {
-						return fmt.Errorf("filing %s in aw's backlog: %w", l.ID, err)
-					}
-					state, outcome = lessons.Applied, "filed in "+plan
-				}
-			case l.Patch != "":
-				patch, err := os.ReadFile(s.PatchPath(l))
-				if err != nil {
-					return err
-				}
-				files, err := lessons.Apply(p.Root, p.homeRel(), patch)
-				var na lessons.NotApplied
-				switch {
-				case errors.As(err, &na):
-					outcome = err.Error()
-				case err != nil:
-					return fmt.Errorf("%s not accepted: %w", l.ID, err)
-				default:
-					state, outcome = lessons.Applied, "patched "+strings.Join(files, ", ")
-					if restart := personasIn(files, p.homeRel()); restart != "" {
-						outcome += " (" + restart + " at its next restart)"
-					}
-				}
-			}
-			l.State, l.Outcome, l.Decided, l.DecidedBy = state, outcome, now, mail.Human
-			if err := s.Save(l); err != nil {
+			msg, err := p.acceptLesson(d, l)
+			if err != nil {
 				return err
 			}
-			if state == lessons.Accepted && l.Patch != "" && l.Target != lessons.AW {
-				fmt.Fprintf(cmd.OutOrStdout(), "%s accepted, but %s\n", l.ID, outcome)
-				return nil
-			}
-			fmt.Fprintf(cmd.OutOrStdout(), "%s %s: %s\n", l.ID, state, outcome)
+			fmt.Fprintln(cmd.OutOrStdout(), msg)
 			return nil
 		},
 	}
+}
+
+// acceptLesson accepts a proposed lesson for the human: it applies the patch, confined to .aw/, or
+// files an aw lesson in aw's backlog, and saves what came of it. On an error it stays proposed.
+func (p *project) acceptLesson(d Deps, l *lessons.Lesson) (string, error) {
+	s, now := p.lessonStore(d), d.Now()
+	state, outcome := lessons.Accepted, "it has no patch: make the change by hand"
+	switch {
+	case l.Target == lessons.AW:
+		state, outcome = lessons.Accepted, "kept in .aw/lessons only: set [lessons] aw_backlog to agent-watch's PLAN.md to file it there"
+		if plan := p.Config.Lessons.AWBacklog; plan != "" {
+			if !filepath.IsAbs(plan) {
+				plan = filepath.Join(p.Root, plan)
+			}
+			line := fmt.Sprintf("%s (lesson %s from %s, %s): %s", l.Summary, l.ID, p.Config.Settings.Project, now.Local().Format("2006-01-02"),
+				strings.Join(strings.Fields(l.Body), " "))
+			if err := lessons.AppendBacklog(plan, line); err != nil {
+				return "", fmt.Errorf("filing %s in aw's backlog: %w", l.ID, err)
+			}
+			state, outcome = lessons.Applied, "filed in "+plan
+		}
+	case l.Patch != "":
+		patch, err := os.ReadFile(s.PatchPath(l))
+		if err != nil {
+			return "", err
+		}
+		files, err := lessons.Apply(p.Root, p.homeRel(), patch)
+		var na lessons.NotApplied
+		switch {
+		case errors.As(err, &na):
+			outcome = err.Error()
+		case err != nil:
+			return "", fmt.Errorf("%s not accepted: %w", l.ID, err)
+		default:
+			state, outcome = lessons.Applied, "patched "+strings.Join(files, ", ")
+			if restart := personasIn(files, p.homeRel()); restart != "" {
+				outcome += " (" + restart + " at its next restart)"
+			}
+		}
+	}
+	l.State, l.Outcome, l.Decided, l.DecidedBy = state, outcome, now, mail.Human
+	if err := s.Save(l); err != nil {
+		return "", err
+	}
+	if state == lessons.Accepted && l.Patch != "" && l.Target != lessons.AW {
+		return fmt.Sprintf("%s accepted, but %s", l.ID, outcome), nil
+	}
+	return fmt.Sprintf("%s %s: %s", l.ID, state, outcome), nil
 }
 
 // personasIn names the personas among the patched files, as "builder takes it" for the output.

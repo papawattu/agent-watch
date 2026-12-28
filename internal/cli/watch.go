@@ -93,10 +93,13 @@ func (p *project) watcher(d Deps) *watch.Watcher {
 		state := filepath.Join(p.Home, "state")
 		w.CleanupLine = func(since time.Time) string { return cleanup.Line(state, since) }
 	}
+	if w.Summary { // D219: the self-review's, also when the job is off and one was asked for by hand
+		w.ReviewLine = p.reviewLine
+	}
 	if p.healthOn() && w.Summary { // D201: the health job's last run in the summary
 		w.HealthLine = p.healthLine
 	}
-	if len(p.Config.Schedule.Jobs) > 0 || w.Summary || p.cleanupOn() || p.healthOn() || p.groomOn() || p.lessonsOn() { // D192; D200-D203: built-in jobs
+	if len(p.Config.Schedule.Jobs) > 0 || w.Summary || p.cleanupOn() || p.healthOn() || p.groomOn() || p.lessonsOn() || p.reviewOn() { // D192; D200-D203, D219: built-in jobs
 		w.Schedule = p.jobs(d)
 	}
 	if line := p.Config.Auto.AfterAccept; line != "" { // D176

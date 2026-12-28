@@ -38,6 +38,8 @@ An agent on coxswain can't be switched while its task is in progress: wait until
 ## Lessons
 `aw lesson show L-n` before `aw lesson accept L-n`. Without a patch, accepting only records the decision: make the change yourself, then `aw restart <agent>` if it was a persona.
 
+The orchestrator reviews its own process once a week. `aw lessons proposals` lists what it proposes, each with its evidence. Rule each with `aw lessons rule R-n adopt|reject|defer`; a reject needs `-m "why"`. Adopting one with a patch applies it.
+
 ## When something is wrong
 1. `aw doctor`: aw itself (watchers, tmux, old binaries).
 2. `aw health`: model endpoints, cluster, disk.
