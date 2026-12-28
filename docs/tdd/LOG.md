@@ -4242,3 +4242,14 @@ The gap: when a remote task's Loop fails, D118 blocks the task. When the human u
 - **Mutants caught:** the panel from 121; `panel` or `off` keeping the column, `off` showing the panel; the column back beside the panel; the table not narrower; burn scale ignored; red without the note, or no red; the warning only above the threshold, with hand-offs off, or by colour alone; a little rate as nothing; the last session's context; a stopped agent's; the spec's formula; no scrolling; rows off by a note; stale Loops; zeroes before the turns are read; no window or threshold from the config.
 - **Found on the way:** this team's agents on claude-opus-5-6 show 105% and 121%, so the 200k assumed for claude-code is too small for that model, and the watcher asks for hand-offs early. `[context_windows]` overrides it.
 - **Left for later:** the status glyph (§1 C).
+
+## Cycle 126: the context window of the claude models that have 1M (D225, T-18)
+
+- **Why.** aw took every claude-code model without `[1m]` to have 200k. claude-opus-5-6 has 1M, so agents showed as 105% and 121% full, and were asked for a hand-off and restarted at 160k.
+- **D225.** A table of full model IDs that Claude Code runs at 1M without the suffix, with the pages it's from (read 2026-12-28): Fable 5, 5.1 and 5.2, Opus 4.7, 4.8, 5, 5.5 and 5.6, Sonnet 5, 5.5 and 5.6, Haiku 5.5. `[context_windows]` still wins, `[1m]` is still 1M, and any other model keeps 200k.
+  - **Opus 4.6 and Sonnet 4.6 are left out:** the API gives them 1M, but Claude Code only with `[1m]`. The window that counts is the session's.
+  - **Aliases (`opus`) and Mythos are left out:** an alias moves to another model with a Claude Code release, and Claude Code's page doesn't name Mythos.
+  - The watcher's hand-off and T-11's panel both call contextWindow, so they have the same number.
+- **What it brings with it:** Claude Code compacts a 1M model near 400k by default, so a hand-off at 80% of 1M (800k) usually doesn't come: the context is compacted instead. The README and the spec say how to have the hand-off first (400000 in `[context_windows]`). aw's own default doesn't do it: the task asks for the real window, and what to do about compaction is the human's to decide.
+- **Tests:** TestContextWindow (listed, unlisted, `[1m]`, an override of each, an alias, no model, another runtime).
+- **Left for later:** `CLAUDE_CODE_DISABLE_1M_CONTEXT` and the auto-compact window aren't read. A new model needs a line in the table; until then it's handed off early, never late.
