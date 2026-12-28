@@ -265,6 +265,9 @@ func printReport(w io.Writer, r watch.Report) {
 	for _, a := range sortedKeys(r.Alerted) {
 		fmt.Fprintf(w, "ALERT %s: %s (human notified)\n", a, r.Alerted[a])
 	}
+	if len(r.Free) > 0 { // D235
+		fmt.Fprintf(w, "free: %s (told whoever assigns tasks)\n", strings.Join(r.Free, ", "))
+	}
 	for _, t := range r.Stale {
 		fmt.Fprintf(w, "stale task %s reported\n", t)
 	}

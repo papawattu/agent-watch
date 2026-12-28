@@ -169,7 +169,87 @@ func (s *Store) send(in *Message, isReply bool) (*Message, error) {
 	if err != nil {
 		return nil, err
 	}
+	if m.Topic != "" {
+		for _, box := range slices.Concat(m.To, m.Cc) {
+			s.replace(box, &m)
+		}
+	}
 	return &m, nil
+}
+
+// replace retires the unread messages in box that m, just delivered, replaces (D235). m is there
+// first, so the box never lacks both. m has been sent whatever happens here: one that can't be
+// retired stays, and the next of its topic tries again.
+func (s *Store) replace(box string, m *Message) {
+	es, err := s.List(box, true)
+	if err != nil {
+		return
+	}
+	for _, e := range es {
+		o := e.Message
+		if o.Topic == m.Topic && o.From == m.From && o.ID != m.ID && !e.Flagged && !e.Replied {
+			_ = s.retire(box, e)
+		}
+	}
+}
+
+// retire moves an unread message to trash/, unless it has been read since e was listed. Reading,
+// flagging and retiring are each one rename of the file from the name it was listed under, so
+// exactly one of them wins: when the reader was first, that name is gone and the message stays.
+func (s *Store) retire(box string, e Entry) error {
+	trash := filepath.Join(s.Root, box, "trash")
+	if err := os.MkdirAll(trash, 0o755); err != nil {
+		return err
+	}
+	err := os.Rename(e.path, filepath.Join(trash, filepath.Base(e.path)))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	return err
+}
+
+// replacement is the newest message in box that replaced the one ref names: what a reader gets
+// who was told of it before (a 📬 names the ID). ErrNotFound when there is none.
+func (s *Store) replacement(box, ref string) (Entry, error) {
+	fs, err := s.files(box, "trash")
+	if err != nil {
+		return Entry{}, err
+	}
+	old, err := s.entries(box, slices.DeleteFunc(fs, func(f file) bool {
+		_, id, _ := strings.Cut(f.name, ".")
+		return ref == "" || !strings.HasPrefix(id, ref)
+	}))
+	if err != nil {
+		return Entry{}, err
+	}
+	o, err := pick(old, ref)
+	if err != nil || o.Message.Topic == "" {
+		return Entry{}, ErrNotFound
+	}
+	es, err := s.List(box, false)
+	if err != nil {
+		return Entry{}, err
+	}
+	for _, e := range slices.Backward(es) {
+		if e.Message.Topic == o.Message.Topic && e.Message.From == o.Message.From && e.sentAt.After(o.sentAt) {
+			return e, nil
+		}
+	}
+	return Entry{}, ErrNotFound
+}
+
+// moves is how often a message may be moved by somebody else between listing and using it before
+// that is an error.
+const moves = 10
+
+// unmoved runs f again while a file it had listed is gone: read, flagged or replaced meanwhile.
+func unmoved[T any](f func() (T, error)) (v T, err error) {
+	for range moves {
+		if v, err = f(); !errors.Is(err, os.ErrNotExist) {
+			break
+		}
+	}
+	return v, err
 }
 
 // checkPolicy refuses the whole message if any recipient doesn't accept mail from the sender.
@@ -275,14 +355,16 @@ func (s *Store) deliver(box, dir, name string, raw []byte) error {
 // List returns the inbox (new + cur) of box, oldest first. Which are unread is in the file names,
 // so unreadOnly reads only those (D218).
 func (s *Store) List(box string, unreadOnly bool) ([]Entry, error) {
-	fs, err := s.files(box, "new", "cur")
-	if err != nil {
-		return nil, err
-	}
-	if unreadOnly {
-		fs = slices.DeleteFunc(fs, func(f file) bool { return f.has('S') })
-	}
-	return s.entries(box, fs)
+	return unmoved(func() ([]Entry, error) {
+		fs, err := s.files(box, "new", "cur")
+		if err != nil {
+			return nil, err
+		}
+		if unreadOnly {
+			fs = slices.DeleteFunc(fs, func(f file) bool { return f.has('S') })
+		}
+		return s.entries(box, fs)
+	})
 }
 
 // Older is the part of an inbox that Recent left out.
@@ -291,6 +373,15 @@ type Older struct{ N, Unread int }
 // Recent is List for the newest limit messages, and how many older ones there are: those aren't
 // read, only counted from their file names (D218). limit 0 is all of them.
 func (s *Store) Recent(box string, limit int) ([]Entry, Older, error) {
+	var older Older
+	es, err := unmoved(func() (es []Entry, err error) {
+		es, older, err = s.recent(box, limit)
+		return es, err
+	})
+	return es, older, err
+}
+
+func (s *Store) recent(box string, limit int) ([]Entry, Older, error) {
 	fs, err := s.files(box, "new", "cur")
 	if err != nil {
 		return nil, Older{}, err
@@ -412,11 +503,13 @@ func (s *Store) entries(box string, fs []file) ([]Entry, error) {
 }
 
 func (s *Store) scan(box string, dirs ...string) ([]Entry, error) {
-	fs, err := s.files(box, dirs...)
-	if err != nil {
-		return nil, err
-	}
-	return s.entries(box, fs)
+	return unmoved(func() ([]Entry, error) {
+		fs, err := s.files(box, dirs...)
+		if err != nil {
+			return nil, err
+		}
+		return s.entries(box, fs)
+	})
 }
 
 // Sent returns what box sent, oldest first. Every message is in its sender's sent folder once,
@@ -459,13 +552,19 @@ func pick(es []Entry, ref string) (Entry, error) {
 	}
 }
 
-// Read returns the message and marks it seen (moving it to cur/).
+// Read returns the message and marks it seen (moving it to cur/). For one that has been replaced
+// (D235) it is the message that replaced it.
 func (s *Store) Read(box, ref string) (Entry, error) {
-	e, err := s.Get(box, ref)
-	if err != nil {
-		return e, err
-	}
-	return s.addFlag(e, 'S')
+	return unmoved(func() (Entry, error) {
+		e, err := s.Get(box, ref)
+		if errors.Is(err, ErrNotFound) {
+			e, err = s.replacement(box, ref)
+		}
+		if err != nil {
+			return e, err
+		}
+		return s.addFlag(e, 'S')
+	})
 }
 
 func (s *Store) addFlag(e Entry, flag byte) (Entry, error) {
