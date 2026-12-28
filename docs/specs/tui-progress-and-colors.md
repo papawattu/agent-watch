@@ -1,6 +1,9 @@
 # Spec: TUI progress views, timelines and full-RGB colours
 
-**Status:** decided (the human, 2026-12-28: Q1–Q10 ruled, see Decisions). Design only — not built. Author: pi (review request from the human).
+**Status:** built and merged into main (9c9bade, 2026-12-28) in T-4 to T-13, T-17 and T-18. The human ruled
+Q1–Q10 on 2026-12-28 (see Decisions). The under-1s targets for the first view and the project switch (§0,
+build order) are not confirmed: they are still targets. The status stripe (§1 C) is not built.
+Author: pi (review request from the human).
 Builds on [token observability](token-observability.md) (turns, rates), the task history events, the plan
 scanner's slice/task links and the watcher's hook statuses. Everything here renders from data the TUI
 already loads, except where noted — the performance work in §0 is the prerequisite that makes the rest
@@ -15,6 +18,9 @@ affordable.
 - **Q4:** task lanes on the strip; agent grouping is the `g` toggle in `:timeline`.
 - **Q5:** the strip is keyboard-only (`[`/`]` pan, `+`/`-` zoom, `enter` opens the task on the
   aligned row); `:timeline` is a first-class view with a cursor.
+  - *Note, 2026-12-28 — as built (T-12), agreed by the orchestrator, for the human to overrule:* `enter`
+    on `:agents` still opens the agent's pane. `J`/`K` select a lane of the strip, and then `enter` opens
+    that lane. No lane is tied to the table's row.
 - **Q6:** KISS — the plan lane is the plan with the most linked tasks; `:plans` for the rest.
 - **Q7:** closed tasks stay for the full window, dimmed; the lane-count cap handles overflow.
 - **Q8:** build the `extends:` mechanism now; ship `dark` + `high-contrast`; light when someone asks.
@@ -94,16 +100,20 @@ instantly comparable across cores.
 - `AgentRow.Status` (hook: busy/idle/waiting/error) and `AgentRow.Activity` (last pane activity) —
   the current state, for colouring and the label.
 - Context fill: the watcher already computes `contextPct` (watch.go) for hand-offs. The TUI can
-  derive the same number cheaply from the agent's latest turn (`In + CacheRead` against the
-  context window from `[context_windows]`), without the watcher's pi/claude config reading.
+  derive the same number cheaply from the agent's latest turn in this session: every token of it
+  (`In + Out + CacheWrite + CacheRead`) against the model's context window. Both call the same code for
+  the number (`usage.ContextPct`) and for the window (`contextWindow`: `[context_windows]` first, then
+  aw's own defaults for claude-code, or pi's `models.json`).
 - `burn_alert` (tokens/min) — the natural "100%" reference for the bar, already a config value the
   human sets per team.
 
 ### Design
 
 **A. Meter column in `:agents` (default on, `[ui] activity = "auto"`).**
-A new optional column `ACTIVITY` (dropped before TOKENS when width is tight, so it participates in
-the existing `optional` machinery):
+A new optional column `ACTIVITY`, part of the existing `optional` machinery. When width is tight the
+columns go in this order (T-17): AGE, RESTARTS, COST, RUNTIME, ACTIVE, PERSONA, ACTIVITY, TOKENS. The
+column the table is sorted by stays, but ACTIVITY goes rather than be cut below its minimum. A dropped
+column that fits again after a wider one went comes back:
 
 ```
 NAME          PERSONA      STATE    STATUS   TASK    ACTIVITY (last 60m)        TOKENS
@@ -125,8 +135,9 @@ orchestrator  orchestrator running  idle     -       ▁▁▁▁▁▁▁▁▁
   minutes, reusing `usage.Rate` per agent).
 
 **B. Right-hand activity panel (when width allows, `[ui] activity = "panel"`).**
-btop's real estate use: a fixed right panel (default 28 columns, hidden below 120 columns) showing
-per agent:
+btop's real estate use: a fixed right panel (28 columns, hidden below 120 columns). From 120 columns
+`auto` shows the panel and not the column; below 120, `auto` falls back to the column, and `panel` shows
+neither. Per agent:
 
 ```
  ACTIVITY            burn/min   ctx
@@ -135,9 +146,9 @@ per agent:
 ```
 
 - Bar 1: tokens/min over the last 10 minutes, scaled to the team's max (or `burn_alert`).
-- Bar 2: context fill %, from the latest turn's `In + CacheRead` vs the configured window; the
-  number turns warning colour at the `context_handoff` threshold — the same number the watcher acts
-  on, visible before it acts.
+- Bar 2: context fill %, from every token of the latest turn vs the model's window; the number turns
+  warning colour, with a `!` after it, at the `context_handoff` threshold — the same number the watcher
+  acts on, visible before it acts.
 - Rows follow the table's cursor (the panel is a view of the same snapshot, not a second state).
 - Remote agents (coxswain) show their Loop's `Tokens` and phase instead: `▸ Verifying · 1.2M · $3.40`.
 
@@ -150,7 +161,7 @@ row is scrolled off. This is the "is it alive" layer; the meter is the "how hard
 
 ```toml
 [ui]
-activity        = "auto"   # off | column | panel | auto (panel when w ≥ 120, else column, else off)
+activity        = "auto"   # off | column | panel (nothing when w < 120) | auto (panel when w ≥ 120, else column)
 activity_window = "1h"     # 15m | 1h | 6h | 24h
 activity_scale  = "peak"   # peak | burn (100% = burn_alert)
 ```
@@ -202,23 +213,35 @@ terminal shrinks):
   now marker; the strip pans with `[`/`]` and zooms with `-`/`+` (keys free on the agents view).
 - **Task lanes:** one line per open task (most recently updated first, capped at the available
   height, `+N more` line at the bottom). Each lane draws its history as coloured segments between
-  event timestamps: new (grey), assigned (blue), in-progress (green/busy), in-review (yellow),
-  changes-requested/QA-failed (red), approved (bright), accepted/closed (dim, with the final state
-  as a trailing glyph). Gaps between events are the task waiting — drawn as the *owner's* activity
-  colour at 40% intensity, so "blocked on reviewer" reads as "reviewer is the gap".
+  event timestamps: new (grey), assigned (blue), in-progress (green/busy), in-review and in-qa
+  (yellow), changes-requested/QA-failed/blocked (red), approved and QA-passed (bright),
+  accepted/closed/rejected (dim: the whole lane is, up to its final mark).
+- **Marks:** the first cell of a segment has its state's mark, so it reads without colours: `n` new, `a`
+  assigned, `p` in progress, `r` in review, `c` changes requested, `q` in QA, `f` QA failed, `b` blocked,
+  `✓` approved or QA passed, `■` accepted or closed, `✗` rejected.
+- **Waiting:** the other cells say whether whoever the task waits on had a turn then: `█` they did, `░`
+  they didn't, `▒` not known (a remote agent, someone who isn't on the team and has no turns, or turns
+  not read yet). `█` and `▒` have the state's colour; `░` in an open task's lane is always
+  `timeline.waiting` (grey by default), not a dimmed owner's colour. A task waits on its owner when
+  assigned, in progress, changes requested or QA failed, and on its reviewer in review. In QA it waits on
+  whoever ended the QA, so while the QA goes on, on nobody. A new, approved, QA-passed or blocked task
+  waits on nobody in particular, so its cells are all `░`.
 - **Task → agent binding:** the lane is labelled with the current owner; when ownership changes
   mid-window the lane splits into per-owner segments (the history events carry `By`).
-- **Plan lane:** the plan with the most linked tasks (Q6, KISS) gets a final lane: slices as fixed-width cells, `▰` done (linked task accepted/closed), `▱`
-  pending, `▓` in-progress (linked task open and in-progress/changed-requests), with `B<id>` on
-  hover-width terminals (≥ 6 cells per slice) and the `done/total` count always. Enter on the plan
-  lane opens `:plans` → the plan's slices (existing view).
+- **Plan lane:** the plan with the most linked tasks (Q6, KISS) gets a final lane: slices as
+  fixed-width cells, `▰` done (linked task accepted/closed), `▓` started (linked task in progress, in
+  review, changes requested, approved, in QA, QA passed, QA failed or blocked), `▱` pending (no linked
+  task, or it is new, assigned or rejected), with `B<id>` on hover-width terminals (≥ 6 cells per slice)
+  and the `done/total` count always. Enter on the plan lane opens `:plans` → the plan's slices (existing view).
 - **Loop lane (remote agents):** when the project has remote agents, each running Loop gets a lane
-  from `Created` to now, segmented by phase (Building/Verifying/Delivering colours from
-  `loopStyle`), `Iteration n` labelled. This makes cox-builder-1's remote work visible on the same
-  axis as local tasks.
-- **Interaction:** `enter` on a lane (when the strip is focused with `tab`… see Q5) opens the task
-  text view; `d` on a lane opens its diff (existing action). The strip is drawn from the snapshot,
-  so it updates with every refresh like the table.
+  from `Created` to now, in one colour: that of its phase now (`loop.build`, `loop.verify` or
+  `loop.deliver`, else `loopStyle`'s). The snapshot doesn't have the earlier phases or when they were, so
+  the lane isn't segmented. Its first cell is `▸`, the rest `▒`, `iteration n` labelled where it fits.
+  This makes cox-builder-1's remote work visible on the same axis as local tasks.
+- **Interaction:** `J`/`K` select a lane; then `enter` opens it (a task's text view, the plan's slices,
+  the pane of a Loop's agent) and `d` opens a task's diff (existing action). `esc`, or moving in the table,
+  lets go of the lane. With none selected, `enter` opens the agent's pane, as before (see the note under
+  Q5). The strip is drawn from the snapshot, so it updates with every refresh like the table.
 
 **B. `:timeline` full view (the same renderer, full height).**
 The strip's renderer is factored into `internal/ui/timeline.go` with a `(lines, width, from, to)`
@@ -259,9 +282,10 @@ profiles — the mechanism exists, the design doesn't.
 ### Design
 
 **A. Truecolor-first defaults, automatic downgrade.**
-- Rewrite `style.go`'s defaults as `#rrggbb` (same hues as today: busy `#00ff88`-family, idle
-  cyan, waiting amber, error red, frame blue, crumbs orange). lipgloss/termenv convert to 256/16/
-  ascii automatically per the detected profile — no dual palettes to maintain.
+- Rewrite `style.go`'s defaults as `#rrggbb`, each the exact RGB value of the palette index it replaces,
+  so no hue changes: busy `#00ff00`, idle `#00ffff`, waiting `#ffff00`, error `#ff0000`, frame `#00afff`,
+  crumbs `#ff8700`. lipgloss/termenv convert to 256/16/ascii automatically per the detected profile —
+  no dual palettes to maintain.
 - `[ui] color_profile = "auto" | "truecolor" | "256" | "16" | "ascii"`: resolved at startup from
   `COLORTERM=truecolor` → truecolor, `TERM=*-256color` → 256, else 16; `NO_COLOR` → ascii. The
   resolved profile is set on lipgloss **before** `tea.NewProgram` runs (fixes the 5s OSC stall, §0
@@ -316,4 +340,4 @@ profile still reads).
 4. **Cycle D (§2):** timeline strip + `:timeline`.
 
 Each cycle keeps the D-decision and TDD-log conventions. Q1–Q10 were ruled on 2026-12-28 (Decisions
-above); Cycles A–D are ready to be tasked — nothing is built yet.
+above). Cycles A–D are built and merged (see Status); Cycle A's two under-1s measures are not confirmed.
