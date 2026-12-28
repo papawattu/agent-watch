@@ -1,6 +1,6 @@
 # Spec: orchestrator learning — periodic review of the mail and the process, with proposed improvements
 
-**Status:** proposed (for review, 2026-12-28). Not built. Author: pi (requested by the human: "orchestrator learning, periodically reviews the mails and its process and suggests improvements, plan this out and give me options").
+**Status:** decided (the human, 2026-12-28: Q1–Q6 ruled, see Decisions). Design only — not built. Author: pi (requested by the human: "orchestrator learning, periodically reviews the mails and its process and suggests improvements, plan this out and give me options").
 
 ## Problem
 
@@ -10,6 +10,14 @@ The orchestrator's process — how it assigns, nudges, tracks, and mails the hum
 - **The wake log** (`state/typed.jsonl`) and `usage.Attribute` know which wake produced turns and which produced nothing — the difference between a nudge that worked and one that was ignored.
 - **Task history** knows the lags: assigned→started, in-review→verdict, stalled-on-whom.
 - **The lessons digest** (D203) already computes much of this "without an LLM, for the coach to read and turn into lessons" — tokens, mail, checks, reverts, repeated hand-fixes — but nothing points it at the orchestrator's own process, and no loop turns findings into proposed changes.
+
+## Decisions (human, 2026-12-28)
+- **Q1:** option 3 — staged: Cycle R1 = the deterministic process sections in the lessons digest; Cycle R2 = the orchestrator self-review job riding R1's evidence.
+- **Q2:** the orchestrator itself runs the agent pass. A coach, if one is ever added, audits the audit later.
+- **Q3:** fixed plain-text proposal lines — `FINDING <evidence: counts, ids> | PROPOSAL <one line> | WHERE persona|config|habit|notes | RISK low|med|high` — verdicts `adopt | reject | defer`, the reason recorded on a reject.
+- **Q4:** weekly + on-demand (quiet hours, deduplicated like groom; an on-demand force like `aw lessons review`; `[review] enabled = false` silences it). The R1 digest stays daily.
+- **Q5:** adoption via the three existing paths: persona/config through accepted lesson patches (the `.aw/`-only rule already enforces it), the agent's own habits and observations in its notes (D212, ungated), structural changes to the backlog. Nothing writes outside `.aw/`.
+- **Q6:** the review mail goes to the human **and the orchestrator** — the orchestrator's copy makes its inbox the tracking point for pending rulings (the watcher's mail nudges reach it like any other mail).
 
 ## What already exists (the feature should ride these, not replace them)
 
@@ -44,7 +52,7 @@ A new built-in job, `review` (weekly, quiet hours, deduplicated like groom): wak
 FINDING <evidence: counts, task/mail ids> | PROPOSAL <one line> | WHERE persona|config|habit|notes | RISK low|med|high
 ```
 
-Stored in `.aw/state/reviews/<date>.md` and mailed `--kind lessons` to the human. Every proposal carries its evidence (his evidence-first rule); nothing auto-applies. The human rules each item **adopt | reject | defer** (fixed vocabulary, `aw lesson decide`-style). Adopted items land via the paths below.
+Stored in `.aw/state/reviews/<date>.md` and mailed `--kind lessons` to the human and the orchestrator (Q6). Every proposal carries its evidence (his evidence-first rule); nothing auto-applies. The human rules each item **adopt | reject | defer** (fixed vocabulary, `aw lesson decide`-style). Adopted items land via the paths below.
 
 - **Pros:** real proposals, not just numbers; fixed format = checkable; evidence-first by construction; weekly opus cost is bounded (the digest is bounded by design — "a section is there only when it has something").
 - **Cons:** new machinery (format, storage, dedup, adoption tracking); proposal quality varies by model; a self-audit can be blind to its own patterns — an outside reviewer (coach) would catch more, but a lean team has none.
@@ -84,18 +92,18 @@ The digest + proposals + adoption status as a TUI view instead of (or beside) ma
 - **Groom (D202):** dedup proposals against groom findings (both mail the same agent); a proposal that is really a task goes to the board, not the review file.
 - **Quiet hours, dedup, escalation-to-summary:** all reuse the groom/lessons job patterns verbatim.
 
-## Open questions (need the human's rulings)
+## Questions (ruled 2026-12-28 — see Decisions)
 
-- **Q1: Which option?** Recommended: 3 (staged R1 → R2). 1 alone if the deterministic sections prove enough; 2 alone is not recommended without R1's evidence base.
-- **Q2: Who runs the agent pass?** Recommended: the orchestrator itself (it owns the process and holds the context: notes, assignments). A coach/reviewer persona auditing the audit is a later addition; a lean team has none today.
-- **Q3: Proposal format?** Recommended: the fixed `FINDING | PROPOSAL | WHERE | RISK` line above, verdicts `adopt | reject | defer`, every FINDING carrying counts/ids as evidence.
-- **Q4: Cadence?** Recommended: digest daily (existing job), self-review weekly + on-demand, `[review] enabled = false` to silence. Daily self-review doubles the token cost for little gain.
-- **Q5: Adoption defaults?** Recommended: persona/config only via accepted lesson patches (`.aw/`-only rule already enforces it); notes ungated (D212); structural items to the backlog. No path writes outside `.aw/`.
-- **Q6: Who receives the review mail?** Recommended: the human only (minimal-escalation rule); the orchestrator reads its own proposals from the state file when it runs. Add the coach when a team has one.
+- **Q1: Which option?** **→ 3** (staged R1 → R2).
+- **Q2: Who runs the agent pass?** **→ the orchestrator itself**; a coach, if one is ever added, audits the audit later.
+- **Q3: Proposal format?** **→ the fixed plain-text line**, verdicts `adopt | reject | defer`, evidence on every FINDING.
+- **Q4: Cadence?** **→ weekly + on-demand**; the digest stays daily; `[review] enabled = false` silences it.
+- **Q5: Adoption defaults?** **→ the three existing paths** (lesson patches for persona/config, notes ungated via D212, backlog for structural); nothing outside `.aw/`.
+- **Q6: Who receives the review mail?** **→ the human and the orchestrator** (its copy makes its inbox the tracking point for pending rulings).
 
 ## Suggested build order (if Option 3)
 
 1. **Cycle R1:** process sections in the digest + a `[review]` config block (sections on/off, window) + tests against fixture mail/wake/task data. Measurable: the daily digest grows an "Orchestrator process" section set with counts and ids, no new scans.
 2. **Cycle R2:** the `review` built-in job + fixed proposal format + state file + summary line + adoption wiring to `aw lesson`. Measurable: a weekly review mails ≤ N proposals, each with evidence and a WHERE; adopting one patches the persona under human acceptance.
 
-Each cycle keeps the D-decision and TDD-log conventions. Nothing here is built until Q1–Q6 are ruled.
+Each cycle keeps the D-decision and TDD-log conventions. Q1–Q6 were ruled on 2026-12-28 (Decisions above); Cycles R1–R2 are ready to be tasked — nothing is built yet.
