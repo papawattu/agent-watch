@@ -36,6 +36,12 @@ type Inputs struct {
 	Reapplied map[string][]time.Time
 	Lessons   []*Lesson
 	Decisions []decisions.Decision // what aw has for the human (D198)
+
+	// For the process sections (D215): those that are on, [settings] idle_after and task_stale, and
+	// who holds a capability.
+	Sections             []string
+	IdleAfter, TaskStale time.Duration
+	Holders              func(capability string) []string
 }
 
 // Gate is one thing that waits for the human (D210): a task, or a push, merge or plan.
@@ -63,12 +69,13 @@ type Event struct {
 
 // MailRef is a message worth reading.
 type MailRef struct {
-	ID      string `json:"id"`
-	From    string `json:"from"`
-	To      string `json:"to"`
-	Subject string `json:"subject"`
-	Text    string `json:"text,omitempty"`
-	Count   int    `json:"count,omitempty"` // a thread's messages
+	ID      string    `json:"id"`
+	From    string    `json:"from"`
+	To      string    `json:"to"`
+	Subject string    `json:"subject"`
+	Text    string    `json:"text,omitempty"`
+	Count   int       `json:"count,omitempty"` // a thread's messages
+	At      time.Time `json:"at,omitzero"`
 }
 
 // Repeat is the same text the human typed or mailed more than once.
@@ -92,6 +99,7 @@ type Digest struct {
 	SentBack     []Event     `json:"sent_back,omitempty"` // by before_merge_check (D199)
 	Retries      []Event     `json:"retries,omitempty"`
 	HandFixes    []Repeat    `json:"hand_fixes,omitempty"`
+	Process      *Process    `json:"process,omitempty"` // D215
 	// ReviewCost is the last review's own turns, by agent: those woken by the lessons mail.
 	ReviewCost []usage.Row `json:"review_cost,omitempty"`
 	LastReview time.Time   `json:"last_review,omitzero"`
@@ -153,6 +161,7 @@ func Build(in_ Inputs) Digest {
 	d.taskEvidence(in_)
 	d.handFixes(in_)
 	d.gated(in_)
+	d.Process = process(in_)
 	for _, l := range in_.Lessons {
 		switch {
 		case l.State == Proposed:
@@ -345,7 +354,7 @@ func stamp(t time.Time) string { return t.Local().Format("2006-01-02 15:04") }
 func (d Digest) Empty() bool {
 	return len(d.Agents) == 0 && len(d.ShortReplies) == 0 && len(d.LongThreads) == 0 && len(d.Reverts) == 0 &&
 		len(d.SentBack) == 0 && len(d.Retries) == 0 && len(d.HandFixes) == 0 && len(d.ReviewCost) == 0 &&
-		len(d.Gated) == 0 && len(d.Proposed) == 0 && len(d.Rejected) == 0
+		len(d.Gated) == 0 && len(d.Proposed) == 0 && len(d.Rejected) == 0 && !d.Process.findings()
 }
 
 // Format is the digest as the coach's mail and aw lessons digest print it.
@@ -420,6 +429,7 @@ func Format(d Digest) string {
 			fmt.Fprintf(&b, "  %s %d times (to %s): %q\n", r.How, r.Count, strings.Join(r.Where, ", "), r.Text)
 		}
 	}
+	d.Process.format(&b, d.Now)
 	if !d.LastReview.IsZero() && len(d.ReviewCost) > 0 {
 		var xs []string
 		for _, r := range d.ReviewCost {
