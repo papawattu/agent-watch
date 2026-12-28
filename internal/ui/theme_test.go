@@ -217,7 +217,7 @@ func TestSelectedRowInAscii(t *testing.T) {
 		t.Errorf("a > with colours on:\n%s", v)
 	}
 	restore()
-	if got := strings.Replace(ascii, "│>builder-1", "│ builder-1", 1); strings.Contains(got, "│>") || !strings.Contains(got, "\n│ builder-1  builder ") {
+	if got := strings.Replace(ascii, "│>builder-1", "│ builder-1", 1); strings.Contains(got, "│>") || !strings.Contains(got, "\n│ builder-1  running ") {
 		t.Errorf("the columns moved:\n%s", ascii)
 	}
 
