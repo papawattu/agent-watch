@@ -4315,3 +4315,14 @@ The gap: when a remote task's Loop fails, D118 blocks the task. When the human u
   - **What it costs.** The order of dropping and the meter's 20 cells are D223's. With that team ACTIVITY shows from 104 columns instead of 95, from 104 instead of 103 when the agent that burns isn't the one with the word, and from 113 when it has both. At 80 columns nothing is cut.
 - **Tests:** TestRuntimeNote (every width from 60 to 220, column and auto, ascii; every tenth in truecolor), TestRuntimeNoteColumns, TestRuntimeNoteRemote, TestRuntimeNoteFilterAndSort, TestRuntimeNoteOnceWithWidePersona, TestRuntimeNoteLeavesNothing, TestLongStatusLeavesNames. Both `:agents` goldens changed: `- (fallback)` and AGE in, PERSONA out. TestSelectedRowInAscii expects STATE after NAME, for the same reason.
 - **Mutants caught:** 11: RUNTIME back beside the note, the note beside RUNTIME, both notes where they don't fit, STATUS cut like the others or never, one word only, the word first, widths or cells left from before. Four of them only after tests were added.
+
+## Cycle 131: the real version of aw (D230, T-22)
+
+- **Why.** The header said v0.1.0 whatever build was running, from a constant nobody changed. There were no tags and no `aw --version`.
+- **D230.**
+  - **The git tag is the only source.** `make build` stamps `git describe --tags --match 'v[0-9]*' --always --dirty` and the full commit into internal/version. `aw --version` prints both, the header the version. A `VERSION` given to make doesn't change what a build says.
+  - **Without a stamp** it is the commit from Go's build info, with `-dirty`, or `dev`. Go's own module version (v0.0.0-date-commit) isn't used: it looks like a release and isn't one. Go counts an untracked file as a change, `git describe` doesn't.
+  - **In the header** the whole version shows where the last line has room beside the key hints. Else it is short: `v0.2.0+3*` is 3 commits after v0.2.0, with changes. No hint is dropped for it, so on one terminal a view with few hints can show it whole and another short. As before, it goes with the logo: not under 59 columns or with `logoless`.
+- **Tests:** TestOf, TestShort, TestHeaderVersion (widths 40 to 200, with colours and in ascii), TestVersion. TestBuildVersion runs the real Makefile in a throwaway repo; it isn't in `make test-short`.
+- **Mutants caught:** 8: tags that aren't versions, only annotated tags, no `-dirty` from git or from the build info, no commit, a version over a hint, never whole, cut instead of shortened.
+- **Left for later:** the release command and docs/RELEASING.md. The strategy came while this was being built, and is too much for one review with it.

@@ -315,6 +315,21 @@ aw down               # stop the team and the watcher
 aw restart [agent...] # stop and start the team or named agents; the watcher (and a TUI in its session) keeps running
 ```
 
+**Versions.** The git tag is the only source of aw's version. `make build` (so `make install` too) stamps in
+what `git describe` says of the newest `v*` tag. The TUI's header shows it, and `aw --version` prints it with
+the full commit:
+
+| Shown | The build |
+|---|---|
+| `v0.2.0` | on that tag |
+| `v0.2.0-3-gabc1234` | 3 commits after it, at abc1234 |
+| `abc1234` | no `v*` tag yet, or a plain `go build`, which only knows the commit |
+| `...-dirty` | with changed files |
+| `dev` | nothing is known (`go run`, or built outside git) |
+
+Where the header has no room for a long one without covering a key hint, it is shortened: `v0.2.0+3*` is 3
+commits after v0.2.0, and `*` stands for `-dirty`.
+
 Each agent gets an **agent-watch skill** (how to use `aw`: mail, tasks, hand-offs, with only the
 references its capabilities need), installed per agent at launch: claude-code `--plugin-dir`,
 pi `--skill`. For them, nothing is written to `~/.claude`, `~/.pi` or the repo. `skills: []` in a persona
