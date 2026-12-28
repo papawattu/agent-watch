@@ -133,6 +133,9 @@ type Watcher struct {
 	// CleanupLine is the cleanup job's totals since a time, for the summary ("" = nothing to
 	// say); nil = cleanup is off (D200).
 	CleanupLine func(since time.Time) string
+	// ReviewLine is the orchestrator's self-review since a time, when none of its proposals waits
+	// for the human ("" = nothing to say); nil = not shown (D219).
+	ReviewLine func(since time.Time) string
 	// HealthLine is the health job's last run as the summary's last line ("" = nothing to say);
 	// nil = health is off (D201).
 	HealthLine func(now time.Time) string
@@ -623,6 +626,11 @@ func (w *Watcher) sendSummary(d *dayLog, tasks []*task.Task, since, now, tokensD
 	fmt.Fprintf(&b, "Done since %s: %s\n", since.Local().Format("2006-01-02 15:04"), strings.Join(done, ", "))
 	if w.CleanupLine != nil { // D200
 		if l := w.CleanupLine(since); l != "" {
+			b.WriteString(l + "\n")
+		}
+	}
+	if w.ReviewLine != nil { // D219
+		if l := w.ReviewLine(since); l != "" {
 			b.WriteString(l + "\n")
 		}
 	}

@@ -354,7 +354,7 @@ func stamp(t time.Time) string { return t.Local().Format("2006-01-02 15:04") }
 func (d Digest) Empty() bool {
 	return len(d.Agents) == 0 && len(d.ShortReplies) == 0 && len(d.LongThreads) == 0 && len(d.Reverts) == 0 &&
 		len(d.SentBack) == 0 && len(d.Retries) == 0 && len(d.HandFixes) == 0 && len(d.ReviewCost) == 0 &&
-		len(d.Gated) == 0 && len(d.Proposed) == 0 && len(d.Rejected) == 0 && !d.Process.findings()
+		len(d.Gated) == 0 && len(d.Proposed) == 0 && len(d.Rejected) == 0 && !d.Process.Findings()
 }
 
 // Format is the digest as the coach's mail and aw lessons digest print it.

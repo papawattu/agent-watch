@@ -24,6 +24,7 @@ Change a task with `aw task amend`, not by mail. The description is what its bui
 - The watcher mails you (`--kind status`) when a task stays still for an hour, or an agent ignored its reminders about one. Reassign, unblock or ask.
 - New tasks, `qa-failed` and `blocked` are your move.
 - A `--kind groom` mail from the watcher lists what aw found on the board (unassigned, long blocked, stale, qa-failed with no bug, bugs of finished tasks, duplicate titles), each with a command. Settle what you can. What's still open a day later goes to the human.
+- A `--kind lessons` mail titled "self-review" from the watcher asks you, once a week, to review how you assign, nudge, track and mail. Follow its steps, then answer with `aw lessons propose` (or `aw lessons propose --none`). The human rules each proposal. When a habit is adopted, write it in your notes.
 - You may close a task you or another agent created. Only the human closes a task the human created: aw refuses it, so propose it (`aw mail send human --task T-n -s "Close T-n?" -m "why"`).
 
 ## Loop plans (with the loop.approve capability)

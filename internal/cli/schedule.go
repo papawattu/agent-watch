@@ -14,6 +14,7 @@ import (
 	"agent-watch/internal/config"
 	"agent-watch/internal/lessons"
 	"agent-watch/internal/mail"
+	"agent-watch/internal/review"
 	"agent-watch/internal/schedule"
 	"agent-watch/internal/task"
 )
@@ -119,6 +120,21 @@ func scheduleRows(p *project, now time.Time) ([]ScheduleRow, error) {
 		row.Next = now
 		if !ls.Last.IsZero() && ls.Last.Add(every).After(now) {
 			row.Next = ls.Last.Add(every)
+		}
+		rows = append(rows, row)
+	}
+	if p.reviewOn() { // D219: due a week after the last; the job looks hourly
+		row := ScheduleRow{Job: "review", Kind: "built-in", When: "every " + shortDuration(review.Every)}
+		if rec := st.Jobs["review"]; rec != nil {
+			row.Last, row.Result = rec.Start, rec.Result
+		}
+		rs, err := review.LoadState(filepath.Join(p.Home, "state"))
+		if err != nil {
+			return nil, err
+		}
+		row.Next = now
+		if !rs.Last.IsZero() && rs.Last.Add(review.Every).After(now) {
+			row.Next = rs.Last.Add(review.Every)
 		}
 		rows = append(rows, row)
 	}

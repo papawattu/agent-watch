@@ -30,6 +30,7 @@ func (p *project) decide(d Deps) *decisions.Sources {
 		s.Groom = p.groomDecisions(d)
 	}
 	s.Lessons = p.lessonDecisions(d) // D203
+	s.Reviews = p.reviewDecisions    // D219
 	if url, err := git("remote", "get-url", "origin"); err == nil && strings.Contains(url, "github.com") {
 		s.GH = func(args ...string) (string, error) { return d.gh(p.Root, args) }
 	}

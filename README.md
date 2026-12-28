@@ -100,9 +100,9 @@ aw schedule           # scheduled jobs: name, kind, every/at, last run, result, 
                       #   line per run). A missed run (watcher down) runs once; a run cut off by a
                       #   restart is "interrupted" and runs again when due. In aw.toml:
                       #     [schedule]
-                      #     quiet = "22:00-07:00"       # groom's and lessons' mail wait outside these (local);
-                      #                                 #   command jobs ignore it
-                      #     [schedule.vulncheck]        # any name: a command job
+                      #     quiet = "22:00-07:00"       # groom's, lessons' and review's mail wait outside these;
+                      #                                 #   local; command jobs ignore them
+                      #     [schedule.vulncheck]        # any other name: a command job
                       #     every = "168h"              # or at = "03:00" (local, daily); exactly one
                       #     run = "govulncheck ./..."
                       #     timeout = "30m"             # the default
@@ -242,6 +242,28 @@ aw lessons review     # mail the digest now (human only). The built-in job "less
                       #   [schedule] quiet, mails one --kind lessons digest at Normal priority to the
                       #   agent named coach, else the task.manage holders; an empty one isn't mailed.
                       #   .aw/state/lessons.json keeps when it last went out
+aw lessons self-review   # ask the orchestrator to review its own process now (human only). The built-in
+                      #   job "review" (weekly; on in auto mode, or with enabled) looks hourly and, a
+                      #   week after the last and outside [schedule] quiet, mails the task.manage
+                      #   holders the process sections of that week and how to answer; with nothing in
+                      #   them it asks nobody. .aw/state/review.json keeps when it last asked
+                      #     [review]
+                      #     enabled = false             # off, also in auto mode; true: on outside it
+aw lessons propose    # the orchestrator's answer (task.manage): 0 to 5 proposals, one a line, on stdin
+                      #   or with -m; --none when nothing is worth it:
+                      #     FINDING <evidence: counts, ids> | PROPOSAL <one line> | WHERE persona|config|habit|notes | RISK low|med|high
+                      #   --patch 1=file.diff adds the first one's change, to one persona file or
+                      #   aw.toml. One that repeats an earlier proposal not adopted, or what aw groom
+                      #   found, is dropped. Kept in .aw/state/reviews/<date>.md, and mailed (--kind
+                      #   lessons) to you and the orchestrator
+aw lessons proposals  # those you haven't settled, each with its patch (--all, --json). They are one
+                      #   decision (aw decisions, the summary); with none waiting the summary has a line for the review instead
+aw lessons rule R-3 adopt|reject|defer   # (human only) adopt: its patch is filed as a lesson and applied,
+                      #   as aw lesson accept does (read it first; one that has changed since it was
+                      #   proposed is refused); without a patch the orchestrator is mailed to file one
+                      #   (persona, config) or to write it in its notes (habit, notes). reject needs
+                      #   -m "why", which its next review shows it. A deferred one can be ruled later.
+                      #   spec: docs/specs/orchestrator-learning.md
 aw lesson new --target persona:builder -s "Builders re-ask the architect" -m "Evidence: m12, m40. Change: ..." [--patch f.diff]
                       #   file a lesson (any agent); you're mailed (--kind lesson). Targets:
                       #   persona:<name>, protocol, skill, settings, tools, aw (agent-watch itself).

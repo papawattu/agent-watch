@@ -13,6 +13,8 @@ var ReviewSections = []string{"mail", "wakes", "orchestration", "reviews"}
 type Review struct {
 	// Sections are the process sections the lessons digest has: nil = all, [] = none.
 	Sections *[]string `toml:"sections"`
+	// Enabled turns the weekly self-review job (D219) on or off: nil = on in auto mode only.
+	Enabled *bool `toml:"enabled"`
 }
 
 func reviewDefaults(r *Review) error {
