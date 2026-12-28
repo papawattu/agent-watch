@@ -20,13 +20,35 @@ type notes struct {
 	direct          []commit
 }
 
-// The subjects aw merge and git revert write (and git's own Reapply, from 2.43).
+// The subjects aw merge writes, for a merge and for one put back after a revert, and what git puts
+// around a subject: Revert "…", and from 2.43 on Reapply "…" for a revert of a revert.
 var (
 	mergeRE   = regexp.MustCompile(`^Merge (T-\d+): (.*)$`)
-	revertRE  = regexp.MustCompile(`^Revert "Merge (T-\d+): (.*)"$`)
-	reapplyRE = regexp.MustCompile(`^(?:Reapply |Reapply "Merge |Revert "Revert "Merge )(T-\d+): (.*?)"*$`)
+	reapplyRE = regexp.MustCompile(`^Reapply (T-\d+): (.*)$`)
+	aroundRE  = regexp.MustCompile(`^(Revert|Reapply) "(.*)"$`)
 	branchRE  = regexp.MustCompile(` \((?:revert )?[^\s()]+\)$`) // the branch, or what was reverted
 )
+
+// shipped reads a subject about a task: by is 1 when the commit puts it in, -1 when it takes it out.
+// Each Revert around the subject turns that round; Reapply is two of them. bare is a merge with
+// nothing around it.
+func shipped(subject string) (t task, by int, bare bool) {
+	by, bare = 1, true
+	for m := aroundRE.FindStringSubmatch(subject); m != nil; m = aroundRE.FindStringSubmatch(subject) {
+		if m[1] == "Revert" {
+			by = -by
+		}
+		subject, bare = m[2], false
+	}
+	m := mergeRE.FindStringSubmatch(subject)
+	if m == nil {
+		m, bare = reapplyRE.FindStringSubmatch(subject), false
+	}
+	if m == nil {
+		return task{}, 0, false
+	}
+	return task{m[1], branchRE.ReplaceAllString(m[2], "")}, by, bare
+}
 
 // gather sorts commits, oldest first. It counts merges and reverts per task: a task merged twice
 // and reverted once still ships, and one merged before these commits and reverted in them is out.
@@ -35,25 +57,18 @@ func gather(commits []commit) notes {
 	count := map[string]int{}
 	titles := map[string]string{}
 	var order []string
-	add := func(m []string, by int) {
-		id := m[1]
-		if _, seen := count[id]; !seen {
-			order = append(order, id)
-		}
-		count[id] += by
-		titles[id] = branchRE.ReplaceAllString(m[2], "")
-	}
 	for _, c := range commits {
-		if m := reapplyRE.FindStringSubmatch(c.subject); m != nil {
-			add(m, 1)
-		} else if m := revertRE.FindStringSubmatch(c.subject); m != nil {
-			add(m, -1)
-		} else if !c.onMain {
-			continue
-		} else if m := mergeRE.FindStringSubmatch(c.subject); m != nil {
-			add(m, 1)
-		} else {
+		t, by, bare := shipped(c.subject)
+		switch {
+		case by == 0 && c.onMain:
 			n.direct = append(n.direct, c)
+		case by == 0, bare && !c.onMain: // a branch's own commits, and a merge into it
+		default:
+			if _, seen := count[t.id]; !seen {
+				order = append(order, t.id)
+			}
+			count[t.id] += by
+			titles[t.id] = t.title
 		}
 	}
 	for _, id := range order {
