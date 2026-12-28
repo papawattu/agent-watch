@@ -11,10 +11,10 @@
 │                                                                                                  │
 │                                                                                                  │
 │                                                                                                  │
-│                                                                                                  │
-│                                                                                                  │
-│                                                                                                  │
-│                                                                                                  │
-│                                                                                                  │
 └──────────────────────────────────────────────────────────────────────────────────────────────────┘
+ Tasks
+ ● T-1  Login form  building   builder-1   1h
+ ● T-2  Signup      in review  reviewer   30m
+
+ ● 2 active   ✗ 0 stuck   ○ 0 waiting   ◆ 0 in QA
  <agents>                                                                                           

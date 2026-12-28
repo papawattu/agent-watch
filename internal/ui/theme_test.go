@@ -77,10 +77,6 @@ func TestSkinRefuses(t *testing.T) {
 func TestThemeKeys(t *testing.T) {
 	falls := map[string]string{
 		"meter.low": "status.stopped", "meter.mid": "status.busy", "meter.high": "status.waiting", "meter.burn": "status.error",
-		"timeline.new": "status.stopped", "timeline.assigned": "frame.border", "timeline.progress": "status.busy",
-		"timeline.review": "status.waiting", "timeline.failed": "status.error", "timeline.done": "status.stopped", "timeline.waiting": "status.stopped",
-		"slice.done": "status.idle", "slice.pending": "status.stopped", "slice.active": "status.busy",
-		"loop.build": "status.busy", "loop.verify": "status.waiting", "loop.deliver": "status.idle",
 	}
 	for key, base := range falls {
 		if _, plain := fg(key).(lipgloss.Color); !plain {
@@ -106,6 +102,28 @@ func TestThemeKeys(t *testing.T) {
 	}
 	if fg("meter.low") != fg("stopped") {
 		t.Error("restore left a meter colour behind")
+	}
+}
+
+// H4b (D237): the keys of the timeline that is gone still load, and change nothing.
+func TestSkinTimelineKeys(t *testing.T) {
+	doc := "status.busy: \"#010203\"\n"
+	for _, k := range []string{"timeline.new", "timeline.assigned", "timeline.progress", "timeline.review", "timeline.failed", "timeline.done", "timeline.waiting",
+		"slice.done", "slice.pending", "slice.active", "loop.build", "loop.verify", "loop.deliver"} {
+		doc += k + ": \"#040506\"\n"
+	}
+	s, err := ParseSkin([]byte(doc))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ApplySkin(s)()
+	if fg("busy") != lipgloss.Color("#010203") {
+		t.Errorf("busy is %v", fg("busy"))
+	}
+	for k, st := range styles {
+		if st.GetForeground() == lipgloss.Color("#040506") {
+			t.Errorf("%s has an old key's colour", k)
+		}
 	}
 }
 

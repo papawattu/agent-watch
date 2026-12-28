@@ -411,7 +411,7 @@ func TestNavigation(t *testing.T) {
 
 // V4
 func TestFilter(t *testing.T) {
-	h := newH(t, 100, 20)
+	h := newOpts(t, fixture(), 100, 20, Options{TaskList: "off"}) // it names agents too
 	h.keys("/build")
 	h.key(tea.KeyEnter)
 	h.has("Agents(/build)[2]")
