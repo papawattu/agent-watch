@@ -4116,6 +4116,19 @@ The gap: when a remote task's Loop fails, D118 blocks the task. When the human u
 - **Mutants caught:** replies from after now counted; an action on the task, or fresh mail about it, not an answer; an earlier message counted as one; aw's own requests listed; Cc to the human missed; agents with no transcript judged; wakes too new judged; skips, or enter, taken as wakes; prompts listed as ignored nudges; approved work still in hand; the same owner again a reassignment; the stall threshold ignored; an unblock taken as a review-request; volume, or lags, a finding; `sections` ignored; mail counted from the inboxes.
 - **Left for later:** R2, the weekly self-review that reads these. A wake followed at once by another counts as one with no turn. "The same time before" is worked out from the mail, not from the last digest's own number, so the two can differ when the periods differ in length.
 
+## Cycle 117: each wake and question is judged in one digest (D216)
+
+- **Why.** T-16, from T-14's review: a wake sent less than `idle_after` before a digest was too recent for that one and before `Since` for the next, so it was never judged and ignored nudges were undercounted. A question sent minutes before a digest was already listed as unanswered, and was enough to get one mailed.
+- **D216.** What needs time to be acted on is selected by when that time ends, not by when it was sent: after `Since`, up to and with `Now` (`Inputs.fellDue`). A digest starts where the last ended, so each wake or message is judged in exactly one.
+  - **Wakes** fall due after `idle_after`, as before.
+  - **Unanswered mail**, to agents and to the human, falls due after `task_stale` (1h): the setting for "nothing has happened for too long", and already an input. `remind_after` (15m) is shorter than many a turn, so it would list questions to agents that are merely busy.
+  - **An answer after the grace but before the digest** still counts: the list is what is unanswered when the digest is made.
+  - **A period nobody wrote in** still lists what fell due in it, without the volume lines.
+  - Volume, status mail and replies still go by when the mail was sent.
+- **Tests:** TestProcessWakesOnce and TestProcessMailGrace (two digests in a row over the same inputs), TestProcessMailQuiet (lessons). TestLessonsProcess now also checks a fresh question isn't listed (CLI).
+- **Mutants caught:** due at `Since` judged again; due at `Now` left out; wakes selected by when they were sent; mail with no grace, or with `idle_after`; a quiet period dropped; an average over no messages; volume lines with no mail; aw's own mail listed.
+- **Left for later:** a question is listed once, so one that stays unanswered isn't in later digests (the README says so). Changing `idle_after` or `task_stale` between two digests can skip or repeat what falls due around the change.
+
 ## Cycle 118: switching projects, or starting again, doesn't read the transcripts again (D217, T-5, tui-progress-and-colors §0 P2)
 
 - **Why.** Switching the TUI to coxswain took 15.3s (the spec's measurement) every time, and every new `aw tui` parsed all its transcripts (830MB by now): a switch and an exit both threw the parsed turns away.

@@ -124,6 +124,86 @@ func TestProcessWakes(t *testing.T) {
 	}
 }
 
+// days are two digests in a row, over the same inputs: h(0) to h(24), then to h(48).
+func days(in Inputs) (first, second *Process) {
+	in.Since, in.Now = h(0), h(24)
+	first = processOf(in)
+	in.Since, in.Now = h(24), h(48)
+	return first, processOf(in)
+}
+
+// D216: a wake is judged once, in the digest of the period its idle_after ends in.
+func TestProcessWakesOnce(t *testing.T) {
+	w := func(at time.Time, tk string) usage.Wake {
+		return usage.Wake{At: at, Agent: "b", Kind: "mail", Detail: "task", Task: tk}
+	}
+	first, second := days(Inputs{
+		Wakes: []usage.Wake{
+			w(h(12), "T-1"),
+			w(h(24).Add(-3*time.Minute), "T-2"), // due just as the first digest is made
+			w(h(24).Add(-time.Minute), "T-3"),   // too new for the first
+			w(h(48).Add(-time.Minute), "T-4"),   // too new for both
+		},
+		Turns: []usage.Turn{{Agent: "b", Time: h(1)}, {Agent: "b", Time: h(30)}},
+	})
+	ignored := func(p *Process) string {
+		var out []string
+		for _, i := range p.Ignored {
+			out = append(out, i.Task)
+		}
+		return strings.Join(out, ",")
+	}
+	if a, b := ignored(first), ignored(second); a != "T-1,T-2" || b != "T-3" {
+		t.Fatalf("ignored: first %q, second %q", a, b)
+	}
+	if a, b := fmt.Sprint(first.Wakes), fmt.Sprint(second.Wakes); a != "[{mail: task 2 0 2}]" || b != "[{mail: task 1 1 0}]" {
+		t.Fatalf("wakes: first %s, second %s", a, b)
+	}
+}
+
+// D216: mail has task_stale to be answered in, and is listed once, in the digest of the period
+// that ends in. Volume still goes by when it was sent.
+func TestProcessMailGrace(t *testing.T) {
+	first, second := days(Inputs{Mail: []*mail.Message{
+		pm("q1", "qa", "architect", "question", "", 12),
+		pm("q2", "qa", "architect", "question", "", 23), // its hour ends just as the first digest is made
+		pm("q3", "qa", "architect", "question", "", 23.9),
+		pm("q4", "qa", "architect", "question", "", 23.9), // answered in time for neither to list it
+		pm("a4", "architect", "qa", "answer", "", 24.5, re("q4", "q4", 1)),
+		pm("h1", "qa", "human", "question", "", 23.9),
+		pm("q5", "qa", "architect", "question", "", 47.9),
+	}})
+	if a, b := ids(first.Mail.Unanswered), ids(second.Mail.Unanswered); a != "q1,q2" || b != "q3" {
+		t.Fatalf("unanswered: first %q, second %q", a, b)
+	}
+	if a, b := ids(first.Mail.HumanUnanswered), ids(second.Mail.HumanUnanswered); a != "" || b != "h1" {
+		t.Fatalf("the human's: first %q, second %q", a, b)
+	}
+	if first.Mail.Messages != 5 || second.Mail.Messages != 2 {
+		t.Fatalf("volume: first %d, second %d", first.Mail.Messages, second.Mail.Messages)
+	}
+}
+
+// D216: a period nobody wrote in still lists what is left unanswered from just before it.
+func TestProcessMailQuiet(t *testing.T) {
+	in := Inputs{Since: h(24), Now: h(48), TaskStale: time.Hour, Sections: []string{Mail},
+		Mail: []*mail.Message{pm("q1", "qa", "architect", "question", "", 23.9)}}
+	d := Build(in)
+	if d.Empty() || d.Process == nil || ids(d.Process.Mail.Unanswered) != "q1" {
+		t.Fatalf("%+v", d.Process)
+	}
+	if _, err := json.Marshal(d); err != nil { // an average over no messages isn't a number
+		t.Fatal(err)
+	}
+	if out := Format(d); !strings.Contains(out, "nobody answered:\n    q1 qa to architect") || strings.Contains(out, "0 messages") || strings.Contains(out, "routes:") {
+		t.Fatalf("%s", out)
+	}
+	in.Mail[0].Date = h(12) // the last digest had it
+	if d := Build(in); d.Process != nil {
+		t.Fatalf("%+v", d.Process.Mail)
+	}
+}
+
 // D215: how fast assigned work starts, who sits on what, and how it was handed out.
 func TestProcessOrchestration(t *testing.T) {
 	tk := func(id, state, owner string, hist ...task.Event) *task.Task {

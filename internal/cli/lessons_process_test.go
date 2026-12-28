@@ -38,6 +38,10 @@ func TestLessonsProcess(t *testing.T) {
 	for _, f := range es {
 		os.Remove(filepath.Join(inbox, f.Name()))
 	}
+	if m := digest().Process.Mail; len(m.HumanUnanswered) != 0 { // the human has task_stale to answer (D216)
+		t.Fatalf("%+v", m)
+	}
+	e.clk = e.clk.Add(e.project().Config.Settings.TaskStale.D)
 	m := digest().Process.Mail
 	if m == nil || m.Messages != 2 || m.HumanStatus != 1 || len(m.HumanUnanswered) != 1 {
 		t.Fatalf("%+v", m)
