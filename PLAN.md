@@ -200,6 +200,7 @@ Where a runtime can't enforce `writes`, the watcher checks it after the fact: fo
 - devops works in the main checkout and is the only persona with the `merge` capability.
 - **Who may send which kind** is checked when the mail is sent, using capabilities: `review-request` only from the task's owner; `approved`/`changes-requested` need `review` (and must come from the task's reviewer, if one is set); `merged` needs `merge` (as does `changes-requested` on an approved task, which is how a merge conflict is sent back); `qa-passed`/`qa-failed` need `qa`; `accepted`/`rejected` need `accept`. The human may send anything.
 - **Who gets it** (D232): mail that moves a task goes to whoever acts next, whomever the sender names: `approved` to `merge`, `merged` to `qa`, `qa-passed` to `accept`, `changes-requested` to the owner, `qa-failed`, `rejected` and `blocked` to `task.manage`, `accepted` to nobody. With no holder it goes to the human, and never back to its sender. Only `review-request` goes where it is addressed. Copies to the human and the human's own mail are kept. The manager follows the rest with `aw task list --changed`.
+- **Progress is a note** (D234): `aw task note` adds a line to the task's file, with no mail and no wake. It isn't part of the history that moves a task, so a task with notes and no moves is still found stale. `status` mail between agents about a task is delivered, and its sender told that a note would do.
 - Each agent has a persistent notes file `.aw/notes/<agent>.md`. Its persona tells it to keep the file up to date, so the agent can pick up where it left off after a restart.
 
 ### 5.6 Supervision (the watcher)
@@ -282,6 +283,7 @@ aw mail send ... --kind <kind> --task <id>   # typed message, moves the task for
 aw who                                   # agents, personas, status (so agents know who exists)
 aw task list|mine|show <id>              # everyone
 aw task start <id>                       # the task's owner
+aw task note <id> -m "..."               # progress, no mail (D234): owner, reviewer, task.manage, merge, qa, accept
 aw task new|assign|block|unblock|close   # orchestrator (task.manage); assign mails the owner
 aw task report -s "..." --for T-7        # qa, product-owner (task.report): file a bug
 aw review checkout <task>                # reviewer (review): detached checkout of the task branch

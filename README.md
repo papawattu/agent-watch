@@ -58,6 +58,9 @@ aw task new -s "Login form" -m "Acceptance: ..."   # tasks live in .aw/tasks/T-<
 aw task assign T-1 builder-1 --reviewer reviewer   # also mails builder-1
 aw task list         # or: aw task show T-1, aw task mine (as an agent)
                      #   --changed: what others changed since you last asked, and how
+aw task note T-1 -m "half done"   # progress on a task: no mail, no wake, and the task doesn't move. Whole in
+                     #   aw task show, cut to a line in --changed and the TUI's :tasks. For its owner and
+                     #   reviewer, those who manage, merge, test or accept tasks, and you
                      # agents move tasks by mail: aw mail send reviewer --kind review-request --task T-1
                      # builder: aw task start T-1 (branch aw/builder-1/T-1); reviewer: aw review checkout T-1
 aw plan list         # plans found in the project (PLAN*.md and anything with slices, phases or a

@@ -19,7 +19,7 @@ Change a task with `aw task amend`, not by mail. The description is what its bui
 
 ## Watching the team
 - `aw who`: agents, status (idle, busy, waiting, and alerts such as `stalled 25m`), unread mail.
-- `aw task list --changed`: what others changed since you last ran it, and how. Approved, merged, passed and accepted tasks send you no mail, so run it when you're woken. The first time it lists every open task.
+- `aw task list --changed`: what others changed since you last ran it, and how. Approved, merged, passed and accepted tasks send you no mail, so run it when you're woken. The first time it lists every open task. Notes on progress are in it, cut to a line; `aw task show T-n` has them whole.
 - `aw task list`, `aw task list --state blocked`.
 - `aw check`: files changed outside a persona's `writes`.
 - The watcher mails you (`--kind status`) when a task stays still for an hour, or an agent ignored its reminders about one. Reassign, unblock or ask.

@@ -20,8 +20,10 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
+	"github.com/charmbracelet/x/ansi"
 	"gopkg.in/yaml.v3"
 )
 
@@ -58,6 +60,9 @@ type Event struct {
 	Note string    `yaml:"note,omitempty"`
 }
 
+// IsNote reports whether e is a progress note (D234), not something that happened to the task.
+func (e Event) IsNote() bool { return e.To == "" }
+
 // Task is one task file.
 type Task struct {
 	ID          string    `yaml:"id"`
@@ -76,6 +81,7 @@ type Task struct {
 	Created     time.Time `yaml:"created"`
 	Updated     time.Time `yaml:"updated"`
 	History     []Event   `yaml:"history"`
+	Notes       []Event   `yaml:"notes,omitempty"` // progress notes, with no From or To (D234); Since has them among the events
 	Body        string    `yaml:"-"`
 }
 
@@ -437,6 +443,7 @@ func (t *Task) clone() *Task {
 	c := *t
 	c.Bugs = slices.Clone(t.Bugs)
 	c.History = slices.Clone(t.History)
+	c.Notes = slices.Clone(t.Notes)
 	return &c
 }
 
@@ -907,6 +914,67 @@ func (b *Board) Amend(by, id, text string) (*Task, error) {
 		b.record(t, by, t.State, "amend: "+first)
 		return nil
 	}, nil)
+}
+
+// Note adds by's progress note to an open task (D234). It is kept apart from the history, and Updated
+// stays, so nothing that asks when the task last moved, or what happened to it last, sees a note: a
+// builder that writes notes but doesn't move is still found, and a wait goes on.
+func (b *Board) Note(by, id, text string) (*Task, error) {
+	text = strings.ReplaceAll(strings.ToValidUTF8(text, string(utf8.RuneError)), "\r\n", "\n")
+	text = strings.TrimSpace(strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) && r != '\n' && r != '\t' {
+			return -1 // a terminal would obey it
+		}
+		return r
+	}, ansi.Strip(text)))
+	if text == "" {
+		return nil, errors.New("the note is empty: say it with -m \"...\"")
+	}
+	unlock, err := b.lock()
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
+	t, err := b.read(id)
+	if err != nil {
+		return nil, err
+	}
+	if err := b.MayNote(t, by); err != nil {
+		return nil, fmt.Errorf("%s: %w", id, err)
+	}
+	t.Notes = append(t.Notes, Event{At: b.now(), By: by, Note: text})
+	return t, b.write(t)
+}
+
+// MayNote says why by can't write a note on t, or nil (D234): it is for whoever has the task,
+// reviews it or handles it on its way, and the human.
+func (b *Board) MayNote(t *Task, by string) error {
+	if err := open(t); err != nil {
+		return err
+	}
+	if by == Human || by != "" && (by == t.Owner || by == t.Reviewer) || b.Can == nil {
+		return nil
+	}
+	for _, c := range []string{"task.manage", "merge", "qa", "accept"} {
+		if b.Can(by, c) {
+			return nil
+		}
+	}
+	return fmt.Errorf("%s can't write a note on it: its owner, its reviewer and those who manage, merge, test or accept tasks can", by)
+}
+
+// Since is what happened to the task after its first events and notes, both in the order they were
+// written (D234). Since(0, 0) is all of it.
+func (t *Task) Since(events, notes int) []Event {
+	hs, ns := t.History[min(events, len(t.History)):], t.Notes[min(notes, len(t.Notes)):]
+	out := make([]Event, 0, len(hs)+len(ns))
+	for _, e := range hs {
+		for len(ns) > 0 && ns[0].At.Before(e.At) {
+			out, ns = append(out, ns[0]), ns[1:]
+		}
+		out = append(out, e)
+	}
+	return append(out, ns...)
 }
 
 // Creator is who made the task: its first history entry's author ("human", an agent, or the

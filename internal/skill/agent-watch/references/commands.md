@@ -23,6 +23,7 @@ One line each. `aw <command> --help` has the flags and the detail; most lists ta
 ## Tasks
 - `aw task list [--state s] [--owner a] [--changed]`, `aw task mine`, `aw task show T-n`.
 - `aw task start T-n`: begin your assigned task, on its branch.
+- `aw task note T-n -m "…"`: progress on a task, without mail (its owner and reviewer; task.manage, merge, qa, accept).
 - `aw task new -s "…" -m "…"`, `aw task assign T-n <agent> [--reviewer r]`, `aw task amend T-n -m "…"` [task.manage].
 - `aw task block T-n -m "why"`, `aw task unblock T-n`, `aw task close T-n -m "why"` [task.manage].
 - `aw task wait T-n --until "what"`: stop the nudges while it waits for something outside the team. Start the text with "human" when it's the human's to do [task.manage].

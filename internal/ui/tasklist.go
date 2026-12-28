@@ -129,6 +129,14 @@ func oneLine(s string) string {
 	return strings.Join(strings.FieldsFunc(ansi.Strip(s), func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }), " ")
 }
 
+// lastNote is the start of a task's newest progress note (D234), or "-". enter on the task has all of them.
+func lastNote(t *task.Task) string {
+	if len(t.Notes) == 0 {
+		return "-"
+	}
+	return ansi.Truncate(oneLine(t.Notes[len(t.Notes)-1].Note), 40, "…")
+}
+
 // listed is a task as the list has it.
 type listed struct {
 	group                taskGroup
