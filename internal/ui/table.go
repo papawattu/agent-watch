@@ -23,8 +23,15 @@ type row struct {
 	style string
 	bold  bool
 	data  any
-	gauge *gauge    // the row's line in the panel (D224)
-	meter *activity // drawn in the resource's meter column; nil = the cell's text (D222)
+	gauge *gauge     // the row's line in the panel (D224)
+	meter *activity  // drawn in the resource's meter column; nil = the cell's text (D222)
+	moved *movedNote // nil = the row has none
+}
+
+// movedNote is a row's cell in the resource's noteTo column while its noteFrom column is dropped (D229).
+type movedNote struct {
+	cell  string
+	extra bool // the cell has other notes, which win where not all of them fit
 }
 
 type hint struct{ key, label string }
@@ -53,6 +60,8 @@ type resource struct {
 	tail        bool                      // follow the last row, like kubectl get -w (D43)
 	meter       int                       // the column of row.meter, minMeter to maxMeter cells wide; 0 = none (D222)
 	optional    []int                     // columns dropped, in this order, before any is cut when space runs out (D74)
+	noteFrom    int                       // when this column is dropped, row.moved says in noteTo what it said (D229)
+	noteTo      int                       // cut after the other columns, for its notes; 0 = none
 	markable    bool                      // space marks rows for bulk actions (D84)
 	noRow       map[string]bool           // binding keys that work on an empty table too (the row is zero)
 	empty       func(scope string) string // what an empty scoped view says (D115); nil = nothing
@@ -92,6 +101,8 @@ type tableView struct {
 	reOf     string
 	exclude  bool
 	measured []int
+	// The widest cell of noteTo with every row's moved note, and without those that are extra (D229).
+	allNotes, fewNotes int
 }
 
 func newTable(res *resource, scope, filter string) *tableView {
@@ -121,7 +132,15 @@ func (v *tableView) compiled() (*regexp.Regexp, bool, error) {
 func (v *tableView) cellWidths(n int) []int {
 	if v.measured == nil {
 		v.measured = make([]int, n)
+		v.allNotes, v.fewNotes = 0, 0
 		for _, r := range v.rows {
+			if r.moved != nil {
+				x := ansi.StringWidth(r.moved.cell)
+				v.allNotes = max(v.allNotes, x)
+				if !r.moved.extra {
+					v.fewNotes = max(v.fewNotes, x)
+				}
+			}
 			for i, c := range r.cells {
 				v.measured[i] = max(v.measured[i], ansi.StringWidth(c))
 			}
@@ -388,6 +407,9 @@ func (v *tableView) scroll(visible int) {
 	}
 }
 
+// minBesideNotes is how narrow the other columns get before a column with notes is cut (D229).
+const minBesideNotes = 6
+
 // body renders the header and the visible rows into w×h cells.
 func (v *tableView) body(a *App, w, h int) []string {
 	v.line = -1
@@ -431,11 +453,8 @@ func (v *tableView) body(a *App, w, h int) []string {
 		}
 	}
 	const gap = 2
-	drop := make([]bool, n)
 	hidden := meter > 0 && !a.columnOn() // the panel shows it, or nothing does (D224)
-	if hidden {
-		drop[meter] = true
-	}
+	var drop []bool
 	total := func() int {
 		t := -gap
 		for i, x := range widths {
@@ -445,21 +464,47 @@ func (v *tableView) body(a *App, w, h int) []string {
 		}
 		return t
 	}
-	for _, i := range v.res.optional {
-		if total() <= w {
-			break
-		}
-		if v.sortBy == nil || v.sortBy.col != i {
+	// choose drops the optional columns that don't fit, and those in gone whatever the width.
+	choose := func(gone ...int) {
+		drop = make([]bool, n)
+		for _, i := range gone {
 			drop[i] = true
 		}
+		for _, i := range v.res.optional {
+			if total() <= w {
+				break
+			}
+			if v.sortBy == nil || v.sortBy.col != i {
+				drop[i] = true
+			}
+		}
+		if buckets > 0 && total() > w { // only a sorted meter is left here; it goes rather than be cut (D223)
+			drop[meter] = true
+		}
+		for _, i := range slices.Backward(v.res.optional) { // a narrow one may fit after a wide one went
+			if drop[i] && !slices.Contains(gone, i) {
+				drop[i] = false
+				drop[i] = total() > w
+			}
+		}
 	}
-	if buckets > 0 && total() > w { // only a sorted meter is left here; it goes rather than be cut (D223)
-		drop[meter] = true
+	var gone []int
+	if hidden {
+		gone = append(gone, meter)
 	}
-	for _, i := range slices.Backward(v.res.optional) { // a narrow one may fit after a wide one went
-		if drop[i] && !(hidden && i == meter) {
-			drop[i] = false
-			drop[i] = total() > w
+	choose(gone...)
+	// What a dropped column said goes to another (D229), and the wider cells may drop more. Where not
+	// every note fits uncut, rows that have others already go without.
+	from, to := v.res.noteFrom, v.res.noteTo
+	moved, all := to > 0 && drop[from] && v.allNotes > 0, true
+	if moved {
+		gone = append(gone, from) // it stays away, or it would be said twice
+		was := widths[to]
+		widths[to] = max(was, v.allNotes)
+		choose(gone...)
+		if all = total() <= w; !all {
+			widths[to] = max(was, v.fewNotes)
+			choose(gone...)
 		}
 	}
 	if buckets > 0 && !drop[meter] { // the meters take what is left over
@@ -469,13 +514,16 @@ func (v *tableView) body(a *App, w, h int) []string {
 		widths[v.res.wide]--
 	}
 	for total() > w {
-		widest := 0
+		widest := -1
 		for i := range widths {
-			if !drop[i] && (drop[widest] || widths[i] > widths[widest]) {
+			if !drop[i] && (to == 0 || i != to) && (widest < 0 || widths[i] > widths[widest]) {
 				widest = i
 			}
 		}
-		if widths[widest] <= 1 {
+		if to > 0 && (widest < 0 || widths[widest] <= minBesideNotes) && widths[to] > minBesideNotes {
+			widest = to
+		}
+		if widest < 0 || widths[widest] <= 1 {
 			break
 		}
 		widths[widest]--
@@ -521,7 +569,12 @@ func (v *tableView) body(a *App, w, h int) []string {
 			st = st.Reverse(true)
 			v.line = len(top) + len(out)
 		}
-		out = append(out, line(r.cells, st, r.meter))
+		cells := r.cells
+		if moved && r.moved != nil && (all || !r.moved.extra) {
+			cells = slices.Clone(cells)
+			cells[to] = r.moved.cell
+		}
+		out = append(out, line(cells, st, r.meter))
 	}
 	if len(v.rows) == 0 && len(out) < h { // D115: an empty view says why
 		if e := v.emptyText(a); e != "" {
@@ -691,6 +744,8 @@ func init() {
 		cols:     []string{"NAME", "PERSONA", "STATE", "STATUS", "TASK", "RUNTIME", "MODEL", "UNREAD", "ACTIVITY", "TOKENS", "COST", "ACTIVE", "RESTARTS", "AGE"},
 		wide:     0,
 		meter:    8,
+		noteFrom: 5, // (fallback) and (switched), to STATUS
+		noteTo:   3,
 		optional: []int{13, 12, 10, 5, 11, 1, 8, 9}, // AGE, RESTARTS, COST, RUNTIME, ACTIVE, PERSONA, ACTIVITY, TOKENS (D223)
 		markable: true,
 		scope:    filterScope(true),
@@ -735,10 +790,20 @@ func init() {
 					notes = append(notes, "approve plan")
 					bold = true
 				}
-				if len(notes) > 0 {
-					status += " (" + strings.Join(notes, ", ") + ")"
+				withNotes := func(notes []string) string {
+					if len(notes) == 0 {
+						return status
+					}
+					return status + " (" + strings.Join(notes, ", ") + ")"
 				}
-				out = append(out, row{key: ag.Name, style: st, bold: bold, data: ag, meter: meters[ag.Name], gauge: gauges[ag.Name], cells: []string{
+				var moved *movedNote
+				for _, word := range []string{"fallback", "switched"} {
+					if strings.HasSuffix(ag.Runtime, " ("+word+")") {
+						moved = &movedNote{cell: withNotes(append(slices.Clone(notes), word)), extra: len(notes) > 0}
+					}
+				}
+				status = withNotes(notes)
+				out = append(out, row{key: ag.Name, style: st, bold: bold, data: ag, moved: moved, meter: meters[ag.Name], gauge: gauges[ag.Name], cells: []string{
 					ag.Name, dash(ag.Persona), state, status, dash(ag.Task), dash(ag.Runtime), dash(ag.Model),
 					strconv.Itoa(ag.Unread), meter, tokens, cost, active,
 					restarts(ag), startedAge(a, ag)}})

@@ -75,6 +75,7 @@ aw usage             # tokens, cost, tool calls and errors per agent (--by model
                      #   instead: tokens/min over 10 minutes, and how full each context is, with ! from context_handoff
                      #   (a remote agent: its Loop's phase and tokens). [ui] activity = auto|column|panel|off
                      #   (panel shows nothing below 120 columns; only auto falls back to the column).
+                     #   Where :agents is too narrow for RUNTIME, STATUS says (fallback) or (switched).
                      #   A timeline under :agents from 90 columns and 21 lines: tasks (open ones first, finished ones
                      #   dimmed), the remote agents' Loops and the plan with the most linked tasks. A letter begins
                      #   each state: n new, a assigned, p in progress, r review, c changes requested, ✓ approved or
