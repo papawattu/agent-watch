@@ -16,7 +16,7 @@ aw tui                # k9s-style UI: :agents :tasks :mail :inbox :threads :log 
                       #   each mailbox and say how many are older,
                       #   shift-letter sorts (see ?), ctrl-r refresh, text views: / search, n/N next/prev, w wrap
                       # views: :agents :tasks :personas :team :groups :nudges :mail :inbox :threads :log
-                      #   :plans :backlog :usage (":" lists them all; arrows, tab, enter); space marks agents for bulk r/ctrl-d/m
+                      #   :plans :backlog :usage :timeline (":" lists them all; arrows, tab, enter); space marks agents for bulk r/ctrl-d/m
                       #   :projects lists every aw project on this machine; enter switches the TUI to one
                       #   0-9 scope :mail/:agents/:tasks (1 human, 2-9 [ui] favorites); e edits
                       #   skin: .aw/skin.yaml or ~/.config/aw/skin.yaml (status.busy: "#00ff00", ...);
@@ -82,7 +82,10 @@ aw usage             # tokens, cost, tool calls and errors per agent (--by model
                      #   it waits on worked, ░ they didn't, ▒ not known (remote agents, you). Plans: ▰ done, ▓ started,
                      #   ▱ to do. [ and ] move it, + and - zoom, J/K select a line: then enter opens it, d
                      #   shows a task's diff and esc (or moving in the table) goes back.
-                     #   [ui] timeline = auto|off, timeline_window = 12h|24h|48h|7d;
+                     #   :timeline (:tl) is the same over the whole screen, with every task that is open or ended in
+                     #   the window: enter opens a line, d is its diff, g has a line per agent instead (the task that
+                     #   waited on it, · none; +n more wait on it now), W the last week and back. home is its top.
+                     #   [ui] timeline = auto|off (the one under :agents), timeline_window = 12h|24h|48h|7d;
                      #   today's total on the bottom line, :usage (1-4 period, m by model, w by wake, enter
                       #   for turns). What it has read is kept in .aw/state/usage-offsets.json, so the next
                       #   aw tui reads only what is new (a cache: safe to delete). Claude cost needs [prices."<model>"] input/output/cache_write/cache_read

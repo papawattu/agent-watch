@@ -63,6 +63,8 @@ type resource struct {
 	// colour unless noteInfo.
 	note     func(a *App, scope string) string
 	noteInfo bool
+	draw     func(a *App, v *tableView, w, h int) []string // draws the rows instead of a table (D227); nil = a table
+	keys     func(a *App, v *tableView, k string) bool     // takes a key before the cursor does; nil = none
 	// scope applies number key n (0 all, 1 human, 2-9 favourites) to the view (D87); nil = none.
 	scope func(a *App, v *tableView, n int, who string) bool
 }
@@ -233,6 +235,9 @@ func (v *tableView) handle(a *App, k tea.KeyMsg) (tea.Cmd, bool) {
 			return cmd, true
 		}
 	}
+	if v.res.keys != nil && v.res.keys(a, v, k.String()) {
+		return nil, true
+	}
 	switch k.String() {
 	case "j", "down":
 		v.move(v.cursor + 1)
@@ -369,11 +374,28 @@ func (a *App) askBulk(v *tableView, r row, verb, done string, f func(string) err
 	a.doingNext = ing(verb) + strings.TrimPrefix(q[:len(q)-1], verb) + "…"
 }
 
+// scroll moves the offset so that the cursor is among the visible rows.
+func (v *tableView) scroll(visible int) {
+	v.page = visible
+	if v.cursor < v.offset {
+		v.offset = v.cursor
+	}
+	if visible > 0 && v.cursor >= v.offset+visible {
+		v.offset = v.cursor - visible + 1
+	}
+	if v.offset > len(v.rows) {
+		v.offset = 0
+	}
+}
+
 // body renders the header and the visible rows into w×h cells.
 func (v *tableView) body(a *App, w, h int) []string {
 	v.line = -1
 	if h <= 0 {
 		return nil
+	}
+	if v.res.draw != nil {
+		return v.res.draw(a, v, w, h)
 	}
 	var top []string
 	if v.res.note != nil && h > 1 {
@@ -490,16 +512,8 @@ func (v *tableView) body(a *App, w, h int) []string {
 	}
 	out := []string{line(cols, headerStyle, nil)}
 	visible := h - 1
-	v.page, v.rowsAt = visible, len(top)+1
-	if v.cursor < v.offset {
-		v.offset = v.cursor
-	}
-	if visible > 0 && v.cursor >= v.offset+visible {
-		v.offset = v.cursor - visible + 1
-	}
-	if v.offset > len(v.rows) {
-		v.offset = 0
-	}
+	v.rowsAt = len(top) + 1
+	v.scroll(visible)
 	for i := v.offset; i < len(v.rows) && len(out) < h; i++ {
 		r := v.rows[i]
 		st := styles[r.style].Bold(r.bold)

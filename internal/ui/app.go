@@ -2,6 +2,7 @@ package ui
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -114,12 +115,11 @@ type App struct {
 	loaded, turnsIn, turnsBusy bool
 	loads                      int // loads under way; a refresh waits for them to end
 
-	// The timeline strip (D226): when each agent had a turn, how far before now it ends, its window when
-	// + or - changed it, and the selected lane's key.
-	work map[string][]time.Time
-	back time.Duration
-	zoom time.Duration
-	lane string
+	// The timelines: when each agent had a turn, what the strip (D226) and :timeline (D227) show, and
+	// the key of the strip's selected lane.
+	work            map[string][]time.Time
+	stripAt, viewAt period
+	lane            string
 }
 
 type tickMsg struct{}
@@ -428,9 +428,7 @@ func (a *App) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return a, nil
 		}
 		a.snap.Turns, a.turnsIn = m.turns, true
-		if a.opts.Timeline != "off" {
-			a.work = workTimes(m.turns)
-		}
+		a.work = workTimes(m.turns)
 		if t, ok := a.top().(*tableView); !ok || !t.res.noTurns { // D218
 			a.recomputeTop()
 		}
@@ -460,7 +458,7 @@ func (a *App) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		a.gen++
 		a.snap = m.snap
 		a.loaded, a.turnsIn, a.turnsBusy, a.loads = m.loadErr == nil, false, false, 0
-		a.work, a.back = nil, 0
+		a.work, a.stripAt.back = nil, 0
 		if m.loadErr != nil {
 			a.flashError("switched to " + m.name + ", but loading it failed: " + m.loadErr.Error())
 		} else {
@@ -561,11 +559,14 @@ func (a *App) keyMsg(k tea.KeyMsg) tea.Cmd {
 		if _, ok := a.top().(*textView); ok && strings.HasPrefix(a.top().title(), "Help(") {
 			return nil
 		}
-		hs := a.top().hints()
+		hs, global := a.top().hints(), slices.Clone(globalKeys)
 		if t, ok := a.top().(*tableView); ok {
 			hs = t.helpHints()
+			if t.res == timelineRes { // D227: g is its own
+				global[slices.IndexFunc(global, func(h hint) bool { return h.key == "g/G" })].key = "home/G"
+			}
 		}
-		return a.push(newHelp(a.top().crumb(), hs, globalKeys))
+		return a.push(newHelp(a.top().crumb(), hs, global))
 	case "ctrl+r":
 		return a.load() // D45: now, not at the next tick
 	case "tab": // D125: toggle the agents and Loops views
@@ -692,6 +693,7 @@ var cmdList = []struct{ name, alias, help string }{
 	{"inbox", "i", "your mailbox"},
 	{"threads", "th", "mail grouped by conversation"},
 	{"log", "", "every message, newest first"},
+	{"timeline", "tl", "tasks, agents and Loops over time: who worked, what waited"},
 	{"plans", "pl", "plans found in the project and their slices"},
 	{"backlog", "bl", "open decisions, risks and deferred work"},
 	{"usage", "us", "token use and cost by agent, model or wake"},
@@ -911,6 +913,9 @@ func (a *App) run(line string) tea.Cmd {
 		}
 	case "tasks", "t":
 		v = newTable(tasksRes, "", "")
+	case "timeline", "tl":
+		a.viewAt = period{}
+		v = newTable(timelineRes, "", "")
 	case "mail", "m":
 		v = newTable(mailRes, arg, "")
 	case "inbox", "i":
@@ -1068,7 +1073,7 @@ func (a *App) header() []string {
 	return out
 }
 
-func keyLabel(k string) string { return "<" + strings.ReplaceAll(k, "+", "-") + ">" }
+func keyLabel(k string) string { return "<" + strings.ReplaceAll(k, "ctrl+", "ctrl-") + ">" }
 
 // hintColumns lays hints out in columns of four rows, as k9s does, within w cells.
 func hintColumns(hs []hint, w int) []string {
