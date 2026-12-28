@@ -25,6 +25,10 @@ type Options struct {
 	Favorites                      []string // agents for the number keys 2-9 (D87)
 	Headless, Logoless, Crumbsless bool
 	Colors                         string // the colour profile, shown when [ui] color_profile sets one (D220)
+	// ActivityWindow is how far back ACTIVITY on :agents goes, 0 = 1h; ActivityBurn makes a full bar
+	// burn_alert instead of the team's peak (D222).
+	ActivityWindow time.Duration
+	ActivityBurn   bool
 }
 
 // view is one screen on the stack: a table or a text view.

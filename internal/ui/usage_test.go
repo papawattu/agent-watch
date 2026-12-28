@@ -27,8 +27,8 @@ func TestAgentsShowTokens(t *testing.T) {
 	h.has("Tokens:", "115.3k today", "· - ·", "5.13k/min", "TOKENS", "COST", "101.4k", "13.9k", "$0.00")
 	v := h.a.top().(*tableView)
 	for _, r := range v.rows {
-		if want := map[string]string{"builder-1": "-", "reviewer": "$0.00", "builder-2": "$0.00"}[r.key]; r.cells[9] != want {
-			t.Errorf("%s COST %q, want %q (no price for claude: unknown)", r.key, r.cells[9], want)
+		if want := map[string]string{"builder-1": "-", "reviewer": "$0.00", "builder-2": "$0.00"}[r.key]; r.cells[10] != want {
+			t.Errorf("%s COST %q, want %q (no price for claude: unknown)", r.key, r.cells[10], want)
 		}
 	}
 	h.keys("T") // sort by tokens, ascending: builder-2 (0), reviewer, builder-1

@@ -98,6 +98,10 @@ type UI struct {
 	Crumbsless  bool     `toml:"crumbsless"`
 	// The colours the terminal can show (D220); default auto: from NO_COLOR, COLORTERM and TERM.
 	ColorProfile ColorProfile `toml:"color_profile"`
+	// The ACTIVITY meters on :agents (D222): how far back they go, 15m, 1h (default), 6h or 24h, and
+	// what a full bar is: the team's peak (default) or burn, [settings] burn_alert.
+	ActivityWindow string `toml:"activity_window"`
+	ActivityScale  string `toml:"activity_scale"`
 }
 
 // ColorProfile is auto, truecolor, 256, 16 or ascii. The numbers may be written without quotes.
@@ -434,6 +438,18 @@ func Parse(data []byte, personas map[string]*persona.Persona) (*Config, error) {
 	}
 	if f.UI.ColorProfile == "" {
 		f.UI.ColorProfile = "auto"
+	}
+	if f.UI.ActivityWindow == "" {
+		f.UI.ActivityWindow = "1h"
+	}
+	if f.UI.ActivityScale == "" {
+		f.UI.ActivityScale = "peak"
+	}
+	if w := f.UI.ActivityWindow; !slices.Contains([]string{"15m", "1h", "6h", "24h"}, w) {
+		return nil, fmt.Errorf("ui: activity_window: %q is not 15m, 1h, 6h or 24h", w)
+	}
+	if s := f.UI.ActivityScale; s != "peak" && s != "burn" {
+		return nil, fmt.Errorf("ui: activity_scale: %q is not peak or burn", s)
 	}
 	if f.UI.RefreshMS < 100 {
 		return nil, fmt.Errorf("ui: refresh_ms must be at least 100, got %d", f.UI.RefreshMS)

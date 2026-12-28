@@ -68,6 +68,9 @@ aw usage             # tokens, cost, tool calls and errors per agent (--by model
                      #   today|hour|7d|24h, --json), read from the transcripts of the sessions aw started;
                      #   wake = what aw typed before the turn (kickoff, mail kinds, work nudge, your prompt).
                      #   TUI: TOKENS/COST on :agents (T sorts; "burning" past burn_alert), TOKENS on :tasks,
+                     #   ACTIVITY on :agents on a wide screen: tokens/min over [ui] activity_window (15m, 1h, 6h,
+                     #   24h), red from burn_alert; a full bar is the team's peak, or burn_alert with
+                     #   activity_scale = "burn"; B sorts by the rate now,
                      #   (… until the transcripts are read), today's total on the bottom line, :usage (1-4 period, m by model, w by wake, enter
                       #   for turns). What it has read is kept in .aw/state/usage-offsets.json, so the next
                       #   aw tui reads only what is new (a cache: safe to delete). Claude cost needs [prices."<model>"] input/output/cache_write/cache_read

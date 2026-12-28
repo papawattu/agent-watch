@@ -87,16 +87,16 @@ func TestStagedSnapshot(t *testing.T) {
 	s.has("builder-1", "builder-2", "reviewer", "Tokens: reading transcripts…")
 	s.lacks("loading…", "101.4k", "115.3k")
 	for _, a := range []string{"builder-1", "builder-2", "reviewer"} {
-		if c := s.cells(a); c[8] != "…" || c[9] != "…" {
-			t.Fatalf("%s before the turns: TOKENS %q COST %q, want … (0 would be a claim)", a, c[8], c[9])
+		if c := s.cells(a); c[9] != "…" || c[10] != "…" {
+			t.Fatalf("%s before the turns: TOKENS %q COST %q, want … (0 would be a claim)", a, c[9], c[10])
 		}
 	}
 	close(s.f.turnsGate)
 	deliver[turnsMsg](s)
 	s.has("115.3k today", "101.4k", "13.9k")
 	s.lacks("reading transcripts…")
-	if c := s.cells("builder-2"); c[8] != "0" {
-		t.Fatalf("builder-2 has no turns today: TOKENS %q, want 0", c[8])
+	if c := s.cells("builder-2"); c[9] != "0" {
+		t.Fatalf("builder-2 has no turns today: TOKENS %q, want 0", c[9])
 	}
 }
 

@@ -31,6 +31,7 @@ type AgentRow struct {
 	Tokens    int64
 	Cost      float64
 	CostKnown bool
+	Rate      float64 // tokens per minute now (usage.Rate), filled as Tokens is (D222)
 }
 
 // MailRow is one message in one mailbox.
