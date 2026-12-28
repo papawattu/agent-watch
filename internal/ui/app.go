@@ -24,6 +24,7 @@ type Options struct {
 	DefaultView                    string   // a : command; "" = agents
 	Favorites                      []string // agents for the number keys 2-9 (D87)
 	Headless, Logoless, Crumbsless bool
+	Colors                         string // the colour profile, shown when [ui] color_profile sets one (D220)
 }
 
 // view is one screen on the stack: a table or a text view.
@@ -1156,6 +1157,9 @@ func (a *App) footer() string {
 		}
 		if l := a.loopLine(); l != "" { // D100
 			right = labelStyle.Render(l) + "  "
+		}
+		if c := a.opts.Colors; c != "" { // D220
+			right += labelStyle.Render("Colors: ") + c + "  "
 		}
 		if t := a.tokenLine(); t != "" {
 			right += labelStyle.Render("Tokens: ") + t + " " // D73: on the crumbs line, so no view loses a row

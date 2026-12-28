@@ -276,7 +276,15 @@ func TestUISettings(t *testing.T) {
 	if c := parse(t, "[team]\norchestrator = 1\n"); c.UI.RefreshMS != 1000 {
 		t.Fatalf("default refresh: %d", c.UI.RefreshMS)
 	}
+	// D220: the numbers with or without quotes.
+	for doc, want := range map[string]ColorProfile{"": "auto", "color_profile = \"auto\"\n": "auto", "color_profile = \"truecolor\"\n": "truecolor",
+		"color_profile = \"256\"\n": "256", "color_profile = 16\n": "16", "color_profile = \"ascii\"\n": "ascii"} {
+		if c := parse(t, "[team]\norchestrator = 1\n[ui]\n"+doc); c.UI.ColorProfile != want {
+			t.Errorf("%q: color_profile %q, want %q", doc, c.UI.ColorProfile, want)
+		}
+	}
 	for bad, mention := range map[string]string{
+		"[ui]\ncolor_profile = \"88\"\n":   "color_profile",
 		"[ui]\nrefresh_ms = 50\n":          "refresh_ms",
 		"[ui]\nfavorites = [\"nobody\"]\n": "nobody",
 	} {

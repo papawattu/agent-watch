@@ -96,6 +96,20 @@ type UI struct {
 	Headless    bool     `toml:"headless"`
 	Logoless    bool     `toml:"logoless"`
 	Crumbsless  bool     `toml:"crumbsless"`
+	// The colours the terminal can show (D220); default auto: from NO_COLOR, COLORTERM and TERM.
+	ColorProfile ColorProfile `toml:"color_profile"`
+}
+
+// ColorProfile is auto, truecolor, 256, 16 or ascii. The numbers may be written without quotes.
+type ColorProfile string
+
+func (c *ColorProfile) UnmarshalText(b []byte) error {
+	switch s := string(b); s {
+	case "auto", "truecolor", "256", "16", "ascii":
+		*c = ColorProfile(s)
+		return nil
+	}
+	return fmt.Errorf("color_profile: %q is not auto, truecolor, 256, 16 or ascii", b)
 }
 
 // Run is [run] in aw.toml: where aw run runs a command, as a Kubernetes Job on the cluster's
@@ -417,6 +431,9 @@ func Parse(data []byte, personas map[string]*persona.Persona) (*Config, error) {
 	f.Auto.Protect = append(slices.Clone(DefaultProtect), f.Auto.Protect...)
 	if f.UI.RefreshMS == 0 {
 		f.UI.RefreshMS = 1000
+	}
+	if f.UI.ColorProfile == "" {
+		f.UI.ColorProfile = "auto"
 	}
 	if f.UI.RefreshMS < 100 {
 		return nil, fmt.Errorf("ui: refresh_ms must be at least 100, got %d", f.UI.RefreshMS)
