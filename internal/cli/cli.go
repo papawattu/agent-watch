@@ -26,6 +26,7 @@ import (
 	"agent-watch/internal/mail"
 	"agent-watch/internal/persona"
 	"agent-watch/internal/task"
+	"agent-watch/internal/version"
 )
 
 // Tmux is what the CLI needs from tmux: the agent manager's subset plus typing and reading panes.
@@ -61,8 +62,11 @@ func NewRoot(d Deps) *cobra.Command {
 		Short:         "agent-watch: run a team of coding agents in tmux, talking by mail",
 		SilenceUsage:  true,
 		SilenceErrors: true,
+		Version:       version.Get().String(), // aw --version
 	}
+	root.SetVersionTemplate("{{.Version}}\n")
 	root.SetIn(d.Stdin)
+	root.SetOut(d.Stdout)
 	root.AddCommand(
 		initCmd(d),
 		upCmd(d), downCmd(d), restartCmd(d), harnessCmd(d), whoCmd(d), attachCmd(d), statusCmd(d),
@@ -71,9 +75,6 @@ func NewRoot(d Deps) *cobra.Command {
 	)
 	return root
 }
-
-// Version is shown in the TUI header.
-const Version = "v0.1.0"
 
 const (
 	homeDir    = ".aw"

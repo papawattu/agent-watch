@@ -28,6 +28,7 @@ import (
 	"agent-watch/internal/tmux"
 	"agent-watch/internal/ui"
 	"agent-watch/internal/usage"
+	"agent-watch/internal/version"
 	"agent-watch/internal/watch"
 	"agent-watch/internal/workspace"
 )
@@ -640,7 +641,7 @@ func uiOptions(u config.UI) (ui.Options, error) {
 	if colors == "auto" {
 		colors = ""
 	}
-	return ui.Options{Refresh: time.Duration(u.RefreshMS) * time.Millisecond, Spin: 100 * time.Millisecond, Version: Version,
+	return ui.Options{Refresh: time.Duration(u.RefreshMS) * time.Millisecond, Spin: 100 * time.Millisecond, Version: version.Get().Version,
 		DefaultView: u.DefaultView, Favorites: u.Favorites, Headless: u.Headless, Logoless: u.Logoless, Crumbsless: u.Crumbsless,
 		Colors: colors, Activity: u.Activity, ActivityWindow: window, ActivityBurn: u.ActivityScale == "burn",
 		Timeline: u.Timeline, TimelineWindow: timeline}, nil

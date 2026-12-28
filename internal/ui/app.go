@@ -13,6 +13,7 @@ import (
 
 	"agent-watch/internal/task"
 	"agent-watch/internal/usage"
+	"agent-watch/internal/version"
 )
 
 // Options configure the App.
@@ -1081,7 +1082,7 @@ func (a *App) header() []string {
 		labelStyle.Render(" Tasks:   ") + fmt.Sprintf("%d (%d in review)", open, review),
 		labelStyle.Render(" Unread:  ") + strconv.Itoa(unread) + "   watcher: " + watcher,
 	}
-	logo := []string{"┌─┐┬ ┬", "├─┤│││", "┴ ┴└┴┘", dash(a.opts.Version)}
+	logo := []string{"┌─┐┬ ┬", "├─┤│││", "┴ ┴└┴┘"}
 	const leftW, logoW = 30, 9
 	hintsW := a.w - leftW - logoW
 	showLogo := hintsW >= 20 && !a.opts.Logoless
@@ -1092,12 +1093,25 @@ func (a *App) header() []string {
 	out := make([]string, headerLines)
 	for i := range out {
 		l := fit(left[i], leftW) + fit(cols[i], hintsW)
-		if showLogo {
+		if showLogo && i < len(logo) {
 			l += fit(logoStyle.Render(logo[i]), logoW)
+		} else if showLogo {
+			used := leftW + ansi.StringWidth(strings.TrimRight(cols[i], " "))
+			v := versionIn(dash(a.opts.Version), max(a.w-used-2, logoW))
+			w := max(ansi.StringWidth(v), logoW)
+			l = ansi.Truncate(l, a.w-w, "") + fit(logoStyle.Render(v), w)
 		}
 		out[i] = clip(l, a.w)
 	}
 	return out
+}
+
+// versionIn is v whole where it fits in w cells, which are free of hints, else in short (D230).
+func versionIn(v string, w int) string {
+	if ansi.StringWidth(v) > w {
+		v = clip(version.Short(v), w)
+	}
+	return v
 }
 
 func keyLabel(k string) string { return "<" + strings.ReplaceAll(k, "ctrl+", "ctrl-") + ">" }
