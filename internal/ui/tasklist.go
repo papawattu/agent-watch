@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/charmbracelet/x/ansi"
 
@@ -116,6 +117,12 @@ func inStateSince(t *task.Task) time.Time {
 	return t.Created
 }
 
+// oneLine is s without escapes and with single spaces for line breaks and other control characters: agents
+// write the titles and what a task waits for.
+func oneLine(s string) string {
+	return strings.Join(strings.FieldsFunc(ansi.Strip(s), func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }), " ")
+}
+
 // listed is a task as the list has it.
 type listed struct {
 	group                taskGroup
@@ -143,7 +150,7 @@ func (a *App) openTasks() (ls []listed, counts [numGroups]int) {
 		g, word := groupOf(t)
 		counts[g]++
 		if g != groupQA {
-			ls = append(ls, listed{group: g, id: t.ID, title: t.Title, word: word, who: a.nextMove(t), since: inStateSince(t)})
+			ls = append(ls, listed{group: g, id: t.ID, title: oneLine(t.Title), word: word, who: oneLine(a.nextMove(t)), since: inStateSince(t)})
 		}
 	}
 	slices.SortStableFunc(ls, func(x, y listed) int {

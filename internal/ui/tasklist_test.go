@@ -236,6 +236,22 @@ func TestTaskListWidths(t *testing.T) {
 	}
 }
 
+// K4b: agents write what a task waits for, and titles: a line break or an escape in one doesn't break the frame.
+func TestTaskListOneLine(t *testing.T) {
+	const bad = "T-9\n\n\tmerged\r\x1b[31m and\x1b[0m\x07 checked\v"
+	f := listTeam()
+	f.snap.Tasks = []*task.Task{inState("T-1", task.InProgress, time.Hour, bad), inState("T-2", task.InProgress, time.Hour, "")}
+	f.snap.Tasks[1].Title = bad
+	h := newWith(t, f, 160, 24)
+	got := listLines(t, h) // fails when the frame is higher than the terminal
+	if len(got) != 5 || !strings.Contains(got[1], " T-9 merged and checked ") || !strings.Contains(got[2], " after T-9 merged and checked ") {
+		t.Errorf("the list:\n%q", got)
+	}
+	if s := strings.Join(h.a.taskList(), ""); strings.ContainsAny(s, "\n\r\t\v\x07\x1b") {
+		t.Errorf("control characters: %q", s)
+	}
+}
+
 // K5: nothing to list: no open tasks, or the list is off, or another view. With only tasks in QA there
 // are the totals.
 func TestTaskListEmpty(t *testing.T) {
