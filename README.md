@@ -330,6 +330,8 @@ the full commit:
 Where the header has no room for a long one without covering a key hint, it is shortened: `v0.2.0+3*` is 3
 commits after v0.2.0, and `*` stands for `-dirty`.
 
+Releases are the human's, with `make release`: [docs/RELEASING.md](docs/RELEASING.md) has when, which number, and how.
+
 Each agent gets an **agent-watch skill** (how to use `aw`: mail, tasks, hand-offs, with only the
 references its capabilities need), installed per agent at launch: claude-code `--plugin-dir`,
 pi `--skill`. For them, nothing is written to `~/.claude`, `~/.pi` or the repo. `skills: []` in a persona

@@ -6,8 +6,10 @@ BINDIR ?= $(HOME)/.local/bin
 
 # The git tag is the only source of the version (D230): v0.2.0 on the tag, v0.2.0-3-gabc1234 after it,
 # the commit when there is no v* tag, -dirty with changed files. Without git the stamp is empty.
+# On a commit with a final tag and a candidate's, the final wins (D231).
+DESCRIBE = git describe --tags --match 'v[0-9]*' --dirty
 STAMP = agent-watch/internal/version.stamped
-.PHONY: test test-short e2e build install cover lint
+.PHONY: test test-short e2e build install release cover lint
 test:        ## all tests incl. tmux integration
 	go test -race -count=1 ./...
 test-short:  ## unit tests only (no tmux)
@@ -15,13 +17,15 @@ test-short:  ## unit tests only (no tmux)
 e2e:         ## end-to-end: real aw binary + real tmux, shell personas
 	go test -count=1 -v ./e2e/
 build:
-	go build -ldflags "-X $(STAMP)=$$(git describe --tags --match 'v[0-9]*' --always --abbrev=7 --dirty 2>/dev/null) -X $(STAMP)Commit=$$(git rev-parse HEAD 2>/dev/null)" -o bin/aw ./cmd/aw
+	go build -ldflags "-X $(STAMP)=$$($(DESCRIBE) --exact-match --exclude '*-*' 2>/dev/null || $(DESCRIBE) --always --abbrev=7 2>/dev/null) -X $(STAMP)Commit=$$(git rev-parse HEAD 2>/dev/null)" -o bin/aw ./cmd/aw
 install: build  ## build, put aw in $(BINDIR) (a rename, so running agents keep the old file), and update the human's aw skill
 	mkdir -p $(BINDIR)
 	install -m 0755 bin/aw $(BINDIR)/.aw.new
 	mv -f $(BINDIR)/.aw.new $(BINDIR)/aw
 	@echo "installed $(BINDIR)/aw"
 	env -u AW_AGENT $(BINDIR)/aw skill install
+release:     ## the human's, see docs/RELEASING.md: BUMP=minor|patch or VERSION=vX.Y.Z[-rc.N]; NOTES=file DRY_RUN=1 YES=1
+	@go run ./scripts/release
 cover:
 	go test -short -coverprofile=cover.out ./... && go tool cover -func=cover.out | tail -1
 lint:

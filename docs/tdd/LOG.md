@@ -4326,3 +4326,20 @@ The gap: when a remote task's Loop fails, D118 blocks the task. When the human u
 - **Tests:** TestOf, TestShort, TestHeaderVersion (widths 40 to 200, with colours and in ascii), TestVersion. TestBuildVersion runs the real Makefile in a throwaway repo; it isn't in `make test-short`.
 - **Mutants caught:** 8: tags that aren't versions, only annotated tags, no `-dirty` from git or from the build info, no commit, a version over a hint, never whole, cut instead of shortened.
 - **Left for later:** the release command and docs/RELEASING.md. The strategy came while this was being built, and is too much for one review with it.
+
+## Cycle 132: make release, with the release strategy built in (D231, T-23)
+
+- **Why.** The human asked for versioned releases on GitHub that follow a strategy. The strategy is in docs/RELEASING.md; the command enforces what it can of it.
+- **D231.**
+  - **A Go program, `go run ./scripts/release`,** behind `make release`, with only the standard library. The shell script of the first draft had no good place for comparing versions and counting reverts. It isn't an `aw` command, since it is about this repo only and is the human's: it refuses when `AW_AGENT` is set, in a dry run too.
+  - **The version** is `BUMP=minor|patch` from the newest final tag, or `VERSION`, which must be higher than the newest tag of either kind. So with v0.3.0-rc.1 out, `BUMP=patch` from v0.2.0 is refused.
+  - **Origin is asked, not the tracking refs,** with `git ls-remote`: they may be old, and a dry run shouldn't fetch. A release tag that isn't the same here and there stops it, also one that is only here, which an interrupted run leaves.
+  - **Notes** count merges and reverts per task, so a task merged twice and reverted once still ships. A task of an earlier release that was reverted since is under `Taken out again`: the amendment doesn't ask for it, but it would ship unmentioned. `<` and `@` in titles are escaped, since GitHub would drop a `<loop>` and notify an `@name`.
+  - **The tag comes before the build,** so that the build says it, and is pushed after it. A failure before the push deletes the local tag. When a push reports an error, origin is asked whether it has the tag; if it can't be asked, the tag is kept.
+  - **Finishing** is the same command with `VERSION` and the tag on main's commit. It runs the tests and the build again, and takes over a draft that a failed `gh release create` left.
+  - **`make build` on a commit with a final and a candidate** stamps the final. `git describe` alone takes the newer annotated tag.
+  - **`DRY_RUN` and `YES`** take 1 or 0 (yes, no, true, false too); anything else is refused.
+- **Tests:** TestParseAndOrder, TestChoose, TestPrevious, TestNotes. In throwaway repos with the real Makefile, a bare origin and a stub gh: TestFirstRelease, TestReleaseInTurn, TestReleaseRefuses (23 refusals), TestReleaseNotForAgents, TestUncheckedTasks, TestReleaseAsks (on a pty), TestFinishRelease, TestReleasePushUnclear, and TestBuildVersion for the stamp. Those aren't in `make test-short`.
+- **Mutants caught:** 20, in each refusal that protects a tag, the push, the draft, the prerelease mark, the questions, the notes and the stamp. One only after a test was added: a `y` from a pipe confirmed the release when the terminal check was gone.
+- **Rehearsed** as a dry run in a clone of this repo with a scratch origin and a stub gh: v0.2.0 would list the 22 tasks merged so far, and every earlier commit under `Other commits`. Against GitHub only `gh release view` was run, by hand, for the words it uses when there is no release. **No tag, release or push was made.**
+- **Left to the human:** whether a change breaks something, and so needs a minor and an upgrade note. The command can't tell.
