@@ -11,12 +11,20 @@ import (
 // for a local runtime its model. It edits the agent's [[agent]] block in place, keeping every
 // other line and comment, or appends a block for an agent that has none (a [team] agent). For
 // coxswain the block's model line is left alone: the Loop template sets the model.
+// A local runtime comments the block's template line out (#28): a template only means something
+// for coxswain Loops, and config refuses a template with a local runtime.
 func SetAgentHarness(data []byte, name, rt, model string) ([]byte, error) {
 	lines := strings.SplitAfter(string(data), "\n")
 	start, end := agentBlock(lines, name)
-	set := []struct{ key, value string }{{"runtime", rt}}
+	type edit struct {
+		key, value string
+		comment    bool // comment the line out instead of setting or removing it
+	}
+	edits := []edit{{key: "runtime", value: rt}}
 	if rt != "coxswain" {
-		set = append(set, struct{ key, value string }{"model", model})
+		edits = append(edits,
+			edit{key: "template", comment: true}, // before the model, so the model lands above the comment
+			edit{key: "model", value: model})
 	}
 	if start < 0 {
 		var b strings.Builder
@@ -25,24 +33,28 @@ func SetAgentHarness(data []byte, name, rt, model string) ([]byte, error) {
 			b.WriteString("\n")
 		}
 		fmt.Fprintf(&b, "\n# %s's harness, saved with aw harness --save (D139).\n[[agent]]\nname    = %s\n", name, strconv.Quote(name))
-		for _, kv := range set {
-			if kv.value != "" {
-				fmt.Fprintf(&b, "%-7s = %s\n", kv.key, strconv.Quote(kv.value))
+		for _, e := range edits {
+			if e.value != "" {
+				fmt.Fprintf(&b, "%-7s = %s\n", e.key, strconv.Quote(e.value))
 			}
 		}
 		return []byte(b.String()), nil
 	}
-	for _, kv := range set {
-		i := keyLine(lines[start:end], kv.key)
+	for _, e := range edits {
+		i := keyLine(lines[start:end], e.key)
 		switch {
-		case i >= 0 && kv.value == "":
+		case e.comment:
+			if i >= 0 {
+				lines[start+i] = "# " + strings.TrimLeft(lines[start+i], " \t")
+			}
+		case i >= 0 && e.value == "":
 			lines = append(lines[:start+i], lines[start+i+1:]...)
 			end--
 		case i >= 0:
-			lines[start+i] = replaceValue(lines[start+i], kv.value)
-		case kv.value != "":
+			lines[start+i] = replaceValue(lines[start+i], e.value)
+		case e.value != "":
 			at := lastKey(lines, start, end) + 1
-			line := fmt.Sprintf("%-7s = %s\n", kv.key, strconv.Quote(kv.value))
+			line := fmt.Sprintf("%-7s = %s\n", e.key, strconv.Quote(e.value))
 			lines = append(lines[:at], append([]string{line}, lines[at:]...)...)
 			end++
 		}

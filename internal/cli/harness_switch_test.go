@@ -167,6 +167,37 @@ func TestHarnessSave(t *testing.T) {
 	e.fails("", "isn't switched", "harness", "pib", "--save")
 }
 
+// #28: an agent whose block carries a template can be saved to a local runtime. Config refuses
+// a template with a local runtime, so the save comments the template line out instead of leaving
+// it to break aw.toml — and the agent shows no longer switched.
+func TestHarnessSaveTemplate(t *testing.T) {
+	e := initialised(t)
+	home := filepath.Join(e.root, ".aw")
+	doc := "---\nname: pib\nworkspace: main\nmodel: claude-opus-5-5\n---\nYou are {{.Agent}}.\n"
+	if err := os.WriteFile(filepath.Join(home, "personas", "pib.md"), []byte(doc), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(filepath.Join(home, "aw.toml"), []byte("[[agent]]\nname    = \"pib\"\npersona = \"pib\"\nruntime = \"coxswain\"\ntemplate = \"builder\"\n\n[coxswain]\ncontext = \"kc\"\nnamespaces = [\"aw-cox\"]\nrepo = \"https://example.invalid/r.git\"\ngit_remote = \"cox\"\n"), 0o644)
+	e.run("", "harness", "pib", "claude-code", "claude-opus-5-6") // back from coxswain: it starts as a local agent
+	out := e.run("", "harness", "pib", "--save")
+	for _, want := range []string{"saved pib's harness to aw.toml: claude-code claude-opus-5-6", "template line is commented out"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("missing %q in %s", want, out)
+		}
+	}
+	toml, _ := os.ReadFile(filepath.Join(home, "aw.toml"))
+	s := string(toml)
+	if !strings.Contains(s, "# template = \"builder\"") || !strings.Contains(s, "runtime = \"claude-code\"") || !strings.Contains(s, "model   = \"claude-opus-5-6\"") {
+		t.Fatalf("aw.toml:\n%s", s)
+	}
+	if strings.Contains(s, "\ntemplate = ") {
+		t.Fatalf("template still live:\n%s", s)
+	}
+	if out := e.run("", "harness", "pib"); !strings.Contains(out, "pib: claude-code claude-opus-5-6") || strings.Contains(out, "switched") {
+		t.Fatalf("show after save: %s", out)
+	}
+}
+
 // D139: a switch to coxswain is saved as runtime = "coxswain"; the agent stays remote.
 func TestHarnessSaveCoxswain(t *testing.T) {
 	e := initialised(t)
