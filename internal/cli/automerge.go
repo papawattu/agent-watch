@@ -25,7 +25,11 @@ import (
 // watcher with none.
 func (p *project) autoMerge(t *task.Task) remote.MergeResult {
 	integ := p.Config.Settings.IntegrationBranch
-	if res, busy := p.pendingCheck(t); busy {
+	res, busy := p.pendingCheck(t)
+	if m := t.NotPushed(); m != nil && res.Err == nil { // D233: merged already
+		return remote.MergeResult{Wait: fmt.Sprintf("merged as %.10s, not pushed", m.Head)}
+	}
+	if busy {
 		return res
 	}
 	if id := p.otherPre(t); id != "" {
@@ -72,10 +76,10 @@ func (p *project) autoMerge(t *task.Task) remote.MergeResult {
 		p.dropPre(t.ID)
 	}
 	if p.Config.Auto.AfterMergeCheck == "" {
-		return p.mergeDone(t, from, head)
+		return p.mergedByRules(t, from, head)
 	}
 	if checked != "" && treeOf(p.Root, head) == checked {
-		return p.mergeDone(t, from, head) // D199: before_merge_check passed on this very tree
+		return p.mergedByRules(t, from, head) // D199: before_merge_check passed on this very tree
 	}
 	return p.startCheck(t, from, head)
 }
@@ -230,7 +234,7 @@ func (p *project) pendingCheck(t *task.Task) (remote.MergeResult, bool) {
 		if c.err != nil {
 			return p.revertMerge(t, c.Head, c.err), true
 		}
-		return p.mergeDone(t, c.From, c.Head), true
+		return p.mergedByRules(t, c.From, c.Head), true
 	}
 	return remote.MergeResult{}, false
 }

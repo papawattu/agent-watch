@@ -72,10 +72,37 @@ type Task struct {
 	Parent      string    `yaml:"parent,omitempty"`   // bugs: the task that failed QA
 	Bugs        []string  `yaml:"bugs,omitempty"`
 	BlockedFrom string    `yaml:"blocked_from,omitempty"`
+	Unpushed    *Merge    `yaml:"unpushed,omitempty"` // merged, and not pushed yet (D233); read it with NotPushed
 	Created     time.Time `yaml:"created"`
 	Updated     time.Time `yaml:"updated"`
 	History     []Event   `yaml:"history"`
 	Body        string    `yaml:"-"`
+}
+
+// Merge is a merge that nobody has been told of, as it isn't pushed yet (D233). It is never changed
+// in place: tasks share it.
+type Merge struct {
+	Head  string    `yaml:"head"`            // the merge commit
+	By    string    `yaml:"by"`              // who merged, and sends the merged mail
+	Rules bool      `yaml:"rules,omitempty"` // merged by aw's rules (D174)
+	At    time.Time `yaml:"at"`
+}
+
+// NotPushed is an open task's merge that waits for the push (D233), or nil.
+func (t *Task) NotPushed() *Merge {
+	if !t.Open() {
+		return nil
+	}
+	return t.Unpushed
+}
+
+// StateWord is the state as aw shows it: "merged, not pushed" for an approved task whose merge waits
+// for the push (D233).
+func (t *Task) StateWord() string {
+	if t.State == Approved && t.Unpushed != nil {
+		return "merged, not pushed"
+	}
+	return t.State
 }
 
 // Priorities (D163). Empty means Normal, and normal is stored as empty.
@@ -262,6 +289,9 @@ type Board struct {
 	Now func() time.Time
 	// Can, if set, reports whether agent has a capability; it turns on kind permissions (Allowed).
 	Can func(agent, capability string) bool
+	// MayAnnounce, if set, is asked before an agent or the watcher sends merged about a task whose
+	// merge waits for the push (D233).
+	MayAnnounce func(*Merge) error
 }
 
 // Allowed says whether by may send a message of kind about t (D11, D12).
@@ -660,6 +690,11 @@ func (b *Board) apply(t *Task, by, kind, note string) error {
 			return err
 		}
 	}
+	if kind == "merged" && by != Human && t.Unpushed != nil && b.MayAnnounce != nil {
+		if err := b.MayAnnounce(t.Unpushed); err != nil {
+			return err
+		}
+	}
 	from := t.State
 	if note == "" {
 		note = kind
@@ -669,6 +704,8 @@ func (b *Board) apply(t *Task, by, kind, note string) error {
 	b.record(t, by, to, note)
 	if to == Blocked {
 		t.BlockedFrom = from
+	} else {
+		t.Unpushed = nil // announced, or sent back: the next merge is another one
 	}
 	return nil
 }
@@ -728,6 +765,33 @@ func (b *Board) SetPriority(by, id, priority string) (*Task, error) {
 			note = Normal
 		}
 		b.record(t, by, t.State, "priority "+note)
+		return nil
+	}, nil)
+}
+
+// Hold records that by merged a task, which nobody is told until the merge is pushed (D233). The
+// task stays where it is.
+func (b *Board) Hold(by, id string, m Merge) (*Task, error) {
+	return b.update(id, func(t *Task) error {
+		if t.State != Approved {
+			return fmt.Errorf("the task is %s, not %s", t.State, Approved)
+		}
+		m.By, m.At = by, b.now()
+		t.Unpushed = &m
+		b.record(t, by, t.State, fmt.Sprintf("merged, not pushed: %.10s", m.Head))
+		return nil
+	}, nil)
+}
+
+// Unhold forgets the merge head, which was undone before the push; why goes in the history. It does
+// nothing if the task has another merge by now, or none.
+func (b *Board) Unhold(by, id, head, why string) (*Task, error) {
+	return b.update(id, func(t *Task) error {
+		if t.Unpushed == nil || t.Unpushed.Head != head {
+			return nil
+		}
+		t.Unpushed = nil
+		b.record(t, by, t.State, "not announced: "+why)
 		return nil
 	}, nil)
 }

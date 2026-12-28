@@ -868,7 +868,7 @@ func init() {
 					used = usage.Human(tokens[t.ID])
 				}
 				out = append(out, row{key: t.ID, style: taskStyle(t.State), data: t, cells: []string{
-					t.ID, t.Title, t.State, dash(t.Owner), dash(t.Reviewer), dash(t.Branch), age(a.now(), t.Created),
+					t.ID, t.Title, t.StateWord(), dash(t.Owner), dash(t.Reviewer), dash(t.Branch), age(a.now(), t.Created),
 					used}})
 			}
 			return out

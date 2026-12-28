@@ -371,7 +371,7 @@ func (s Sources) recorded(pend map[string]*Pending, note func(kind, what string,
 		switch {
 		case p.Kind == Merge && tasks != nil:
 			t := tasks[strings.TrimPrefix(key, "merge:")]
-			open = t != nil && t.State == task.Approved
+			open = t != nil && t.State == task.Approved && t.NotPushed() == nil
 		case p.Kind == Plan && loops != nil:
 			l, ok := loops[strings.TrimPrefix(key, "plan:")]
 			open = ok && l.Phase == "AwaitingApproval" && fmt.Sprintf("approval:%d:%d", l.Iteration, l.PlanAttempt) == p.Event

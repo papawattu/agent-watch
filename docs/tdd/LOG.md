@@ -4343,6 +4343,24 @@ The gap: when a remote task's Loop fails, D118 blocks the task. When the human u
 - **Tests:** TestHears, TestRoute (mail), TestRouteFullTeam (each kind, without an address and with extra to and cc), TestRouteNoHolder, TestRouteSenderActsNext, TestRouteHuman, TestRouteOnlyMoves, TestRouteRemoteBuilder, TestRouteLocalBuilderWithRules, TestTaskListChanged. TestMerge expects the merged mail at qa alone, and TestAutoMergeCheck checks who hears with no qa.
 - **Mutants caught:** 14: review-request routed too, accepted or rejected to the wrong people, the managers in place of the human, mail back to its sender, the human's copies or own mail cut, the watcher's qa-passed sent to somebody, rules for a local owner or with a merge holder, an owner that is gone, `--changed` with one's own changes or with finished tasks the first time, mail with no address.
 
+## Cycle 134: the merged mail waits for the push (D233, T-25)
+
+- **Why.** qa was woken by merges that were only local. T-336 in pixme passed QA on the local merge, and the product-owner refused it because origin/main didn't have it (lesson L-7).
+- **D233.**
+  - **`[settings] merged_after_push`, off by default.** On, `aw merge` records the merge on the task (`unpushed`: the commit, who merged, whether by rules) and says how to push. The task stays `approved`. The `merged` mail, from whoever merged, and the move to in-qa follow once the integration branch's remote-tracking ref has the commit. That ref is the upstream, else the same branch on the only remote or on origin. git push moves it locally, so nothing asks the network.
+  - **Who notices:** the watcher at the start of each pass, so the 📬 can go in the same pass, or the next `aw task`, `mail`, `merge`, `queue` or `review`. `aw status` doesn't: runtime hooks run it every turn.
+  - **It shows as `merged, not pushed`** in `aw task show` (with the push command), `list`, `mine`, `--changed` and the TUI's `:tasks` and list. `--json` keeps `approved` and adds `unpushed`, so `--state approved` still finds it. A second `aw merge` says so and exits 0.
+  - **Once per task.** The record is in the task's file, so it outlives the watcher. One process announces at a time, and the mail clears the record under the board's lock. The board refuses `merged` sent by hand before the push, except from the human.
+  - **Undone before the push:** a merge that is off the branch, or that a standing `This reverts commit …` names, is forgotten, and the task is `approved` again. A revert that was reverted doesn't count. Where aw's rules would merge it straight back, the task is blocked and the human told.
+  - **Checks and rules as before:** the record comes after `after_merge_check`, a failed one reverts and blocks as it did, and with no qa agent the watcher passes and accepts after the push.
+  - **Blocked meanwhile:** the mail waits for the unblock. Sent back: the merge is forgotten.
+  - **Turned off again,** the watcher announces what still waits. A merger who left the team: the watcher sends the mail.
+- **Also:** `aw merge` re-applies a merge that was re-applied and reverted again. It said there was nothing to merge.
+- **A refused merge that a person then merged** no longer stays in `aw decisions` while it waits for the push.
+- **Not covered:** a revert whose message was rewritten isn't recognised. ⏰ still says that an approved task waits for devops, which is true but doesn't name the push: the reminders are T-27's.
+- **Tests:** TestMergedWaitsForPush, TestPushNoticedByNextCommand, TestPushSeveralMerges, TestPushAfterRevertOrDrop, TestPushAfterRevertedRevert, TestPushRevertedOnRemote, TestMergeAfterRevertedReapply, TestMergedByHandBeforePush, TestPushWhileElsewhere, TestPushNoUpstream, TestMergedAfterPushOff, TestAutoMergeWaitsForPush, TestPushMergerGone (throwaway repos with a local bare remote), TestHold, TestUnpushedShown, TestMergedAfterPushSetting, TestCurrent.
+- **Mutants caught:** 20, in when it is announced, by whom and how often, in what counts as undone, and in who looks.
+
 ## Cycle 139: a plain list of the open tasks under :agents, and no timeline (D237, T-30)
 
 - **Why.** The human found the timeline of Cycles 127 and 128 too complex: its marks and shades had to be learned, and it didn't say who has the next move. They chose this list on 2026-12-28; it overrules Q4 to Q7 and §2 of the spec, which now describes the list.

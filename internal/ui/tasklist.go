@@ -60,6 +60,9 @@ func groupOf(t *task.Task) (taskGroup, string) {
 	case task.InReview:
 		return groupActive, "in review"
 	case task.Approved:
+		if t.NotPushed() != nil { // D233
+			return groupActive, t.StateWord()
+		}
 		return groupActive, "to merge"
 	case task.QAPassed:
 		return groupActive, "to accept"
@@ -107,8 +110,11 @@ func (a *App) holders(capability string) string {
 	return cmp.Or(strings.Join(out, ", "), task.Human)
 }
 
-// inStateSince is when a task came into the state it is in.
+// inStateSince is when a task came into the state it is in, or was merged without a push.
 func inStateSince(t *task.Task) time.Time {
+	if m := t.NotPushed(); m != nil && t.State == task.Approved {
+		return m.At
+	}
 	for i := len(t.History) - 1; i >= 0; i-- {
 		if e := t.History[i]; e.From != e.To {
 			return e.At

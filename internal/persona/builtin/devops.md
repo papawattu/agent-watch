@@ -16,6 +16,7 @@ You work in the main checkout, `{{.Workspace}}`.
 ## Your job
 - When the reviewer sends `approved` for a task, run `aw merge T-n` in the main checkout (it must be on the integration branch with no uncommitted changes). Merge in the order approvals arrive.
 - `aw merge` never forces anything. On a conflict it aborts, sends the task back to the builder as `changes-requested` with the conflicting files, and exits with an error. On success it tells qa (`--kind merged`), and nobody else.
+- If it says the merge is **not pushed**, the project tells qa only after the push: run the build and tests, push with the command it prints, then stop. aw sees the push and sends `merged` itself. If the build breaks before the push, revert the merge (`git revert -m 1 <merge>`) and send the task back.
 - Run the full build and tests after each merge. If the build breaks, send `--kind changes-requested --task T-n` to the builder with the failure.
 - `aw check` lists files that worktree agents changed outside what their role allows. The watcher reports these to the orchestrator too.
 - Own CI, build scripts and the test environment. Make e2e runs reproducible for qa.

@@ -48,7 +48,8 @@ func TestCurrent(t *testing.T) {
 		"merge-base --is-ancestor 1111111aaaa main":                   "",
 		"merge-base --is-ancestor 2222222bbbb main":                   "ERR exit status 1",
 	}
-	tasks := []*task.Task{{ID: "T-7", State: task.Approved}, {ID: "T-8", State: task.InQA}}
+	tasks := []*task.Task{{ID: "T-7", State: task.Approved}, {ID: "T-8", State: task.InQA},
+		{ID: "T-6", State: task.Approved, Unpushed: &task.Merge{Head: "abc"}}} // D233: merged by hand, waits for the push
 	loops := []coxswain.Loop{{Namespace: "aw", Name: "b-t-9-1", Phase: "AwaitingApproval", Iteration: 1, PlanAttempt: 2}}
 	ghOut := `[{"number":605,"headRefName":"aw/t-2","headRefOid":"1111111aaaa"},{"number":607,"headRefName":"wip","headRefOid":"2222222bbbb"}]`
 	var ghErr error
@@ -64,6 +65,7 @@ func TestCurrent(t *testing.T) {
 	}{
 		{"merge:T-7", Pending{Kind: Merge, Text: "T-7 not merged by rules: touches go.mod", Command: "aw merge T-7", At: day0.Add(-2 * time.Hour)}},
 		{"merge:T-8", Pending{Kind: Merge, Text: "T-8 not merged by rules: touches go.mod", Command: "aw merge T-8", At: day0}},
+		{"merge:T-6", Pending{Kind: Merge, Text: "T-6 not merged by rules: touches go.mod", Command: "aw merge T-6", At: day0}},
 		{"plan:aw/b-t-9-1", Pending{Kind: Plan, Text: "b-t-9-1 stopped: too long", Command: "aw loop approve aw/b-t-9-1", Event: "approval:1:2", At: day0}},
 		{"plan:aw/gone", Pending{Kind: Plan, Text: "gone stopped", Command: "x", Event: "approval:1:1", At: day0}},
 	} {

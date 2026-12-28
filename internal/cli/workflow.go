@@ -113,11 +113,19 @@ func mergeCmd(d Deps) *cobra.Command {
 			if t.Branch == "" {
 				return fmt.Errorf("%s has no branch to merge", t.ID)
 			}
+			integ := p.Config.Settings.IntegrationBranch
+			if m := t.NotPushed(); m != nil { // D233
+				fmt.Fprintf(cmd.OutOrStdout(), "%s is already merged into %s (%.10s), %s\n", t.ID, integ, m.Head, p.pushHint())
+				return nil
+			}
 			head, told, notes, err := mergeTask(p, me, t, nil)
 			if err != nil {
 				return err
 			}
-			integ := p.Config.Settings.IntegrationBranch
+			if told == "" {
+				fmt.Fprintf(cmd.OutOrStdout(), "merged %s into %s (%.10s), %s. aw announces it then\n", t.ID, integ, head, p.pushHint())
+				return nil
+			}
 			fmt.Fprintf(cmd.OutOrStdout(), "merged %s into %s (%.10s); told %s\n", t.ID, integ, head, told)
 			fmt.Fprint(cmd.OutOrStdout(), notes)
 			return nil
@@ -141,7 +149,8 @@ func (e errConflict) Error() string {
 // as me, and tells qa (D12, D90, D232). It's aw merge's work, and the watcher's when
 // it merges by rules (D174). A conflict sends the task back to its owner and returns errConflict.
 // check, if set, runs after the merge commit and before anyone is told (D175); its error comes
-// back as errCheck with the merge still in place, for the caller to revert.
+// back as errCheck with the merge still in place, for the caller to revert. told is "" when the
+// merge waits for the push (D233).
 func mergeTask(p *project, me string, t *task.Task, check func() error) (head, told, notes string, err error) {
 	if head, err = mergeBranch(p, me, t); err != nil {
 		return head, "", "", err
@@ -150,6 +159,9 @@ func mergeTask(p *project, me string, t *task.Task, check func() error) (head, t
 		if err := check(); err != nil {
 			return head, "", "", errCheck{err}
 		}
+	}
+	if held, err := p.holdMerge(t, me, head, false); held {
+		return head, "", "", err
 	}
 	told, notes, err = announceMerge(p, me, t, head, "Ready for QA.")
 	return head, told, notes, err
@@ -218,7 +230,7 @@ func revertOf(root, id string) (string, error) {
 		switch {
 		case strings.HasPrefix(subject, "Reapply "+id+":"), strings.HasPrefix(subject, `Revert "Revert "Merge `+id+":"):
 			return "", nil // re-applied after its newest revert
-		case strings.HasPrefix(subject, `Revert "Merge `+id+":"):
+		case strings.HasPrefix(subject, `Revert "Merge `+id+":"), strings.HasPrefix(subject, `Revert "Reapply `+id+":"):
 			return sha, nil
 		}
 	}

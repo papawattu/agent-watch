@@ -29,6 +29,10 @@ type Settings struct {
 	IntegrationBranch string `toml:"integration_branch"`
 	RateLimit         int    `toml:"rate_limit"` // messages per sender per minute
 
+	// MergedAfterPush holds a merge's merged mail, and the move to in-qa, until the integration
+	// branch's remote-tracking ref has the merge (D233).
+	MergedAfterPush bool `toml:"merged_after_push"`
+
 	// Keeping agents working (D55).
 	IdleAfter    Duration `toml:"idle_after"`    // idle this long with work before a work nudge
 	RemindAfter  Duration `toml:"remind_after"`  // between work-nudge reminders for one task and state
