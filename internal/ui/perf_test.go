@@ -63,7 +63,7 @@ func TestTurnsRebuildOnlyTheirTables(t *testing.T) {
 
 // D218: a filter is compiled once, and again only when it changes.
 func TestFilterCompiledOnce(t *testing.T) {
-	h := newH(t, 100, 20)
+	h := newOpts(t, fixture(), 100, 20, Options{TaskList: "off"}) // it names agents too
 	h.keys("/build")
 	h.key(tea.KeyEnter)
 	v := h.a.top().(*tableView)

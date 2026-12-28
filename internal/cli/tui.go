@@ -633,10 +633,6 @@ func uiOptions(u config.UI) (ui.Options, error) {
 	if err != nil {
 		return ui.Options{}, fmt.Errorf("[ui] activity_window: %w", err)
 	}
-	timeline, err := time.ParseDuration(strings.Replace(u.TimelineWindow, "7d", "168h", 1)) // Go has no days
-	if err != nil {
-		return ui.Options{}, fmt.Errorf("[ui] timeline_window: %w", err)
-	}
 	colors := string(u.ColorProfile)
 	if colors == "auto" {
 		colors = ""
@@ -644,7 +640,7 @@ func uiOptions(u config.UI) (ui.Options, error) {
 	return ui.Options{Refresh: time.Duration(u.RefreshMS) * time.Millisecond, Spin: 100 * time.Millisecond, Version: version.Get().Version,
 		DefaultView: u.DefaultView, Favorites: u.Favorites, Headless: u.Headless, Logoless: u.Logoless, Crumbsless: u.Crumbsless,
 		Colors: colors, Activity: u.Activity, ActivityWindow: window, ActivityBurn: u.ActivityScale == "burn",
-		Timeline: u.Timeline, TimelineWindow: timeline}, nil
+		TaskList: u.TaskList}, nil
 }
 
 func tuiCmd(d Deps) *cobra.Command {

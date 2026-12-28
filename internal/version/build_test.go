@@ -110,6 +110,11 @@ func TestBuildVersion(t *testing.T) {
 	r.git("tag", "v0.2.0")
 	r.do("make", "build", "VERSION=v7.7.7")
 	check("on the tag", "v0.2.0")
+	r.git("tag", "v0.2.0-rc.1") // the final's name wins, whichever tag is newer
+	r.git("tag", "-a", "v0.2.0-rc.2", "-m", "rc")
+	r.do("make", "build")
+	check("on the final and its candidates", "v0.2.0")
+	r.git("tag", "-d", "v0.2.0-rc.1", "v0.2.0-rc.2")
 	r.write("new.txt", "x")
 	r.commit("second")
 	r.do("make", "build")

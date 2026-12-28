@@ -1,0 +1,26 @@
+ Project: acme                <enter> Pane    <r>      Restart  <h> Harness                ┌─┐┬ ┬   
+ Team:    4 (3 busy)          <a>     Attach  <ctrl-d> Kill     <H> Save harness           ├─┤│││   
+ Tasks:   9 (1 in review)     <p>     Prompt  <s>      Start    <e> Edit aw.toml           ┴ ┴└┴┘   
+ Unread:  1   watcher: ok     <m>     Mail    <space>  Mark     <d> Describe               test     
+┌───────────────────────────────────────── Agents(all)[4] ─────────────────────────────────────────┐
+│ NAME           STATE    STATUS  TASK  MODEL            UNREAD  ACTIVITY 1h           TOKENS  AGE │
+│>cox-builder-1  running  busy    T-10  claude-opus-5-6  0       ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁████  20.00M  3h  │
+│ cox-builder-2  running  busy    T-11  claude-opus-5-6  0       ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁  0       3h  │
+│ orchestrator   running  idle    -     claude-opus-5-6  0       ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁  0       3h  │
+│ reviewer       running  busy    -     claude-opus-5-6  0       ▁▁▁▁▁▁▁▁▁▁▂▂▂▂▁▁▁▁▁▁  500.0k  3h  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+└──────────────────────────────────────────────────────────────────────────────────────────────────┘
+ Tasks
+ ● T-8  Title of T-8  to merge   human                  5h
+ ✗ T-5  Title of T-5  blocked    orchestrator           2h
+ ○ T-9  Title of T-9  waiting    human                  1h
+ ● T-4  Title of T-4  in review  reviewer               3h
+ ● T-3  Title of T-3  building   cox-builder-1         14m
+ ○ T-7  Title of T-7  new        orchestrator          20m
+ ○ T-6  Title of T-6  waiting    after T-3 approved,…   9m
+
+ ● 3 active   ✗ 1 stuck   ○ 3 waiting   ◆ 2 in QA
+ <agents>                                                      Tokens: 20.50M today · - · 2.00M/min 

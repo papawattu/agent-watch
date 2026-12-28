@@ -2,7 +2,6 @@ package ui
 
 import (
 	"fmt"
-	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -33,10 +32,8 @@ type Options struct {
 	// burn_alert instead of the team's peak (D222).
 	ActivityWindow time.Duration
 	ActivityBurn   bool
-	// Timeline is the strip under :agents, auto ("" too) or off; TimelineWindow is how much time it
-	// shows, 0 = 24h (D226).
-	Timeline       string
-	TimelineWindow time.Duration
+	// TaskList is the list of tasks under :agents, auto ("" too) or off (D237).
+	TaskList string
 }
 
 // view is one screen on the stack: a table or a text view.
@@ -117,12 +114,6 @@ type App struct {
 	loads                      int // loads under way; a refresh waits for them to end
 	// loopsWait is set while a wait for the list of Loops runs (D228).
 	loopsWait bool
-
-	// The timelines: when each agent had a turn, what the strip (D226) and :timeline (D227) show, and
-	// the key of the strip's selected lane.
-	work            map[string][]time.Time
-	stripAt, viewAt period
-	lane            string
 }
 
 type tickMsg struct{}
@@ -274,7 +265,7 @@ func (a *App) push(v view) tea.Cmd {
 
 // reset replaces the whole stack (D27).
 func (a *App) reset(v view) tea.Cmd {
-	a.stack, a.lane = []view{v}, ""
+	a.stack = []view{v}
 	return a.enter(v)
 }
 
@@ -456,7 +447,6 @@ func (a *App) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return a, nil
 		}
 		a.snap.Turns, a.turnsIn = m.turns, true
-		a.work = workTimes(m.turns)
 		if t, ok := a.top().(*tableView); !ok || !t.res.noTurns { // D218
 			a.recomputeTop()
 		}
@@ -486,7 +476,6 @@ func (a *App) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		a.gen++
 		a.snap = m.snap
 		a.loaded, a.turnsIn, a.turnsBusy, a.loads, a.loopsWait = m.loadErr == nil, false, false, 0, false
-		a.work, a.stripAt.back = nil, 0
 		if m.loadErr != nil {
 			a.flashError("switched to " + m.name + ", but loading it failed: " + m.loadErr.Error())
 		} else {
@@ -587,14 +576,11 @@ func (a *App) keyMsg(k tea.KeyMsg) tea.Cmd {
 		if _, ok := a.top().(*textView); ok && strings.HasPrefix(a.top().title(), "Help(") {
 			return nil
 		}
-		hs, global := a.top().hints(), slices.Clone(globalKeys)
+		hs := a.top().hints()
 		if t, ok := a.top().(*tableView); ok {
 			hs = t.helpHints()
-			if t.res == timelineRes { // D227: g is its own
-				global[slices.IndexFunc(global, func(h hint) bool { return h.key == "g/G" })].key = "home/G"
-			}
 		}
-		return a.push(newHelp(a.top().crumb(), hs, global))
+		return a.push(newHelp(a.top().crumb(), hs, globalKeys))
 	case "ctrl+r":
 		return a.load() // D45: now, not at the next tick
 	case "tab": // D125: toggle the agents and Loops views
@@ -608,10 +594,6 @@ func (a *App) keyMsg(k tea.KeyMsg) tea.Cmd {
 		}
 		return nil
 	case "esc":
-		if a.lane != "" && a.stripOn() { // D226
-			a.lane = ""
-			return nil
-		}
 		if t, ok := a.top().(*tableView); ok && t.filter != "" {
 			t.filter = ""
 			t.recompute(a)
@@ -721,7 +703,6 @@ var cmdList = []struct{ name, alias, help string }{
 	{"inbox", "i", "your mailbox"},
 	{"threads", "th", "mail grouped by conversation"},
 	{"log", "", "every message, newest first"},
-	{"timeline", "tl", "tasks, agents and Loops over time: who worked, what waited"},
 	{"plans", "pl", "plans found in the project and their slices"},
 	{"backlog", "bl", "open decisions, risks and deferred work"},
 	{"usage", "us", "token use and cost by agent, model or wake"},
@@ -941,9 +922,6 @@ func (a *App) run(line string) tea.Cmd {
 		}
 	case "tasks", "t":
 		v = newTable(tasksRes, "", "")
-	case "timeline", "tl":
-		a.viewAt = period{}
-		v = newTable(timelineRes, "", "")
 	case "mail", "m":
 		v = newTable(mailRes, arg, "")
 	case "inbox", "i":
@@ -1007,7 +985,7 @@ func (a *App) fullBody() int {
 	return max(h, 0)
 }
 
-// bodyHeight is the number of content lines inside the box, the timeline strip's included.
+// bodyHeight is the number of content lines inside the box, the task list's included.
 func (a *App) bodyHeight() int {
 	h := a.fullBody()
 	if a.mode == command || a.mode == filtering || a.mode == prompting || a.mode == searching {
@@ -1034,9 +1012,9 @@ func (a *App) View() string {
 	case prompting:
 		lines = append(lines, clip(" "+titleStyle.Render(a.prompt.label)+" "+string(a.input)+"█", a.w))
 	}
-	strip := a.strip()
-	lines = append(lines, a.box(max(a.bodyHeight()-len(strip), 0))...)
-	lines = append(lines, strip...)
+	list := a.taskList()
+	lines = append(lines, a.box(max(a.bodyHeight()-len(list), 0))...)
+	lines = append(lines, list...)
 	if !a.opts.Crumbsless {
 		lines = append(lines, a.footer())
 	} else if f := a.footer(); a.flash != "" && a.now().Sub(a.flashAt) < flashFor {
