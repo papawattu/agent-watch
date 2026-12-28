@@ -284,8 +284,11 @@ func TestCoxswainSettings(t *testing.T) {
 	if x == nil || x.Context != "kind-coxswain" || strings.Join(x.Namespaces, ",") != "samples" || x.Poll.D != 15*time.Second ||
 		x.Kubectl != "kubectl" || x.Cox != "kubectl-cox" || strings.Join(x.Alert, ",") != "approval,failed,paused,suspicious" ||
 		x.MaxLoops != 1 || x.MaxRounds != 2 || x.LoopRetention.D != 24*time.Hour || x.LoopStall.D != 30*time.Minute ||
-		x.MaxRestarts != 3 {
+		x.MaxRestarts != 3 || x.PollTimeout.D != 10*time.Second {
 		t.Fatalf("defaults: %+v", x)
+	}
+	if c := parse(t, "[team]\norchestrator = 1\n[coxswain]\ncontext = \"k\"\npoll_timeout = \"3s\"\n"); c.Coxswain.PollTimeout.D != 3*time.Second { // D213
+		t.Fatalf("poll_timeout: %+v", c.Coxswain)
 	}
 	if c := parse(t, "[team]\norchestrator = 1\n[coxswain]\ncontext = \"k\"\nloop_stall = \"1h\"\nloop_retention = \"2h\"\n"); c.Coxswain.LoopStall.D != time.Hour ||
 		c.Coxswain.LoopRetention.D != 2*time.Hour {

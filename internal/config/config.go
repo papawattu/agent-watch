@@ -116,9 +116,11 @@ type Coxswain struct {
 	Namespaces []string `toml:"namespaces"`
 	Selector   string   `toml:"selector"`
 	Poll       Duration `toml:"poll"`
-	Kubectl    string   `toml:"kubectl"`
-	Cox        string   `toml:"cox"`
-	Alert      []string `toml:"alert"` // which Loop events mail the human
+	// PollTimeout is how long one kubectl read may take before the Loops count as unavailable (D213).
+	PollTimeout Duration `toml:"poll_timeout"`
+	Kubectl     string   `toml:"kubectl"`
+	Cox         string   `toml:"cox"`
+	Alert       []string `toml:"alert"` // which Loop events mail the human
 	// Phase B: remote team members (docs/specs/coxswain-remote-agents.md).
 	Repo      string `toml:"repo"`
 	GitRemote string `toml:"git_remote"`
@@ -342,6 +344,9 @@ func Parse(data []byte, personas map[string]*persona.Persona) (*Config, error) {
 		}
 		if x.Poll.D == 0 {
 			x.Poll.D = 15 * time.Second
+		}
+		if x.PollTimeout.D == 0 {
+			x.PollTimeout.D = 10 * time.Second
 		}
 		if x.Kubectl == "" {
 			x.Kubectl = "kubectl"

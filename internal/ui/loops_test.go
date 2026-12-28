@@ -154,6 +154,21 @@ func TestLoopsOffAndFooter(t *testing.T) {
 	}
 }
 
+// D213: :loops says why its Loops are missing or stale, above whatever it last listed.
+func TestLoopsUnavailable(t *testing.T) {
+	f := loopsFixture(t)
+	f.snap.LoopsErr = "coxswain (kc): kubectl: no answer in 10s\nmore"
+	h := newWith(t, f, 170, 30)
+	h.cmd("loops")
+	h.has("loops unavailable: coxswain (kc): kubectl: no answer in 10s", "NAME", "awaiting")
+	f.snap.Loops = nil
+	h.send(tickMsg{})
+	h.has("loops unavailable: ", "Loops(all)[0]")
+	f.snap.LoopsErr = ""
+	h.send(tickMsg{})
+	h.lacks("loops unavailable")
+}
+
 // l follows the Loop's phase: the agent's logs while it plans or implements, verify's while
 // it verifies, deliver's once it has succeeded; a pod that's gone says why (D120).
 func TestLoopLogsFollowPhase(t *testing.T) {

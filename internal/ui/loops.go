@@ -143,6 +143,13 @@ func init() {
 		cols:     []string{"NAME", "NS", "PHASE", "ITER", "WAITING", "TOKENS", "COST", "PR", "ACTIVE", "AGE"},
 		wide:     4,
 		optional: []int{8, 7, 6},
+		note: func(a *App) string { // D213: the rows, if any, are the last list that worked
+			if a.snap.LoopsErr == "" {
+				return ""
+			}
+			first, _, _ := strings.Cut(a.snap.LoopsErr, "\n")
+			return "loops unavailable: " + first
+		},
 		rows: func(a *App, _ string) []row {
 			var out []row
 			for _, l := range a.snap.Loops {

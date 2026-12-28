@@ -52,6 +52,7 @@ type resource struct {
 	noRow       map[string]bool           // binding keys that work on an empty table too (the row is zero)
 	empty       func(scope string) string // what an empty scoped view says (D115); nil = nothing
 	none        string                    // what the unscoped view says when it has no rows (D167); "" = nothing
+	note        func(a *App) string       // a line above the table, whatever its rows (D213); nil or "" = none
 	// scope applies number key n (0 all, 1 human, 2-9 favourites) to the view (D87); nil = none.
 	scope func(a *App, v *tableView, n int, who string) bool
 }
@@ -321,6 +322,13 @@ func (v *tableView) body(a *App, w, h int) []string {
 	if h <= 0 {
 		return nil
 	}
+	var top []string
+	if v.res.note != nil && h > 1 {
+		if n := v.res.note(a); n != "" {
+			top = []string{flashErr.Render(fit(" "+n, w))}
+			h--
+		}
+	}
 	// The header as drawn: the sorted column carries its arrow, and its width counts (D44).
 	cols := v.res.cols
 	if v.sortBy != nil {
@@ -421,7 +429,7 @@ func (v *tableView) body(a *App, w, h int) []string {
 			out = append(out, labelStyle.Render(fit(" "+e, w)))
 		}
 	}
-	return out
+	return append(top, out...)
 }
 
 // emptyText explains an empty table: a filter that matches nothing, or a scope with no rows.
