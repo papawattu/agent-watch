@@ -451,7 +451,13 @@ is added to agent-watch's backlog ([lessons] aw_backlog), or kept in .aw/lessons
 			if l.State != lessons.Proposed {
 				return fmt.Errorf("%s is %s: only a proposed lesson is decided", l.ID, l.State)
 			}
-			msg, err := p.acceptLesson(d, l)
+			var patch []byte
+			if path := p.lessonStore(d).PatchPath(l); path != "" {
+				if patch, err = os.ReadFile(path); err != nil {
+					return err
+				}
+			}
+			msg, err := p.acceptLesson(d, l, patch)
 			if err != nil {
 				return err
 			}
@@ -461,9 +467,10 @@ is added to agent-watch's backlog ([lessons] aw_backlog), or kept in .aw/lessons
 	}
 }
 
-// acceptLesson accepts a proposed lesson for the human: it applies the patch, confined to .aw/, or
-// files an aw lesson in aw's backlog, and saves what came of it. On an error it stays proposed.
-func (p *project) acceptLesson(d Deps, l *lessons.Lesson) (string, error) {
+// acceptLesson accepts a proposed lesson for the human: it applies patch (nil = it has none),
+// confined to .aw/, or files an aw lesson in aw's backlog, and saves what came of it. On an error
+// it stays proposed.
+func (p *project) acceptLesson(d Deps, l *lessons.Lesson, patch []byte) (string, error) {
 	s, now := p.lessonStore(d), d.Now()
 	state, outcome := lessons.Accepted, "it has no patch: make the change by hand"
 	switch {
@@ -480,11 +487,7 @@ func (p *project) acceptLesson(d Deps, l *lessons.Lesson) (string, error) {
 			}
 			state, outcome = lessons.Applied, "filed in "+plan
 		}
-	case l.Patch != "":
-		patch, err := os.ReadFile(s.PatchPath(l))
-		if err != nil {
-			return "", err
-		}
+	case patch != nil:
 		files, err := lessons.Apply(p.Root, p.homeRel(), patch)
 		var na lessons.NotApplied
 		switch {
@@ -503,7 +506,7 @@ func (p *project) acceptLesson(d Deps, l *lessons.Lesson) (string, error) {
 	if err := s.Save(l); err != nil {
 		return "", err
 	}
-	if state == lessons.Accepted && l.Patch != "" && l.Target != lessons.AW {
+	if state == lessons.Accepted && patch != nil && l.Target != lessons.AW {
 		return fmt.Sprintf("%s accepted, but %s", l.ID, outcome), nil
 	}
 	return fmt.Sprintf("%s %s: %s", l.ID, state, outcome), nil

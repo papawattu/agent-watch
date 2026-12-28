@@ -2,9 +2,11 @@ package cli
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -269,5 +271,26 @@ func TestSelfReviewProposals(t *testing.T) {
 	e.writeFile(".aw/state/reviews/R-6.diff", fmt.Sprintf(configPatch, head))
 	if out := e.run("", "lessons", "rule", "R-6", "adopt"); !strings.Contains(out, "applied: patched .aw/aw.toml") {
 		t.Fatalf("the patch as proposed: %q", out)
+	}
+
+	// Adopting failed once its lesson was filed: again, it applies what the human was shown, not
+	// what the lesson's copy says by then.
+	shownPatch := fmt.Sprintf(strings.Replace(configPatch, "from the self-review", "as shown", 1), "# from the self-review")
+	e.writeFile("shown.diff", shownPatch)
+	e.writeFile("other.diff", strings.Replace(shownPatch, "as shown", "not shown", 1))
+	e.answers("FINDING 5 threads | PROPOSAL Name the owner | WHERE config | RISK low", "--patch", "1=shown.diff")
+	e.run("orchestrator", "lesson", "new", "--target", "settings", "-s", "Name the owner", "-m", "5 threads", "--patch", "other.diff")
+	if err := json.Unmarshal([]byte(e.run("", "lesson", "list", "--json")), &ls); err != nil {
+		t.Fatal(err)
+	}
+	id := ls[slices.IndexFunc(ls, func(l *lessons.Lesson) bool { return l.Summary == "Name the owner" })].ID
+	if _, err := e.project().reviews().Rule("R-7", func(pr *review.Proposal) error { pr.Lesson = id; return errors.New("failed") }); err == nil {
+		t.Fatal("no error")
+	}
+	if out := e.run("", "lessons", "rule", "R-7", "adopt"); !strings.Contains(out, id+" applied: patched .aw/aw.toml") {
+		t.Fatalf("again: %q", out)
+	}
+	if got := string(mustRead(t, filepath.Join(e.root, ".aw", "aw.toml"))); !strings.HasPrefix(got, "# as shown\n") || strings.Contains(got, "not shown") {
+		t.Fatalf("applied something else:\n%.200s", got)
 	}
 }

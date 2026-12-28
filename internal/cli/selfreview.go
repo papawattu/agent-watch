@@ -339,15 +339,14 @@ func proposalsCmd(d Deps) *cobra.Command {
 func (p *project) adopt(d Deps, pr *review.Proposal) error {
 	if pr.Patch != "" {
 		s := p.lessonStore(d)
+		patch, err := p.reviews().Patch(*pr) // these bytes are what's applied, whatever the lesson's copy says
+		if err != nil {
+			return err
+		}
 		var l *lessons.Lesson
-		var err error
 		if pr.Lesson != "" { // adopting it failed before: the same lesson again
 			l, err = s.Get(pr.Lesson)
 		} else {
-			var patch []byte
-			if patch, err = p.reviews().Patch(*pr); err != nil {
-				return err
-			}
 			var target string
 			if target, err = p.patchTarget(*pr, patch); err != nil {
 				return err
@@ -360,7 +359,7 @@ func (p *project) adopt(d Deps, pr *review.Proposal) error {
 		pr.Lesson = l.ID
 		switch l.State {
 		case lessons.Proposed:
-			if pr.Outcome, err = p.acceptLesson(d, l); err != nil {
+			if pr.Outcome, err = p.acceptLesson(d, l, patch); err != nil {
 				return err
 			}
 		default: // the human settled it with aw lesson meanwhile
