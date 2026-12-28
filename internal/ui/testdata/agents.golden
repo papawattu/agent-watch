@@ -4,7 +4,7 @@
  Unread:  1   watcher: ok     <m>     Mail    <space>  Mark     <d> Describe               test     
 ┌───────────────────────────────────────── Agents(all)[3] ─────────────────────────────────────────┐
 │ NAME       PERSONA   STATE      STATUS  TASK  RUNTIME                 MODEL       UNREAD  ACTIVE │
-│ builder-1  builder   running    busy    T-1   claude-code             sonnet-5-5  0       2s     │
+│>builder-1  builder   running    busy    T-1   claude-code             sonnet-5-5  0       2s     │
 │ builder-2  builder   exited(1)  -       -     claude-code (fallback)  sonnet-5-5  1       5m     │
 │ reviewer   reviewer  running    idle    -     pi                      opus-5-5    0       4m     │
 │                                                                                                  │

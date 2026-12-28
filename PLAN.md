@@ -378,7 +378,7 @@ Compose opens as a modal form (Kind and Task fields included) (To with autocompl
 
 ### 7.4 Skins and config
 
-`~/.config/aw/skin.yaml` (or `.aw/skin.yaml`) with colour keys named like k9s's (`body`, `frame.title`, `frame.crumbs`, `views.table.header`, `status.busy` …). A dark default skin is built in. `aw.toml` `[ui]` sets `refresh_ms`, `default_view`, `favorites`, `headless` (hide the header), `logoless` and `crumbsless`, as k9s does.
+`~/.config/aw/skin.yaml` (or `.aw/skin.yaml`) with colour keys named like k9s's (`body`, `frame.title`, `frame.crumbs`, `views.table.header`, `status.busy` …). A dark default skin is built in; `extends: high-contrast` starts from the other built-in theme instead, and the file's own keys win over it (D221). `aw.toml` `[ui]` sets `refresh_ms`, `default_view`, `favorites`, `headless` (hide the header), `logoless` and `crumbsless`, as k9s does.
 
 ### 7.5 How it's built in Bubble Tea
 

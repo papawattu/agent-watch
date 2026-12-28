@@ -73,6 +73,7 @@ type tableView struct {
 	key    string // the selected row's key (D25)
 	offset int
 	page   int // rows the last render showed, for pgup/pgdown
+	line   int // the line of the last render the selected row is on, -1 if none (D221)
 	sortBy *sortKey
 	desc   bool
 	marked map[string]bool // row keys marked with space (D84)
@@ -357,6 +358,7 @@ func (a *App) askBulk(v *tableView, r row, verb, done string, f func(string) err
 
 // body renders the header and the visible rows into w×h cells.
 func (v *tableView) body(a *App, w, h int) []string {
+	v.line = -1
 	if h <= 0 {
 		return nil
 	}
@@ -456,6 +458,7 @@ func (v *tableView) body(a *App, w, h int) []string {
 		st := styles[r.style].Bold(r.bold)
 		if i == v.cursor {
 			st = st.Reverse(true)
+			v.line = len(top) + len(out)
 		}
 		out = append(out, st.Render(line(r.cells)))
 	}

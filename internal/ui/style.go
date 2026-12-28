@@ -37,6 +37,21 @@ var (
 	attnStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("#000000")).Background(lipgloss.Color("#ffff00")).Bold(true)
 )
 
+// ramp is the meter colour for an intensity of 0..n-1: 0 is meter.low, n-1 is meter.burn, and the
+// levels between are spread evenly over all four. A level outside the range counts as the nearest
+// one in it. It only looks a style up, so it can be called per cell (D221).
+func ramp(level, n int) lipgloss.Style {
+	top := n - 1
+	if top <= 0 {
+		return styles[meterKeys[0]]
+	}
+	level = min(max(level, 0), top)
+	last := len(meterKeys) - 1
+	return styles[meterKeys[(2*level*last+top)/(2*top)]] // rounded to the nearest
+}
+
+var meterKeys = [...]string{"meter.low", "meter.mid", "meter.high", "meter.burn"}
+
 // agentStyle names the style of an agent row (V2): the session state wins over the hook status.
 func agentStyle(r AgentRow) (style string, bold bool) {
 	bold = r.Unread > 0
