@@ -268,6 +268,9 @@ func printReport(w io.Writer, r watch.Report) {
 	if len(r.Free) > 0 { // D235
 		fmt.Fprintf(w, "free: %s (told whoever assigns tasks)\n", strings.Join(r.Free, ", "))
 	}
+	if len(r.WaitOver) > 0 { // D238
+		fmt.Fprintf(w, "no longer waiting: %s (told whoever assigns tasks)\n", strings.Join(r.WaitOver, ", "))
+	}
 	for _, t := range r.Stale {
 		fmt.Fprintf(w, "stale task %s reported\n", t)
 	}

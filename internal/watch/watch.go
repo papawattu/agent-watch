@@ -6,6 +6,7 @@ package watch
 import (
 	"agent-watch/internal/coxswain"
 	"agent-watch/internal/decisions"
+	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -267,6 +268,7 @@ type Report struct {
 	Alerted         map[string]string   // agent -> stalled | waiting, mailed this pass
 	Stale           []string            // tasks reported stale this pass
 	Free            []string            // builders the managers were told are free this pass (D235)
+	WaitOver        []string            // tasks the managers were told need wait no longer this pass (D238)
 	Budget          string              // the day's budget mail, when sent this pass (D77)
 	Burning         []string            // agents reported burning this pass
 	Handoff         map[string]string   // agent -> "asked N%" | "restarted" | "late" this pass (D131)
@@ -367,6 +369,8 @@ type state struct {
 	Slots   map[string]int `json:"slots,omitempty"`
 	NewHeld bool           `json:"new_held,omitempty"`
 	NewFrom time.Time      `json:"new_from,omitzero"`
+	// WaitOver is, by task, the wait on other tasks that the managers were told is over (D238).
+	WaitOver map[string]string `json:"wait_over,omitempty"`
 }
 
 func or(d, def time.Duration) time.Duration {
@@ -1602,6 +1606,17 @@ func (w *Watcher) staleTasks(st *state, tasks []*task.Task, now time.Time, r *Re
 			continue
 		}
 		movers := w.movers(t)
+		if w.noReviewer(t) { // D238
+			if _, err := w.Store.Send(&mail.Message{From: mail.Watcher, To: w.managers(), Kind: "status", Task: t.ID, Topic: taskTopic(t.ID),
+				Subject: fmt.Sprintf("%s has been %s for %s with no reviewer", t.ID, t.State, ago(now.Sub(t.Updated))),
+				Body: fmt.Sprintf("%s (%s) is in review, and nobody is its reviewer.\nGive it one: aw task assign %s %s --reviewer <reviewer>\n",
+					t.ID, oneLine(t.Title, maxSubject), t.ID, cmp.Or(t.Owner, "<owner>"))}); err != nil {
+				return err
+			}
+			st.Stale[t.ID] = key
+			r.Stale = append(r.Stale, t.ID)
+			continue
+		}
 		if len(movers) == 0 {
 			if !w.Summary && t.Waiting() == "" {
 				st.Stale[t.ID], stuck = key, true

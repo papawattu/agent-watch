@@ -95,7 +95,7 @@ func TestFreeBuilderSignal(t *testing.T) {
 	mine.State = task.Approved
 	r := fx.tick()
 	m := one(t, "signal", fx.inbox("orchestrator"))
-	if m.Subject != "builder-1 is free: 1 new task to assign" || m.From != mail.Watcher || len(r.Free) != 1 {
+	if m.Subject != "builder-1 is free: T-4 can go on, 1 new task to assign" || m.From != mail.Watcher || len(r.Free) != 1 {
 		t.Fatalf("%q, report %v", m.Subject, r.Free)
 	}
 	for _, want := range []string{"T-3 (urgent) Title of T-3", "T-4 Title of T-4: waits for T-1 approved, then builder-1 (T-1 is approved)", "aw task assign T-n builder-1"} {
@@ -119,7 +119,7 @@ func TestFreeBuilderSignal(t *testing.T) {
 	// Only a task that waits for another: told too, as that may be what just finished.
 	fx = freeFixture(t)
 	mine = fx.task("T-1", task.InReview, "builder-1", 0)
-	fx.setTasks(mine, fx.task("T-2", task.InProgress, "builder-2", 0), waitsFor(fx.task("T-4", task.New, "", 0), "T-1"))
+	fx.setTasks(mine, fx.task("T-2", task.InProgress, "builder-2", 0), waitsFor(fx.task("T-4", task.New, "", 0), "T-1 merged"))
 	fx.tick()
 	mine.State = task.Approved
 	fx.tick()
@@ -303,5 +303,185 @@ func TestNobodysMove(t *testing.T) {
 	}
 	if m := one(t, "summary", fx.inbox(mail.Human)); !strings.Contains(m.Body, "\nNobody on the team can move (15): T-1 in-qa (2h00m), ") && !strings.HasPrefix(m.Body, "Nobody on the team can move (15): T-1 in-qa (2h00m), ") {
 		t.Fatalf("summary:\n%s", m.Body)
+	}
+}
+
+// D238: the managers are told once when what a task waits for is there, with the builders free all
+// along: every T-n in the wait approved or further, or merged or further when the text says merged.
+func TestWaitOver(t *testing.T) {
+	const one, two = "T-1 approved (same files), then a free builder", "T-1, T-2 and T-1 approved"
+	for _, tc := range []struct {
+		wait, s1, s2 string // the wait, and the states of T-1 and T-2 ("" = no such task)
+		over         bool
+		says         string
+	}{
+		{one, task.InReview, task.New, false, ""},
+		{one, task.ChangesRequested, task.New, false, ""},
+		{one, task.Blocked, task.New, false, ""},
+		{one, task.Approved, task.New, true, "(T-1 is approved)"},
+		{one, task.InQA, task.New, true, "(T-1 is in-qa)"},
+		{one, task.QAPassed, task.New, true, ""},
+		{one, task.QAFailed, task.New, true, "(T-1 is qa-failed)"},
+		{one, task.Accepted, task.New, true, ""},
+		{one, task.Closed, task.New, true, "(T-1 is closed)"},
+		{one, task.Rejected, task.New, true, "(T-1 is rejected)"},
+		{one, "", task.New, true, "(T-1 doesn't exist)"},
+		{two, task.Approved, task.InReview, false, ""},
+		{two, task.InReview, task.Approved, false, ""},
+		{two, task.Approved, task.Accepted, true, "(T-1 is approved, T-2 is accepted)"},
+		{two, task.InReview, "", false, ""},
+		{two, "", task.Approved, true, "(T-1 doesn't exist, T-2 is approved)"},
+		{"T-1 Merged", task.Approved, task.New, false, ""},
+		{"T-1 Merged", task.InQA, task.New, true, "(T-1 is in-qa)"},
+		{"T-1 and T-2 merged", task.InQA, task.Approved, false, ""},
+		{"T-1 and T-2 merged", task.InQA, task.Accepted, true, ""},
+		{"T-1 merged", task.Closed, task.New, true, ""},
+		{"a free builder", task.Accepted, task.New, false, ""},
+		{"the next release", task.Accepted, task.New, false, ""},
+		{"T-9 is hard", task.Accepted, task.New, false, ""}, // only itself
+		{"T-9 comes after T-1", task.Approved, task.New, true, "(T-1 is approved)"},
+		{"the human, about T-1", task.Accepted, task.New, false, ""},
+	} {
+		for _, state := range []string{task.New, task.Blocked} {
+			name := fmt.Sprintf("%s: %q with T-1 %s, T-2 %s", state, tc.wait, tc.s1, tc.s2)
+			fx := freeFixture(t)
+			ts := []*task.Task{waitsFor(fx.task("T-9", state, "", 0), tc.wait)}
+			// Not new, not anybody's: nothing else to tell about these two.
+			if tc.s1 != "" {
+				ts = append(ts, fx.task("T-1", tc.s1, "gone", 0))
+			}
+			if tc.s2 != "" {
+				ts = append(ts, fx.task("T-2", tc.s2, "gone", 0))
+			}
+			fx.setTasks(ts...)
+			r := fx.tick()
+			fx.clk.Add(time.Second)
+			fx.w = fx.restarted()
+			again := fx.tick()
+			ms := about(fx.inbox("orchestrator"), "T-9 can go on")
+			if !tc.over {
+				if len(ms)+len(r.WaitOver) != 0 {
+					t.Errorf("%s: told", name)
+				}
+				continue
+			}
+			if len(ms) != 1 || len(r.WaitOver) != 1 || len(again.WaitOver) != 0 {
+				t.Errorf("%s: %d mails, %v, then %v", name, len(ms), r.WaitOver, again.WaitOver)
+				continue
+			}
+			if !strings.Contains(ms[0].Body, tc.says) || strings.Contains(ms[0].Body, "(blocked)") != (state == task.Blocked) || ms[0].Priority != "urgent" {
+				t.Errorf("%s:\n%s", name, ms[0].Body)
+			}
+		}
+	}
+}
+
+// D238: several in one pass are one mail; a later one replaces it unread, and still has the first.
+// The same wait isn't told twice, not when T-n goes back and gets there again either; a new wait is.
+func TestWaitOverRolling(t *testing.T) {
+	fx := freeFixture(t)
+	fx.status("orchestrator", "busy")
+	busy1, busy2 := fx.task("T-7", task.InProgress, "builder-1", 0), fx.task("T-8", task.InProgress, "builder-2", 0)
+	a, b := fx.task("T-1", task.InReview, "gone", 0), fx.task("T-2", task.InReview, "gone", 0)
+	w3, w4, w5 := waitsFor(fx.task("T-3", task.New, "", 0), "T-1"), waitsFor(fx.task("T-4", task.Blocked, "", 0), "T-1"), waitsFor(fx.task("T-5", task.New, "", 0), "T-2")
+	fx.setTasks(busy1, busy2, a, b, w3, w4, w5, fx.task("T-6", task.New, "", 0))
+	fx.tick()
+	if n := len(fx.inbox("orchestrator")); n != 0 {
+		t.Fatalf("%d mails before", n)
+	}
+	a.State = task.Approved
+	r := fx.tick()
+	m := one(t, "both", fx.inbox("orchestrator"))
+	if m.Subject != "2 waiting tasks can go on" || strings.Join(r.WaitOver, " ") != "T-3 T-4" || len(r.Free) != 0 ||
+		strings.Contains(m.Body, "T-5") || strings.Contains(m.Body, "T-6") {
+		t.Fatalf("%q %v\n%s", m.Subject, r.WaitOver, m.Body)
+	}
+	fx.clk.Add(time.Second)
+	b.State = task.Approved
+	fx.tick()
+	if m = one(t, "all three", fx.inbox("orchestrator")); m.Subject != "3 waiting tasks can go on" || !strings.Contains(m.Body, "T-3") {
+		t.Fatalf("%q\n%s", m.Subject, m.Body)
+	}
+	// A builder that frees up later: what can go on and has no owner yet is named again.
+	fx.clk.Add(time.Second)
+	busy1.State = task.Approved
+	fx.tick()
+	if m = one(t, "and a builder", fx.inbox("orchestrator")); m.Subject != "builder-1 is free: 3 waiting tasks can go on, 1 new task to assign" {
+		t.Fatalf("%q", m.Subject)
+	}
+	if _, err := fx.store.Read("orchestrator", m.ID); err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range []string{task.ChangesRequested, task.Approved} {
+		fx.clk.Add(time.Second)
+		b.State = s
+		if r = fx.tick(); len(r.WaitOver) != 0 {
+			t.Fatalf("told again after T-2 went back: %v", r.WaitOver)
+		}
+	}
+	fx.clk.Add(time.Second)
+	w5.History = append(w5.History, task.Event{At: fx.clk.Now(), From: task.New, To: task.New, Note: "waiting: T-1 merged"})
+	if r = fx.tick(); len(r.WaitOver) != 0 {
+		t.Fatalf("a new wait that isn't over: %v", r.WaitOver)
+	}
+	a.State = task.InQA
+	if r = fx.tick(); len(r.WaitOver) == 0 || len(fx.inbox("orchestrator")) != 2 {
+		t.Fatalf("a new wait that is over: %v", r.WaitOver)
+	}
+}
+
+// D238: a task that could go on before any builder was free is told of again when one is.
+func TestWaitOverThenFree(t *testing.T) {
+	fx := freeFixture(t)
+	busy := fx.task("T-7", task.InProgress, "builder-1", 0)
+	fx.setTasks(busy, fx.task("T-8", task.InProgress, "builder-2", 0), fx.task("T-1", task.Approved, "gone", 0), waitsFor(fx.task("T-3", task.New, "", 0), "T-1"))
+	fx.tick()
+	if m := one(t, "no builder free", fx.inbox("orchestrator")); m.Subject != "T-3 can go on" {
+		t.Fatalf("%q", m.Subject)
+	}
+	fx.clk.Add(time.Second)
+	busy.State = task.Approved
+	fx.tick()
+	if m := one(t, "a builder free", fx.inbox("orchestrator")); m.Subject != "builder-1 is free: T-3 can go on" {
+		t.Fatalf("%q", m.Subject)
+	}
+}
+
+// D238: a task in review with no reviewer is nobody's move, but a manager can give it one, so they
+// are told after task_stale, once; the human only when there is no manager.
+func TestReviewWithoutReviewer(t *testing.T) {
+	for _, summary := range []bool{false, true} {
+		fx := freeFixture(t)
+		fx.w.Summary = summary
+		x := fx.task("T-1", task.InReview, "builder-1", 59*time.Minute)
+		x.Reviewer = ""
+		fx.setTasks(x, fx.task("T-2", task.InProgress, "builder-2", 0))
+		if fx.tick(); len(fx.inbox("orchestrator")) != 0 {
+			t.Fatal("told before task_stale")
+		}
+		fx.clk.Add(time.Minute)
+		for range 2 {
+			fx.tick()
+			fx.w = fx.restarted()
+		}
+		m := one(t, "to the manager", fx.inbox("orchestrator"))
+		if m.Subject != "T-1 has been in-review for 1h00m with no reviewer" || m.Task != "T-1" || !strings.Contains(m.Body, "aw task assign T-1 builder-1 --reviewer") {
+			t.Fatalf("%q\n%s", m.Subject, m.Body)
+		}
+		if n := len(fx.inbox(mail.Human)); n != 0 {
+			t.Fatalf("summary %v: %d to the human", summary, n)
+		}
+		if l := fx.w.nobodys(fx.tasks, fx.clk.Now()); len(l) != 0 {
+			t.Fatalf("in the summary's line too: %v", l)
+		}
+	}
+	fx := setup(t, "[team]\nbuilder = 1\n")
+	fx.w.TaskStale = 0
+	x := fx.task("T-1", task.InReview, "builder", time.Hour)
+	x.Reviewer = ""
+	fx.setTasks(x)
+	fx.tick()
+	if m := one(t, "with no manager", fx.inbox(mail.Human)); !strings.Contains(m.Subject, "nobody on the team can move") {
+		t.Fatalf("%q", m.Subject)
 	}
 }
