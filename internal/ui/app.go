@@ -1080,6 +1080,10 @@ func (a *App) box() []string {
 	top := frameStyle.Render("┌"+strings.Repeat("─", lft)) + titleStyle.Render(title) + frameStyle.Render(strings.Repeat("─", rgt)+"┐")
 	out := []string{clip(top, a.w)}
 	body := a.top().body(a, cw, inner)
+	pointed, row := -1, "" // the selected row, when no colours show it (D221)
+	if t, ok := a.top().(*tableView); ok && t.line >= 0 && !hasColours() {
+		pointed, row = t.line, body[t.line]
+	}
 	if a.mode == confirming {
 		body = a.dialog(body, cw, inner)
 	}
@@ -1095,7 +1099,11 @@ func (a *App) box() []string {
 		if i < len(body) {
 			l = body[i]
 		}
-		out = append(out, clip(side+" "+fit(l, cw)+" "+side, a.w))
+		margin := " "
+		if i == pointed && l == row { // not when a box covers it
+			margin = ">"
+		}
+		out = append(out, clip(side+margin+fit(l, cw)+" "+side, a.w))
 	}
 	out = append(out, clip(frameStyle.Render("└"+strings.Repeat("─", max(a.w-2, 0))+"┘"), a.w))
 	return out

@@ -19,7 +19,10 @@ aw tui                # k9s-style UI: :agents :tasks :mail :inbox :threads :log 
                       #   :plans :backlog :usage (":" lists them all; arrows, tab, enter); space marks agents for bulk r/ctrl-d/m
                       #   :projects lists every aw project on this machine; enter switches the TUI to one
                       #   0-9 scope :mail/:agents/:tasks (1 human, 2-9 [ui] favorites); e edits
-                      #   skin: .aw/skin.yaml or ~/.config/aw/skin.yaml (status.busy: "#00ff00", ...)
+                      #   skin: .aw/skin.yaml or ~/.config/aw/skin.yaml (status.busy: "#00ff00", ...);
+                      #   extends: dark (the default) or high-contrast starts from that theme, the file's own keys win;
+                      #   meters and timelines: meter.low/.mid/.high/.burn, timeline.new/.assigned/.progress/.review/
+                      #   .failed/.done/.waiting, slice.done/.pending/.active, loop.build/.verify/.deliver
                       #   colours: [ui] color_profile = auto (from NO_COLOR, COLORTERM and TERM), truecolor,
                       #   256, 16 or ascii; try truecolor if ssh drops COLORTERM and the colours look coarse
 aw loop list          # coxswain Loops ([coxswain] context/namespaces in aw.toml); show/history/plan/diff/logs <loop>

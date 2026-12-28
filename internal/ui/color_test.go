@@ -86,7 +86,8 @@ func TestDefaultsDowngrade(t *testing.T) {
 // P4 (D220): each profile draws the same screen, with no more colours than it has.
 func TestProfilesDrawTheSameScreen(t *testing.T) {
 	h := newWith(t, fixture(), 120, 30)
-	plain := h.view()
+	ascii := h.view()
+	plain := strings.Replace(ascii, "│>", "│ ", 1) // ascii marks the selected row with a > (D221)
 	for _, c := range []struct {
 		p         termenv.Profile
 		rgb, c256 bool
@@ -101,7 +102,7 @@ func TestProfilesDrawTheSameScreen(t *testing.T) {
 			t.Errorf("%s: wrong kind of colours: %q", c.p.Name(), v)
 		}
 	}
-	if h.view() != plain || strings.Contains(plain, "\x1b[") {
+	if h.view() != ascii || strings.Contains(ascii, "\x1b[") {
 		t.Error("SetColorProfile's restore, or ascii with colours")
 	}
 	// Skins from before D220 work as they did, in both forms.

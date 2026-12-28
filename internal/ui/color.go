@@ -38,6 +38,9 @@ func SetColorProfile(p termenv.Profile) func() {
 	return func() { lipgloss.SetColorProfile(last) }
 }
 
+// hasColours says whether styles show at all: in ascii termenv drops them, bold and reverse too.
+func hasColours() bool { return lipgloss.ColorProfile() != termenv.Ascii }
+
 // environ is a getenv function as a termenv.Environ.
 type environ func(string) string
 
