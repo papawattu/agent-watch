@@ -4332,7 +4332,7 @@ The gap: when a remote task's Loop fails, D118 blocks the task. When the human u
 - **Why.** The human found the timeline of Cycles 127 and 128 too complex: its marks and shades had to be learned, and it didn't say who has the next move. They chose this list on 2026-12-28; it overrules Q4 to Q7 and §2 of the spec, which now describes the list.
 - **D237.**
   - **A line per open task:** icon, ID, title, a word for the state, who has the next move, the time in this state. The states, their groups and their words are in one place, `groupOf` in internal/ui/tasklist.go. The word is always there, so neither the icon nor the colour has to be known.
-  - **Who** is the watcher's `movers`, worked out from the snapshot's personas, and the human where nobody on the team has the capability. In this team that is `merge` and `qa`.
+  - **Who** is the watcher's `movers`, worked out from the snapshot's personas, and the human where nobody on the team has the capability. In this team that is `merge`, `qa` and `accept`.
   - **A task that waits for something is under waiting,** whatever its state, and says for what. But what is stuck stays stuck, and what is in QA is only counted.
   - **Rejected isn't stuck,** although the task said so: it is a finished state, nobody can move it on, and it would stay on the list for ever.
   - **The table comes first.** The list has the lines the table leaves but one, which a filter or a prompt is typed on, so nothing moves then. The strip took at least 3 lines, whatever the table needed. It shows on narrow terminals too; the strip needed 90 columns.
