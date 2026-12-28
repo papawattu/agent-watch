@@ -183,6 +183,61 @@ func MovesTask(kind string) bool {
 	return ok || kind == "task"
 }
 
+// Movers are the agents whose move the task is in its state (D51), by who holds each capability;
+// nil when nobody's: it is finished, or has no owner or reviewer to act. The watcher reminds them,
+// and Hears mails them.
+func (t *Task) Movers(holders func(capability string) []string) []string {
+	one := func(name string) []string {
+		if name == "" {
+			return nil
+		}
+		return []string{name}
+	}
+	switch t.State {
+	case Assigned, InProgress, ChangesRequested:
+		return one(t.Owner)
+	case InReview:
+		return one(t.Reviewer)
+	case Approved:
+		return holders("merge")
+	case InQA:
+		return holders("qa")
+	case QAPassed:
+		return holders("accept")
+	case New, Blocked, QAFailed:
+		return holders("task.manage")
+	}
+	return nil
+}
+
+// Routed reports whether aw, not the sender, decides who gets mail of kind about a task (D232):
+// every kind that moves one, but review-request, whose sender picks the reviewer.
+func Routed(kind string) bool {
+	_, ok := moves[kind]
+	return ok && kind != "review-request"
+}
+
+// Hears is who gets mail of a Routed kind that by sends about t (D232): whoever has to act once it
+// has moved t. That is the human when nobody on the team can, and never by itself. Nobody hears of
+// accepted, which ends the task. rejected ends it too, but the managers decide what comes next.
+func (t *Task) Hears(by, kind string, holders func(capability string) []string) []string {
+	after := *t
+	after.State = moves[kind].to
+	var who []string
+	switch after.State {
+	case Accepted:
+		return nil
+	case Rejected:
+		who = holders("task.manage")
+	default:
+		who = after.Movers(holders)
+	}
+	if len(who) == 0 {
+		who = []string{Human}
+	}
+	return slices.DeleteFunc(slices.Clone(who), func(n string) bool { return n == by })
+}
+
 // Next returns the state a message of kind moves a task in state to.
 // moves is false for kinds that don't change state. A refused move returns an error saying why.
 func Next(state, kind string) (to string, moved bool, err error) {

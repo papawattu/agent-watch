@@ -194,11 +194,12 @@ Where a runtime can't enforce `writes`, the watcher checks it after the fact: fo
 - `workspace = "worktree"`: the watcher runs `git worktree add .aw/worktrees/<agent> -b aw/<agent>/base`. Builders create a branch per task in it. This lets builders work in parallel without conflicts.
 - `aw task start T-n` puts the owner's worktree on `aw/<agent>/T-n` (created from the integration branch). If git refuses, for example because of uncommitted changes, the task doesn't start.
 - The reviewer gets its own worktree and runs `aw review checkout <task>`, which checks the task's branch out **detached** (a branch can only be checked out in one worktree, and the builder's has it).
-- devops runs `aw merge T-n` in the main checkout. It requires an approved task, the integration branch, and no changes to tracked files. It runs `git merge --no-ff`. A conflict is aborted (main untouched) and sent back to the builder as `changes-requested`; a clean merge mails `merged` to the orchestrator and qa, cc the builder.
+- devops runs `aw merge T-n` in the main checkout. It requires an approved task, the integration branch, and no changes to tracked files. It runs `git merge --no-ff`. A conflict is aborted (main untouched) and sent back to the builder as `changes-requested`; a clean merge mails `merged` to qa (D232).
 - **Writes check** (`aw check`, and the watcher on every pass): for worktree agents, uncommitted and untracked files, plus commits since the integration branch unless HEAD is detached or another agent's `aw/` branch, are matched against the persona's `writes` globs. Each violating file is mailed to the orchestrator once.
 - qa gets its own worktree. The watcher fast-forwards it to the integration branch after each merge, so qa always tests what was actually merged.
 - devops works in the main checkout and is the only persona with the `merge` capability.
 - **Who may send which kind** is checked when the mail is sent, using capabilities: `review-request` only from the task's owner; `approved`/`changes-requested` need `review` (and must come from the task's reviewer, if one is set); `merged` needs `merge` (as does `changes-requested` on an approved task, which is how a merge conflict is sent back); `qa-passed`/`qa-failed` need `qa`; `accepted`/`rejected` need `accept`. The human may send anything.
+- **Who gets it** (D232): mail that moves a task goes to whoever acts next, whomever the sender names: `approved` to `merge`, `merged` to `qa`, `qa-passed` to `accept`, `changes-requested` to the owner, `qa-failed`, `rejected` and `blocked` to `task.manage`, `accepted` to nobody. With no holder it goes to the human, and never back to its sender. Only `review-request` goes where it is addressed. Copies to the human and the human's own mail are kept. The manager follows the rest with `aw task list --changed`.
 - Each agent has a persistent notes file `.aw/notes/<agent>.md`. Its persona tells it to keep the file up to date, so the agent can pick up where it left off after a restart.
 
 ### 5.6 Supervision (the watcher)
@@ -231,7 +232,7 @@ human ──request──▶ product-owner ──spec──▶ orchestrator ─�
                                                                           ▼
                     bug task (to orchestrator) ◀──qa-failed──  qa (e2e + acceptance)
                                                                           │ qa-passed
-                     human ◀──accepted── product-owner ◀──done── orchestrator ◀┘
+                                                accepted ◀── product-owner ◀┘
 ```
 
 Task states: `new → assigned → in-progress → in-review ⇄ changes-requested → approved → in-qa (on merged) → qa-passed → accepted` (+ `qa-failed`, `blocked`, `rejected`, `closed`). `accepted`, `rejected` and `closed` are final. `blocked` remembers where it came from, and `unblock` returns the task there. When a task fails QA it stays open, linked to the bug tasks qa files (`parent`/`bugs`), and goes back to `in-qa` once every bug is merged, closed or rejected. The full transition table is in `docs/tdd/LOG.md` (cycle 7).

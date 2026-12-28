@@ -25,6 +25,10 @@ type Message struct {
 	Kind       string // e.g. task, review-request, approved (see PLAN §5.7)
 	Task       string // e.g. T-7
 	Body       string
+
+	// Dropped are the recipients the sender named that Store.Route left out (D232). Only Send's
+	// result has it: it isn't written to the message.
+	Dropped []string
 }
 
 const idDomain = "@aw"

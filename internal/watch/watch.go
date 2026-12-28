@@ -1340,27 +1340,7 @@ func (w *Watcher) movers(t *task.Task) []string {
 	if t.Waiting() != "" { // D171: it waits for something outside the team
 		return nil
 	}
-	switch t.State {
-	case task.Assigned, task.InProgress, task.ChangesRequested:
-		if t.Owner != "" {
-			return []string{t.Owner}
-		}
-		return nil
-	case task.InReview:
-		if t.Reviewer != "" {
-			return []string{t.Reviewer}
-		}
-		return nil
-	case task.Approved:
-		return w.holders("merge")
-	case task.InQA:
-		return w.holders("qa")
-	case task.QAPassed:
-		return w.holders("accept")
-	case task.New, task.Blocked, task.QAFailed:
-		return w.holders("task.manage")
-	}
-	return nil
+	return t.Movers(w.holders)
 }
 
 func (w *Watcher) holders(capability string) []string {

@@ -16,12 +16,12 @@ One line each. `aw <command> --help` has the flags and the detail; most lists ta
 
 ## Mail
 - `aw mail inbox [--unread]`, `aw mail read <id|latest>`, `aw mail thread <id>`.
-- `aw mail send <to> -s "…" --kind <kind> [--task T-n] [--cc a,b] -m "…"`: the body comes from stdin without `-m`.
+- `aw mail send [<to>] -s "…" --kind <kind> [--task T-n] [--cc a,b] -m "…"`: the body comes from stdin without `-m`. A kind that moves a task needs no `<to>`: it goes to whoever acts next.
 - `aw mail reply <id|latest> --kind <kind> -m "…"`.
 - `aw mail purge [--dry-run]`: mark stale unread mail read. Nothing is deleted.
 
 ## Tasks
-- `aw task list [--state s] [--owner a]`, `aw task mine`, `aw task show T-n`.
+- `aw task list [--state s] [--owner a] [--changed]`, `aw task mine`, `aw task show T-n`.
 - `aw task start T-n`: begin your assigned task, on its branch.
 - `aw task new -s "…" -m "…"`, `aw task assign T-n <agent> [--reviewer r]`, `aw task amend T-n -m "…"` [task.manage].
 - `aw task block T-n -m "why"`, `aw task unblock T-n`, `aw task close T-n -m "why"` [task.manage].

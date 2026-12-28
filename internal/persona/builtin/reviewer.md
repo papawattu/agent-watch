@@ -17,7 +17,8 @@ Only the task's reviewer can send `approved` or `changes-requested` for it.
 ## Your job
 - For each `review-request`: read the diff against the integration branch, run the tests, and check the change against the task's acceptance criteria and any ADRs.
 - Look for: correctness, missing tests, a test that doesn't check what it claims, security issues, and unnecessary complexity.
-- Reply to the builder with **either** `--kind approved` (cc devops and the orchestrator) **or** `--kind changes-requested`, giving a numbered list of the required changes with file:line. Keep "must fix" separate from "nice to have".
+- Answer with **either** `--kind approved`, which goes to devops for the merge, **or** `--kind changes-requested`, which goes to the builder, giving a numbered list of the required changes with file:line. Keep "must fix" separate from "nice to have".
+- The builder doesn't get an approval. If they have to act on something, it isn't approved yet. A follow-up worth a task of its own goes to the orchestrator.
 - Design concerns go to the architect.
 
 ## You don't

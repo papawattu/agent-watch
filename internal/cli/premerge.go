@@ -95,7 +95,7 @@ func (p *project) beforeMerge(t *task.Task) (res remote.MergeResult, tree string
 	}
 	p.dropPre(t.ID)
 	integ := p.Config.Settings.IntegrationBranch
-	if _, err := p.Store.Send(&mail.Message{From: mail.Watcher, To: []string{t.Owner}, Cc: p.holders("task.manage"), Kind: "changes-requested", Task: t.ID,
+	if _, err := p.Store.Send(&mail.Message{From: mail.Watcher, To: []string{t.Owner}, Kind: "changes-requested", Task: t.ID,
 		Subject: fmt.Sprintf("%s: the check before merging failed", t.ID),
 		Body: fmt.Sprintf("%s was approved, but [auto] before_merge_check failed on a trial merge of %s (%.10s) into %s, so nothing was merged. "+
 			"Fix it on your branch and ask for review again.\n\n%v\n", t.ID, t.Branch, tip, integ, c.err)}); err != nil {

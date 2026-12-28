@@ -171,6 +171,7 @@ func (d Deps) loadHome(home string) (*project, error) {
 		stateDir: d.stateDir(),
 		Personas: ps,
 	}
+	store.Route = p.route // D232
 	// D137: harness switches to and from coxswain are part of the config every command reads. An
 	// unreadable override is reported where it's used (aw harness, starting the agent).
 	_ = p.Manager.ApplyOverrides()

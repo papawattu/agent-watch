@@ -24,6 +24,8 @@ var ErrNotFound = errors.New("message not found")
 // ErrRateLimited is returned when a sender exceeds RateLimit messages per minute.
 var ErrRateLimited = errors.New("rate limited")
 
+var errNoRecipients = errors.New("no recipients")
+
 // Watcher is the mailbox the watcher sends alerts from.
 const Watcher = "watcher"
 
@@ -37,6 +39,10 @@ type Store struct {
 	Directory Directory
 	// Policy, if set, says whether recipient `to` accepts mail from `from` (nil error = yes).
 	Policy func(from, to string) error
+	// Route, if set, decides who gets mail that moves a task (D232). With routed true, m.To and
+	// m.Cc are its answer, which may be nobody, and Policy isn't asked: allow_from is about whom a
+	// sender may pick. It gets the resolved recipients; a message may come to it with none.
+	Route func(m *Message) (routed bool, err error)
 	// RateLimit is the most messages one sender may send per minute (0 = unlimited; human exempt).
 	RateLimit int
 	// Guard, if set, is called with the final message (ID and Date assigned) and must call
@@ -105,21 +111,35 @@ func (s *Store) send(in *Message, isReply bool) (*Message, error) {
 	}
 	m := *in
 	var err error
-	if m.To, err = s.Directory.Resolve(m.From, m.To); err != nil {
-		return nil, err
+	unaddressed := len(m.To) == 0 && len(m.Cc) == 0
+	if !unaddressed {
+		if m.To, err = s.Directory.Resolve(m.From, m.To); err != nil {
+			return nil, err
+		}
 	}
 	if len(m.Cc) > 0 {
 		if m.Cc, err = s.Directory.Resolve(m.From, m.Cc); err != nil {
 			return nil, err
 		}
 	}
-	if err := s.checkPolicy(&m, isReply, in.To); err != nil {
-		return nil, err
+	routed := false
+	if s.Route != nil {
+		if routed, err = s.Route(&m); err != nil {
+			return nil, err
+		}
+	}
+	if !routed {
+		if unaddressed {
+			return nil, errNoRecipients
+		}
+		if err := s.checkPolicy(&m, isReply, in.To); err != nil {
+			return nil, err
+		}
 	}
 	if err := s.checkRate(m.From); err != nil {
 		return nil, err
 	}
-	if s.MaxHops > 0 && m.Hops > s.MaxHops {
+	if s.MaxHops > 0 && m.Hops > s.MaxHops && len(m.To)+len(m.Cc) > 0 {
 		m.Body = fmt.Sprintf("[aw] rerouted to human: max hops (%d) exceeded. Original recipients: %s\n\n%s",
 			s.MaxHops, strings.Join(append(m.To, m.Cc...), ", "), m.Body)
 		m.To, m.Cc = []string{Human}, nil

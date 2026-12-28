@@ -390,9 +390,14 @@ func validState(s string) error {
 
 func taskListCmd(d Deps) *cobra.Command {
 	var state, owner string
-	var asJSON bool
+	var asJSON, changed bool
 	c := &cobra.Command{
 		Use: "list", Short: "List tasks", Args: cobra.NoArgs,
+		Long: `Lists the tasks on the board.
+
+--changed lists only those that others changed since you last ran it, with what happened to each,
+and remembers what it showed. Each agent and the human have their own memory. The first time it
+lists every open task.`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if state != "" {
 				if err := validState(state); err != nil {
@@ -413,9 +418,17 @@ func taskListCmd(d Deps) *cobra.Command {
 					out = append(out, t)
 				}
 			}
+			if changed {
+				me, err := d.me(p)
+				if err != nil {
+					return err
+				}
+				return printChanged(cmd.OutOrStdout(), p, me, out, asJSON)
+			}
 			return printTasks(cmd.OutOrStdout(), d, p, out, asJSON)
 		},
 	}
+	c.Flags().BoolVar(&changed, "changed", false, "only tasks others changed since you last asked, and what happened")
 	c.Flags().StringVar(&state, "state", "", "only tasks in this state")
 	c.Flags().StringVar(&owner, "owner", "", "only tasks owned by this agent")
 	c.Flags().BoolVar(&asJSON, "json", false, "JSON output")
