@@ -20,7 +20,7 @@ func hangingKubectl(t *testing.T) string {
 	return bin
 }
 
-// D213: a hung API server stalls Load for poll_timeout, not for ever, and says so.
+// D213: a hung API server is given up on after poll_timeout, and the Loops say so.
 func TestTUIBackendLoopsTimeout(t *testing.T) {
 	e := initialised(t)
 	cfg := filepath.Join(e.root, ".aw", "aw.toml")
@@ -33,25 +33,25 @@ func TestTUIBackendLoopsTimeout(t *testing.T) {
 		t.Fatal(err)
 	}
 	start := time.Now()
-	s, err := b.Load()
-	if took := time.Since(start); err != nil || took > 10*time.Second {
-		t.Fatalf("Load took %s: %v", took, err)
+	s := load(t, b)
+	if took := time.Since(start); took > 10*time.Second {
+		t.Fatalf("the list took %s", took)
 	}
-	if !strings.Contains(s.LoopsErr, "no answer in 200ms") {
-		t.Fatalf("LoopsErr: %q", s.LoopsErr)
+	if !strings.Contains(s.LoopsErr, "no answer in 200ms") || s.LoopsLoading {
+		t.Fatalf("LoopsErr: %q, loading %v", s.LoopsErr, s.LoopsLoading)
 	}
 }
 
 // D213: a list that times out keeps the last Loops, and the next one waits a whole poll from
-// when it gave up, so a cluster that's down doesn't keep Load busy back to back.
+// when it gave up, so a cluster that's down isn't asked back to back.
 func TestTUIBackendLoopsTimeoutFakeRunner(t *testing.T) {
 	e := coxEnv(t)
 	b, err := newTUIBackend(e.deps("", &bytes.Buffer{}, &bytes.Buffer{}, ""))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if s, err := b.Load(); err != nil || len(s.Loops) != 5 {
-		t.Fatalf("first load: %v", err)
+	if s := load(t, b); len(s.Loops) != 5 {
+		t.Fatalf("first load: %d loops", len(s.Loops))
 	}
 	e.clk = e.clk.Add(16 * time.Second)
 	n := len(e.ran)
@@ -61,11 +61,11 @@ func TestTUIBackendLoopsTimeoutFakeRunner(t *testing.T) {
 		e.clk = e.clk.Add(20 * time.Second) // longer than poll
 		return nil, errors.New("kubectl: no answer in 20s")
 	}
-	s, err := b.Load()
-	if err != nil || len(s.Loops) != 5 || !strings.Contains(s.LoopsErr, "no answer in 20s") {
-		t.Fatalf("timed out: %v, %d loops, %q", err, len(s.Loops), s.LoopsErr)
+	s := load(t, b)
+	if len(s.Loops) != 5 || !strings.Contains(s.LoopsErr, "no answer in 20s") {
+		t.Fatalf("timed out: %d loops, %q", len(s.Loops), s.LoopsErr)
 	}
-	if s, _ = b.Load(); len(e.ran) != n+1 || s.LoopsErr == "" {
+	if s = load(t, b); len(e.ran) != n+1 || s.LoopsErr == "" {
 		t.Fatalf("listed %d times right after a timeout, %q", len(e.ran)-n, s.LoopsErr)
 	}
 }

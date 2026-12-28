@@ -34,9 +34,14 @@ func (e *env) backend(as string) *tuiBackend {
 	return b
 }
 
+// load is a Load with the Loops of the list it started, if it did (D228).
 func load(t *testing.T, b *tuiBackend) ui.Snapshot {
 	t.Helper()
 	s, err := b.Load()
+	if err == nil && s.LoopsBusy {
+		b.AwaitLoops()
+		s, err = b.Load()
+	}
 	if err != nil {
 		t.Fatal(err)
 	}

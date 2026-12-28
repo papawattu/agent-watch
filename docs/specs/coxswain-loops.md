@@ -45,7 +45,7 @@ So a Loop isn't a tmux session, and aw must not pretend it is. No attach, no pro
 context    = "kind-coxswain-dev"   # kubeconfig context; required (no ambient default, so aw never reads the wrong cluster)
 namespaces = ["samples"]           # [] = all namespaces (needs cluster-wide list rights)
 selector   = ""                    # optional label selector, e.g. "team=aw"
-poll       = "15s"                 # how often the watcher and the TUI list Loops
+poll       = "15s"                 # how often the watcher and the TUI list Loops (the TUI in the background, D228)
 poll_timeout = "10s"               # how long one kubectl read may take before :loops says "loops unavailable" (D213)
 kubectl    = "kubectl"             # program names, resolved on PATH like the harness programs (D28)
 cox        = "kubectl-cox"
@@ -63,6 +63,7 @@ No `[coxswain]` section means the feature is off: no `:loops` view and no pollin
 ### A3. `:loops` in `aw tui`
 
 - **Columns:** NAME, NS, PHASE (with `←Implementing` for a pause, from `pausedFrom`), ITER, WAITING (`approval`, `blocked: <reason>` or empty), JUDGE, COST, PR, ACTIVE (`lastActivityTime`), AGE. Sort keys and the `/` filter as in the other views.
+- **No view waits for `kubectl`** (D228): the last Loops listed stay on screen while a new list runs, and before the first one the views say that the Loops are loading.
 - **Row colours** follow the agent view: running phases green, `AwaitingApproval` and `Paused` yellow, `Failed` red, `Succeeded` dim.
 - **Keys** (each runs `kubectl-cox --context C -n NS <cmd> <loop>` and shows its output in a text view with search and wrap):
 
