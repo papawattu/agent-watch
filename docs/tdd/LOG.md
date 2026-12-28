@@ -4305,15 +4305,13 @@ The gap: when a remote task's Loop fails, D118 blocks the task. When the human u
 - **Not measured** on coxswain: the load was 55 to 81 each time I looked. The under-1s targets of T-4 and T-5 are still open; a run with this change waits for a quiet machine. Seen live on agent-watch at load 70, with a kubectl slowed to 6.8s: agents after 2.1s with `Loops: loading…`, the Loops 0.6s after kubectl answered, and nothing changing on screen at the next poll. It has no Loops now, so rows of old Loops during a refresh weren't seen live.
 - **Left for later:** after an approve or a reject, `:loops` shows the old phase until the next poll, as before.
 
-## Cycle 131: the real version of aw, and make release (D230, T-22)
+## Cycle 131: the real version of aw (D230, T-22)
 
-- **Why.** The header said v0.1.0 whatever build was running, from a constant nobody changed. There were no tags, no releases and no `aw --version`.
+- **Why.** The header said v0.1.0 whatever build was running, from a constant nobody changed. There were no tags and no `aw --version`.
 - **D230.**
-  - **The git tag is the only source.** `make build` stamps `git describe --tags --match 'v[0-9]*' --always --dirty` and the full commit into internal/version. `aw --version` prints both, the header the version. `VERSION` belongs to `make release` alone: it doesn't change what a build says.
+  - **The git tag is the only source.** `make build` stamps `git describe --tags --match 'v[0-9]*' --always --dirty` and the full commit into internal/version. `aw --version` prints both, the header the version. A `VERSION` given to make doesn't change what a build says.
   - **Without a stamp** it is the commit from Go's build info, with `-dirty`, or `dev`. Go's own module version (v0.0.0-date-commit) isn't used: it looks like a release and isn't one. Go counts an untracked file as a change, `git describe` doesn't.
   - **In the header** the whole version shows where the last line has room beside the key hints. Else it is short: `v0.2.0+3*` is 3 commits after v0.2.0, with changes. No hint is dropped for it, so on one terminal a view with few hints can show it whole and another short. As before, it goes with the logo: not under 59 columns or with `logoless`.
-  - **`make release`** (scripts/release.sh) is the human's. It asks origin itself (`ls-remote`) for main and the tag, so an old tracking ref doesn't matter and a dry run fetches nothing. It also refuses when `gh` isn't signed in, before anything is tagged, and looks at the checkout again after the tests. The tag is made before the build, so the build says it, and is deleted again if anything fails before it is pushed. Once it is pushed a failure of `gh` prints the command to finish with, since a second run is refused.
-  - **vX.Y.Z only:** no `-rc.1`. It doesn't ask for a number above the last one.
-- **Tests:** TestOf, TestShort, TestHeaderVersion (widths 40 to 200, with colours and in ascii), TestVersion. TestBuildVersion, TestRelease, TestReleaseRefuses and TestReleaseGhFails run the real Makefile and script in throwaway repos, with a bare repo as origin and a stub `gh`; they aren't in `make test-short`.
-- **Mutants caught:** 18: each check of the release off, the tag left behind, a dry run that acts, tags that aren't versions, no `-dirty`, a version over a hint. One had survived: with a tag only at origin, git's refusal of the push has the same words as the check, so the test now asks for the check's own.
-- **Left for later:** the first tag and release, which are the human's. The attached binary is for the machine it was built on (linux-amd64 here) and linked to its libc; there are no builds for others.
+- **Tests:** TestOf, TestShort, TestHeaderVersion (widths 40 to 200, with colours and in ascii), TestVersion. TestBuildVersion runs the real Makefile in a throwaway repo; it isn't in `make test-short`.
+- **Mutants caught:** 8: tags that aren't versions, only annotated tags, no `-dirty` from git or from the build info, no commit, a version over a hint, never whole, cut instead of shortened.
+- **Left for later:** the release command and docs/RELEASING.md. The strategy came while this was being built, and is too much for one review with it.
