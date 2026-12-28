@@ -1,10 +1,25 @@
 # Spec: TUI progress views, timelines and full-RGB colours
 
-**Status:** proposed (for review, 2026-12-28). Not implemented. Author: pi (review request from the human).
+**Status:** decided (the human, 2026-12-28: Q1–Q10 ruled, see Decisions). Design only — not built. Author: pi (review request from the human).
 Builds on [token observability](token-observability.md) (turns, rates), the task history events, the plan
 scanner's slice/task links and the watcher's hook statuses. Everything here renders from data the TUI
 already loads, except where noted — the performance work in §0 is the prerequisite that makes the rest
 affordable.
+
+## Decisions (human, 2026-12-28)
+- **Q1:** the meter doubles as the burn alert — the ramp turns red at `burn_alert` and the bar clips
+  at full. **No pulse.** Display only: the watcher's mail escalation and the STATUS note are unchanged.
+- **Q2:** cap at 240 cells; keep the 24h window with adaptive buckets (1m for windows ≤ 4h, 6m for 24h).
+- **Q3:** the panel claims its columns first and the table re-renders narrower through the existing
+  `optional` drop machinery. Never an overlay. Below 120 columns `auto` falls back to the sparkline column.
+- **Q4:** task lanes on the strip; agent grouping is the `g` toggle in `:timeline`.
+- **Q5:** the strip is keyboard-only (`[`/`]` pan, `+`/`-` zoom, `enter` opens the task on the
+  aligned row); `:timeline` is a first-class view with a cursor.
+- **Q6:** KISS — the plan lane is the plan with the most linked tasks; `:plans` for the rest.
+- **Q7:** closed tasks stay for the full window, dimmed; the lane-count cap handles overflow.
+- **Q8:** build the `extends:` mechanism now; ship `dark` + `high-contrast`; light when someone asks.
+- **Q9:** `skin.yaml` only — one place for colour; no brand colour in `[ui]`.
+- **Q10:** ramp unit tests + one forced-truecolor golden for `:agents`.
 
 ## 0. Prerequisite: make the first view and project switches fast
 
@@ -140,14 +155,14 @@ activity_window = "1h"     # 15m | 1h | 6h | 24h
 activity_scale  = "peak"   # peak | burn (100% = burn_alert)
 ```
 
-### Open questions
+### Questions (ruled 2026-12-28 — see Decisions)
 
 - Q1: Should the meter double as the burn alert display (red pulse when over `burn_alert`), or stay
-  strictly informational and leave alerts to the STATUS column's note?
+  strictly informational and leave alerts to the STATUS column's note? **→ a, no pulse.**
 - Q2: `activity_window` bucketing at 24h needs 1,440 cells — cap at 240 cells (6-min buckets) or
-  drop the 24h option?
+  drop the 24h option? **→ cap 240, adaptive buckets, keep 24h.**
 - Q3: Panel mode competes with the table for width; should the table re-render narrower (it already
-  drops optional columns) or should the panel overlay?
+  drops optional columns) or should the panel overlay? **→ re-render narrower, never overlay.**
 
 ## 2. Task and plan timelines
 
@@ -193,8 +208,7 @@ terminal shrinks):
   colour at 40% intensity, so "blocked on reviewer" reads as "reviewer is the gap".
 - **Task → agent binding:** the lane is labelled with the current owner; when ownership changes
   mid-window the lane splits into per-owner segments (the history events carry `By`).
-- **Plan lane:** the project's primary plan (first by `:plans` order, or the one most tasks link
-  to) gets a final lane: slices as fixed-width cells, `▰` done (linked task accepted/closed), `▱`
+- **Plan lane:** the plan with the most linked tasks (Q6, KISS) gets a final lane: slices as fixed-width cells, `▰` done (linked task accepted/closed), `▱`
   pending, `▓` in-progress (linked task open and in-progress/changed-requests), with `B<id>` on
   hover-width terminals (≥ 6 cells per slice) and the `done/total` count always. Enter on the plan
   lane opens `:plans` → the plan's slices (existing view).
@@ -218,18 +232,18 @@ No new watcher state, no new files, no polling of anything new: the timeline is 
 `snap.Tasks`, `snap.Plans`, `snap.Loops` and (for the waiting-shading) `snap.Turns`. If P1/P2 land,
 it costs one recompute per refresh like any table.
 
-### Open questions
+### Questions (ruled 2026-12-28 — see Decisions)
 
-- Q4: Task lanes vs agent lanes as the default grouping? (Proposed: task lanes on the strip, agent
-  grouping one `g` away in `:timeline`.)
+- Q4: Task lanes vs agent lanes as the default grouping? **→ task lanes on the strip; agent
+  grouping one `g` away in `:timeline`.**
 - Q5: Focus model for the strip — is it a first-class stack view (tab cycles table → strip →
-  panel), or keyboard-only via `[`/`]`/`+`/`-`/enter-on-row-mapping? First-class is cleaner in
-  Bubble Tea but adds a stack entry users didn't ask for.
+  panel), or keyboard-only via `[`/`]`/`+`/`-`/enter-on-row-mapping? **→ keyboard-only on the
+  strip; first-class view in `:timeline`.**
 - Q6: Plan lane when the project has several plans (coxswain has PLAN.md + specs): show the plan
-  with the most open linked tasks, or all plans as stacked cells? Proposed: most-linked plan,
-  `:plans` for the rest.
+  with the most open linked tasks, or all plans as stacked cells? **→ KISS: the plan with the most
+  linked tasks; `:plans` for the rest.**
 - Q7: Should closed tasks age off the strip (e.g. done > 2h ago) to keep lanes readable, or stay
-  for the full window? Proposed: stay, dimmed; the cap on lane count handles overflow.
+  for the full window? **→ stay, dimmed; the lane-count cap handles overflow.**
 
 ## 3. Full-RGB colours and themes
 
@@ -280,16 +294,16 @@ assert them (D20's golden tests run with `termenv.Ascii` — unchanged). No colo
 isn't also carried by a glyph or a word: state is never colour-only (accessibility + the ascii
 profile still reads).
 
-### Open questions
+### Questions (ruled 2026-12-28 — see Decisions)
 
-- Q8: Light theme now or later? (Proposed: define the `extends` mechanism now, ship `dark` +
-  `high-contrast`, light when someone asks.)
+- Q8: Light theme now or later? **→ `extends:` mechanism now; ship `dark` + `high-contrast`;
+  light when someone asks.**
 - Q9: Should `[ui] color_profile` also accept a hex "brand" colour that tints frames/crumbs
-  (k9s-ish personalisation), or is `skin.yaml` enough? Proposed: skin.yaml only — one place for
-  colour.
+  (k9s-ish personalisation), or is `skin.yaml` enough? **→ `skin.yaml` only — one place for
+  colour.**
 - Q10: Golden tests: add truecolor goldens (profile forced) alongside the ascii ones, or keep
-  colour assertions to unit tests of the ramp functions? Proposed: ramp unit tests + one forced-
-  truecolor golden for the agents view.
+  colour assertions to unit tests of the ramp functions? **→ ramp unit tests + one forced-
+  truecolor golden for `:agents`.**
 
 ## Suggested build order
 
@@ -301,5 +315,5 @@ profile still reads).
 3. **Cycle C (§1):** activity meters (column first, panel second).
 4. **Cycle D (§2):** timeline strip + `:timeline`.
 
-Each cycle keeps the D-decision and TDD-log conventions; Q1–Q10 need the human's rulings before
-Cycle C/D start.
+Each cycle keeps the D-decision and TDD-log conventions. Q1–Q10 were ruled on 2026-12-28 (Decisions
+above); Cycles A–D are ready to be tasked — nothing is built yet.
