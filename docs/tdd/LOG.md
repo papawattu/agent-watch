@@ -4484,3 +4484,9 @@ The gap: when a remote task's Loop fails, D118 blocks the task. When the human u
 - **Limits.** A checkout that gets no further than about one file between two passes, on a stalled disk or in one huge file, looks like an edit and is still reported. `aw check` looks once, so it can still show a checkout that is running.
 - **Tests:** TestCheckoutIsNoWrite (the regression test: a real checkout, stopped at each file, with no edit, one from before it and one right after), TestWriteViolationsLooksInARow, TestWriteViolationsReportedOnce (two looks, a restart in between, gone for one look).
 - **Mutants caught:** 5: one look enough, the looks not in a row, the last list never renewed or not saved, reported files forgotten too early. One of them only after a test was added.
+
+## Cycle 143: TestTUIBackendRemote waits for the Loops (D241, T-34)
+
+- **Why.** It failed once in a full `make test` (24de48cf25): the remote agent's status was `…`, not `idle`. Since D228 a Load only starts kubectl and shows `…` until the first list is in. The test did one Load, so it passed only when the fake kubectl answered before Load's other reads were done. With a stub that takes a second it fails every time.
+- **D241.** Only the test was wrong. A test that checks what comes from the Loops uses `load`, which waits for the list under way and loads again, as the TUI does. The TUI doesn't keep the `…`: TestLoopsStage and TestTUIBackendLoopsDontBlock cover that already.
+- **Others with the same assumption:** none found. With every list of Loops in the backend delayed by 2s, all of internal/cli passes except this test.
