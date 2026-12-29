@@ -89,6 +89,11 @@ func ParseCluster(data []byte) (*Cluster, error) {
 		}
 		return nil, fmt.Errorf("unknown keys: %s", strings.Join(keys, ", "))
 	}
+	for name, e := range c.Endpoints {
+		if e.CacheLife.D != 0 || e.Warmer != (CacheWarmer{}) { // D249
+			return nil, fmt.Errorf("endpoints.%s: cache_life and cache_warmer belong in a project's aw.toml", name)
+		}
+	}
 	if c.Loops.MaxActive < 0 {
 		return nil, fmt.Errorf("loops.max_active must not be negative")
 	}

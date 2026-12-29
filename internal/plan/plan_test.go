@@ -3,6 +3,7 @@ package plan
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -219,6 +220,47 @@ func TestScanCache(t *testing.T) {
 	if len(ps) != 1 || ps[0].Title != "Two" {
 		t.Fatalf("a changed file is parsed again: %+v", ps)
 	}
+}
+
+// T-44: a directory is listed again only when it changes, and a plan that comes, goes or changes
+// is seen by the next scan.
+func TestScanSeesChanges(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, "docs/a/PLAN.md", "# One\n")
+	now := time.Date(2026, 12, 5, 9, 0, 0, 0, time.UTC)
+	s := &Scanner{Root: root, Now: func() time.Time { return now }}
+	check := func(what string, want ...string) {
+		t.Helper()
+		old := time.Now().Add(-time.Hour) // the scan after the next change starts from settled directories
+		defer func() {
+			for _, d := range []string{"", "docs", "docs/a"} {
+				os.Chtimes(filepath.Join(root, d), old, old)
+			}
+			now = now.Add(3 * time.Second)
+			s.Scan()
+			now = now.Add(3 * time.Second)
+		}()
+		ps, err := s.Scan()
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, p := range ps {
+			got = append(got, p.Path+" "+p.Title)
+		}
+		if !slices.Equal(got, want) {
+			t.Fatalf("%s: %q, want %q", what, got, want)
+		}
+	}
+	check("first", "docs/a/PLAN.md One")
+	write(t, root, "docs/a/PLAN.md", "# Longer\n")
+	check("rewritten in place", "docs/a/PLAN.md Longer")
+	write(t, root, "docs/a/PLAN-b.md", "# B\n")
+	check("a new file", "docs/a/PLAN-b.md B", "docs/a/PLAN.md Longer")
+	write(t, root, "docs/c/PLAN.md", "# C\n")
+	check("a new directory", "docs/a/PLAN-b.md B", "docs/a/PLAN.md Longer", "docs/c/PLAN.md C")
+	os.Remove(filepath.Join(root, "docs/a/PLAN-b.md"))
+	check("removed", "docs/a/PLAN.md Longer", "docs/c/PLAN.md C")
 }
 
 // P8 (rule 37: a task linked to another plan's B1 must not count).

@@ -39,6 +39,15 @@ func TestBucketWidth(t *testing.T) {
 	}
 }
 
+// D249: a heartbeat reads a large cache, but isn't activity: no bar, and no scale for the others.
+func TestBucketsLeaveHeartbeatsOut(t *testing.T) {
+	beat := turn("a", 0, 80_000)
+	beat.Wake = usage.Heartbeat
+	if got := buckets([]usage.Turn{beat, turn("a", time.Minute, 600)}, t0, time.Hour)["a"]; got[59] != 0 || got[58] != 600 {
+		t.Errorf("last two minutes: %v", got[58:])
+	}
+}
+
 // A2 (D222): tokens per minute, per agent, in buckets that end on the clock, so they hold still.
 func TestBuckets(t *testing.T) {
 	turns := []usage.Turn{

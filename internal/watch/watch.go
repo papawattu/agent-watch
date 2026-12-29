@@ -96,6 +96,7 @@ type Watcher struct {
 	// reserved are the agents the ledger holds a start for this pass (D180): their own turns
 	// use it, at Urgent, rather than wait behind it (D193).
 	reserved map[string]bool
+	attached map[string]bool // the agents whose session someone has open, this pass (D249)
 
 	// D161 (cluster.toml): slot counts that override each endpoint's own, groups of endpoints
 	// sharing hardware, the endpoint the Loops' model counts against, and every project's Loops
@@ -284,6 +285,8 @@ type Report struct {
 	Bounced         []string            // remote agent/message id: told the sender it can't be read (D144)
 	JobsStarted     []string            // scheduled jobs started this pass (D192)
 	JobsFinished    []string            // "job result" per scheduled job finished this pass (D192)
+	Heartbeats      map[string]int      // agent -> its heartbeats in a row, with the one typed this pass (D249)
+	CantWarm        map[string]string   // agent -> why the cache warmer can't work for it, when that's new (D249)
 	ScheduleErr     string              // the scheduler's problem this pass; the rest of the pass went ahead (D192)
 }
 
@@ -337,6 +340,15 @@ type agentState struct {
 	CompactAlerted   time.Time `json:"compact_alerted,omitzero"`
 	// D151: why its mail or work nudge is held back (its endpoint is full), while it is.
 	Held string `json:"held,omitempty"`
+
+	// The cache warmer (D249): heartbeats typed since the agent last worked; when the last one was, and
+	// whether its answer is still to come; since when the agent was idle then; and why it can't have
+	// any, as the human was told.
+	Beats     int       `json:"beats,omitempty"`
+	BeatAt    time.Time `json:"beat_at,omitzero"`
+	Beating   bool      `json:"beating,omitempty"`
+	BeatSince time.Time `json:"beat_since,omitzero"`
+	CantWarm  []string  `json:"cant_warm,omitempty"`
 }
 
 type workRec struct {
@@ -412,7 +424,8 @@ func (w *Watcher) window() time.Duration {
 // Tick runs one supervision and nudge pass.
 func (w *Watcher) Tick() (Report, error) {
 	r := Report{Synced: map[string]string{}, Nudged: map[string]int{}, Skipped: map[string]int{}, Violations: map[string][]string{}, Kicked: map[string]string{},
-		Worked: map[string]string{}, Alerted: map[string]string{}, Handoff: map[string]string{}, Held: map[string]string{}}
+		Worked: map[string]string{}, Alerted: map[string]string{}, Handoff: map[string]string{}, Held: map[string]string{},
+		Heartbeats: map[string]int{}, CantWarm: map[string]string{}}
 	st, err := w.loadForTick(&r)
 	if err != nil {
 		return r, err
@@ -428,7 +441,7 @@ func (w *Watcher) Tick() (Report, error) {
 	}
 	now := w.Now()
 	w.turns, w.turnsErr = nil, nil
-	if w.Usage != nil && (w.DailyBudget > 0 || w.BurnAlert > 0 || w.ContextHandoff > 0) {
+	if w.Usage != nil && (w.DailyBudget > 0 || w.BurnAlert > 0 || w.ContextHandoff > 0 || w.Manager.Config.WarmerOn()) {
 		w.turns, w.turnsErr = w.Usage()
 	}
 	if w.Pushed != nil {
@@ -462,7 +475,9 @@ func (w *Watcher) Tick() (Report, error) {
 	if st.NewHeld {
 		nudgeable = slices.DeleteFunc(slices.Clone(tasks), func(t *task.Task) bool { return t.State == task.New })
 	}
+	w.attached = map[string]bool{}
 	for _, s := range statuses {
+		w.attached[s.Agent] = s.Attached
 		if s.State == agent.Orphan {
 			r.Orphans = append(r.Orphans, s.Agent)
 			continue
@@ -485,7 +500,7 @@ func (w *Watcher) Tick() (Report, error) {
 			}
 		case agent.Running:
 			if as.Failed { // started again by hand: supervise from scratch
-				*as = agentState{Nudged: as.Nudged, Kicked: as.Kicked}
+				*as = agentState{Nudged: as.Nudged, Kicked: as.Kicked, CantWarm: as.CantWarm}
 			}
 			as.RestartAt = time.Time{}
 			if err := w.keep(s.Agent, as, nudgeable, now, &r); err != nil {
@@ -494,6 +509,9 @@ func (w *Watcher) Tick() (Report, error) {
 		default:
 			as.RestartAt = time.Time{}
 		}
+	}
+	if err := w.tellCantWarm(&r); err != nil {
+		return r, err
 	}
 	if err := w.checkWrites(st, &r); err != nil {
 		return r, err
@@ -922,9 +940,10 @@ func (w *Watcher) supervise(name string, as *agentState, now time.Time, r *Repor
 func (w *Watcher) keep(name string, as *agentState, tasks []*task.Task, now time.Time, r *Report) error {
 	status, stamp := w.Manager.HookStatusStamp(name)
 	if status != as.Status || stamp != as.Stamp { // D50: a new report; an alert episode ends
-		as.Status, as.Stamp, as.Since = status, stamp, now
+		as.Status, as.Stamp, as.Since = status, stamp, as.report(status, now)
 		as.Alert, as.AlertSince = "", time.Time{}
 	}
+	w.tookUp(name, as)
 	if err := w.alerts(name, as, tasks, now, r); err != nil {
 		return err
 	}
@@ -979,6 +998,12 @@ func (w *Watcher) keep(name string, as *agentState, tasks []*task.Task, now time
 	sent, err := w.nudge(name, as, now, r)
 	if err == nil && !sent {
 		err = w.work(name, as, tasks, now, r)
+		sent = r.Worked[name] != ""
+	}
+	if sent {
+		as.worked()
+	} else if err == nil && as.Held == "" {
+		err = w.warm(name, as, tasks, now, r)
 	}
 	if as.Held != "" && prev == "" {
 		r.Held[name] = as.Held

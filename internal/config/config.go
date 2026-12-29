@@ -88,6 +88,9 @@ type Agent struct {
 	// Runtime "coxswain" makes a remote team member: no session, each task is a Loop (D105).
 	Runtime  string
 	Template string // .aw/loops/<template>.yaml; default the persona's name
+	// CacheLife and Warmer are this agent's own, over its endpoint's and the project's (D249).
+	CacheLife time.Duration
+	Warmer    CacheWarmer
 }
 
 // Remote reports whether the agent runs on coxswain rather than in tmux.
@@ -201,11 +204,17 @@ type Config struct {
 	// Pools name interchangeable provider/model choices; a harness model "pool:<name>" takes the
 	// member with the fewest agents on it (D151).
 	Pools map[string][]string
+	// Warmer is [cache_warmer] (D249), see CacheWarmer.
+	Warmer CacheWarmer
 }
 
 // Endpoint is [endpoints.<name>] in aw.toml: a pi provider, or "anthropic" (D151).
 type Endpoint struct {
 	Slots *int `toml:"slots"` // concurrent requests before it slows down; 0 = no limit; nil = the default
+	// CacheLife is how long the provider keeps a prompt in its cache after its last use (D249). It wins
+	// over the lifetime in the transcript.
+	CacheLife Duration    `toml:"cache_life"`
+	Warmer    CacheWarmer `toml:"cache_warmer"`
 }
 
 type agentSpec struct {
@@ -216,6 +225,9 @@ type agentSpec struct {
 	Cmd      string `toml:"cmd"`
 	Runtime  string `toml:"runtime"`
 	Template string `toml:"template"`
+
+	CacheLife Duration    `toml:"cache_life"`
+	Warmer    CacheWarmer `toml:"cache_warmer"`
 }
 
 type file struct {
@@ -226,6 +238,7 @@ type file struct {
 	ContextWindows map[string]int64          `toml:"context_windows"`
 	Endpoints      map[string]Endpoint       `toml:"endpoints"`
 	Pools          map[string][]string       `toml:"pools"`
+	Warmer         CacheWarmer               `toml:"cache_warmer"`
 	UI             UI                        `toml:"ui"`
 	Coxswain       *Coxswain                 `toml:"coxswain"`
 	Run            *Run                      `toml:"run"`
@@ -356,7 +369,14 @@ func Parse(data []byte, personas map[string]*persona.Persona) (*Config, error) {
 			return nil, fmt.Errorf("prices: %s has a negative price", model)
 		}
 	}
+	if err := checkWarmer("cache_warmer", f.Warmer, &CacheWarmer{}, 0, ""); err != nil { // D249
+		return nil, err
+	}
 	for name, e := range f.Endpoints {
+		key := "endpoints." + name
+		if err := checkWarmer(key+".cache_warmer", e.Warmer, &f.Warmer, e.CacheLife.D, key+".cache_life"); err != nil {
+			return nil, err
+		}
 		if e.Slots != nil && *e.Slots < 0 {
 			return nil, fmt.Errorf("endpoints.%s: slots must be >= 0 (0 = no limit), got %d", name, *e.Slots)
 		}
@@ -564,6 +584,12 @@ func Parse(data []byte, personas map[string]*persona.Persona) (*Config, error) {
 			a.Model = s.Model
 		}
 		a.Cmd = s.Cmd
+		// Only what the table itself says: which endpoint's lies under it isn't known here. The watcher
+		// tells the human about a margin that turns out too long.
+		if err := checkWarmer("cache_warmer", s.Warmer, nil, s.CacheLife.D, "cache_life"); err != nil {
+			return nil, fmt.Errorf("agent %s: %w", s.Name, err)
+		}
+		a.CacheLife, a.Warmer = s.CacheLife.D, s.Warmer
 		switch s.Runtime {
 		case "":
 		case "coxswain": // D105
@@ -597,7 +623,7 @@ func Parse(data []byte, personas map[string]*persona.Persona) (*Config, error) {
 		return nil, err
 	}
 	c := &Config{Auto: f.Auto, Schedule: sched, Cleanup: f.Cleanup, Health: f.Health, Groom: f.Groom, Lessons: f.Lessons, Review: f.Review, Settings: f.Settings, Prices: f.Prices, ContextWindows: f.ContextWindows, UI: f.UI, Coxswain: f.Coxswain,
-		Endpoints: f.Endpoints, Pools: f.Pools, Run: run}
+		Endpoints: f.Endpoints, Pools: f.Pools, Warmer: f.Warmer, Run: run}
 	for _, a := range agents {
 		c.Agents = append(c.Agents, *a)
 	}

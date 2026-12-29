@@ -47,7 +47,7 @@ func buckets(turns []usage.Turn, now time.Time, window time.Duration) map[string
 	from := now.Truncate(width).Add(-time.Duration(n-1) * width)
 	out := map[string][]float64{}
 	for _, t := range turns {
-		if t.Time.Before(from) || t.Time.After(now) {
+		if t.Time.Before(from) || t.Time.After(now) || t.Wake == usage.Heartbeat { // D249: not activity, as in usage.Rate
 			continue
 		}
 		if out[t.Agent] == nil {
@@ -125,7 +125,8 @@ func (a *App) activities(burning map[string]bool) map[string]*activity {
 	if !a.turnsIn {
 		return nil
 	}
-	rates := buckets(a.snap.Turns, a.now(), a.activityWindow())
+	window := a.activityWindow()
+	rates := buckets(usage.From(a.snap.Turns, a.now().Add(-window-bucketWidth(window))), a.now(), window)
 	alert, scale := float64(a.snap.BurnAlert), 0.0
 	out := map[string]*activity{}
 	for _, ag := range a.snap.Agents {

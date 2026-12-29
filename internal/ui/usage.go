@@ -3,6 +3,7 @@ package ui
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 
@@ -12,15 +13,36 @@ import (
 // Token and cost views (cycle 16, D73-D74).
 var usageRes, usageModelRes, usageWakeRes, turnsRes *resource
 
-// usageToday is today's usage per agent.
-func (a *App) usageToday() map[string]usage.Row {
-	since, _ := usage.Since("today", a.now())
-	out := map[string]usage.Row{}
-	for _, r := range usage.Sum(a.snap.Turns, since, usage.ByAgent) {
-		out[r.Key] = r
-	}
-	return out
+// today is what was used since midnight, by agent and in all. It is summed again only for new turns,
+// which set App.today to nil, or another day: every frame shows it (T-44).
+type today struct {
+	since   time.Time
+	byAgent map[string]usage.Row
+	all     []usage.Row // one row, none without turns
 }
+
+func (a *App) usedToday() *today {
+	since, _ := usage.Since("today", a.now())
+	if t := a.today; t != nil && t.since.Equal(since) {
+		return t
+	}
+	turns := usage.From(a.snap.Turns, since)
+	t := &today{since: since, byAgent: map[string]usage.Row{},
+		all: usage.Sum(turns, since, func(usage.Turn) string { return "" })}
+	for _, r := range usage.Sum(turns, since, usage.ByAgent) {
+		t.byAgent[r.Key] = r
+	}
+	a.today = t
+	return t
+}
+
+// sameTurns says whether a and b are one slice: Backend.Turns returns the last one while nothing is new.
+func sameTurns(a, b []usage.Turn) bool {
+	return len(a) == len(b) && (len(a) == 0 || &a[0] == &b[0])
+}
+
+// usageToday is today's usage per agent.
+func (a *App) usageToday() map[string]usage.Row { return a.usedToday().byAgent }
 
 // pending is what a cell made of turns shows until they are read: 0 would be a claim (T-4).
 const pending = "…"
@@ -36,8 +58,7 @@ func (a *App) tokenLine() string {
 		}
 		return waitingTurns
 	}
-	since, _ := usage.Since("today", a.now())
-	rows := usage.Sum(a.snap.Turns, since, func(usage.Turn) string { return "" })
+	rows := a.usedToday().all
 	if len(rows) == 0 {
 		if len(a.snap.Turns) == 0 {
 			return "" // no harness transcripts yet: say nothing
@@ -46,7 +67,7 @@ func (a *App) tokenLine() string {
 	}
 	r := rows[0]
 	return fmt.Sprintf("%s today · %s · %s/min", usage.Human(r.Tokens()), usage.Money(r.Cost, r.CostKnown),
-		usage.Human(int64(usage.Rate(a.snap.Turns, a.now()))))
+		usage.Human(int64(usage.Rate(usage.From(a.snap.Turns, a.now().Add(-usage.RateWindow)), a.now()))))
 }
 
 // A usage scope is "<period>" or "<period>, by model|wake"; a turns scope is "<agent>, <period>",
@@ -183,15 +204,7 @@ func init() {
 
 // rates is each agent's usage.Rate: tokens per minute now.
 func (a *App) rates() map[string]float64 {
-	byAgent := map[string][]usage.Turn{}
-	for _, t := range a.snap.Turns {
-		byAgent[t.Agent] = append(byAgent[t.Agent], t)
-	}
-	out := map[string]float64{}
-	for name, ts := range byAgent {
-		out[name] = usage.Rate(ts, a.now())
-	}
-	return out
+	return usage.Rates(a.snap.Turns, a.now())
 }
 
 // burning is the agents whose rate is above the snapshot's BurnAlert (D78).

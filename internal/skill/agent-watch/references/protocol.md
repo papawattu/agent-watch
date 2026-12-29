@@ -11,7 +11,8 @@ Lines starting with 👋, 🔁, 📬 or ⏰ come from the watcher, not from a pe
 names (`aw mail read <id>` for one message, `aw mail inbox` for several) and
 read it before anything else. Some mail (by default status, done and cc'd
 copies) gets no 📬 of its own: the next 📬 or ⏰ counts it. ⏰ means a task is
-waiting on you: run the `aw task show` it names.
+waiting on you: run the `aw task show` it names. 💓 only keeps your prompt cache
+warm: answer `ok` and do nothing else.
 
 ## Mail
 

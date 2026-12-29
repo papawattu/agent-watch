@@ -11,6 +11,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"agent-watch/internal/agent"
 	"agent-watch/internal/task"
 	"agent-watch/internal/usage"
 )
@@ -24,10 +25,11 @@ func (d Deps) claudeHome() string {
 }
 
 // usageSources are the transcripts of every session aw started for the team's agents (D69).
-func (p *project) usageSources(claudeHome string, agents []string) ([]usage.Source, error) {
+func (p *project) usageSources(claudeHome string, agents []string, sessions func(name string) ([]agent.SessionRecord, error)) ([]usage.Source, error) {
 	var out []usage.Source
+	find := usage.NewFinder(claudeHome)
 	for _, name := range agents {
-		recs, err := p.Manager.Sessions(name)
+		recs, err := sessions(name)
 		if err != nil {
 			return nil, err
 		}
@@ -35,7 +37,7 @@ func (p *project) usageSources(claudeHome string, agents []string) ([]usage.Sour
 		for _, r := range recs {
 			ss = append(ss, usage.Session{ID: r.ID, Runtime: r.Runtime})
 		}
-		out = append(out, usage.Sources(claudeHome, name, ss, p.Manager.SessionDir(name))...)
+		out = append(out, find.Sources(name, ss, p.Manager.SessionDir(name))...)
 	}
 	return out, nil
 }
@@ -75,7 +77,8 @@ func taskWindows(tasks []*task.Task) []usage.Window {
 
 // turns reads the team's transcripts with r and attributes each turn to a wake and a task.
 func (p *project) turns(claudeHome string, r *usage.Reader) ([]usage.Turn, error) {
-	return p.readTurns(claudeHome, p.agentNames(), r)
+	return p.readTurns(claudeHome, p.agentNames(), r,
+		turnFiles{p.Manager.Sessions, func() ([]usage.Wake, error) { return usage.ReadWakes(p.wakeLog()) }, p.Tasks.List})
 }
 
 func (p *project) agentNames() []string {
@@ -86,28 +89,32 @@ func (p *project) agentNames() []string {
 	return out
 }
 
+// turnFiles is how readTurns reads what it needs beside the transcripts: the TUI keeps what it has read.
+type turnFiles struct {
+	sessions func(name string) ([]agent.SessionRecord, error)
+	wakes    func() ([]usage.Wake, error)
+	tasks    func() ([]*task.Task, error)
+}
+
 // readTurns is turns for the named agents. It reads nothing of p that changes after it was
 // loaded, so the TUI runs it without its lock (T-4): finding the transcripts is a glob over every
-// Claude Code project, and parsing them takes longer still.
-func (p *project) readTurns(claudeHome string, agents []string, r *usage.Reader) ([]usage.Turn, error) {
-	srcs, err := p.usageSources(claudeHome, agents)
+// Claude Code project, and parsing them takes longer still. The turns are Attributed's: callers mustn't
+// change them, nor keep them past the second call after with the same r (T-44).
+func (p *project) readTurns(claudeHome string, agents []string, r *usage.Reader,
+	from turnFiles) ([]usage.Turn, error) {
+	srcs, err := p.usageSources(claudeHome, agents, from.sessions)
 	if err != nil {
 		return nil, err
 	}
-	turns, err := r.Read(srcs)
+	wakes, err := from.wakes()
 	if err != nil {
 		return nil, err
 	}
-	wakes, err := usage.ReadWakes(p.wakeLog())
+	tasks, err := from.tasks()
 	if err != nil {
 		return nil, err
 	}
-	tasks, err := p.Tasks.List()
-	if err != nil {
-		return nil, err
-	}
-	usage.Attribute(turns, wakes, taskWindows(tasks))
-	return turns, nil
+	return r.Attributed(srcs, wakes, taskWindows(tasks))
 }
 
 // usageRow is a usage.Row with its total and its prompt cache, for --json.

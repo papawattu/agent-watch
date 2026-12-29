@@ -8,7 +8,7 @@ import (
 )
 
 // savedVersion changes when the saved form, or what a turn is made of, does.
-const savedVersion = 2
+const savedVersion = 3
 
 // saved is a Reader's state on disk (D217). An offset is only of use with the turns before it, so
 // both are kept.
@@ -79,7 +79,8 @@ func (r *Reader) Restore(path string) {
 			f.Cache.Last < 0 || f.Cache.Last > len(f.Turns) {
 			continue
 		}
-		r.files[p] = &file{offset: f.Offset, turns: f.Turns, byMsg: orEmpty(f.Msgs), byTool: orEmpty(f.Tools), state: f.Cache}
+		// dirty: to Attributed its turns are all new (T-44).
+		r.files[p] = &file{offset: f.Offset, turns: f.Turns, byMsg: orEmpty(f.Msgs), byTool: orEmpty(f.Tools), state: f.Cache, dirty: true}
 	}
 }
 

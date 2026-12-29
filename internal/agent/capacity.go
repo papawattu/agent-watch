@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"agent-watch/internal/runtime"
 	"agent-watch/internal/tmux"
 )
 
@@ -102,6 +103,20 @@ func endpointOf(runtime, model string) string {
 		return "anthropic"
 	}
 	return ""
+}
+
+// Warming is how the harness an agent runs on takes the cache warmer's heartbeat, or why it can't
+// (D249).
+func (m *Manager) Warming(name string) (runtime.Warming, error) {
+	e, ok := m.record(name)
+	if !ok {
+		return runtime.Warming{}, fmt.Errorf("aw has no record of what %s was started on", name)
+	}
+	a, err := runtime.For(e.Runtime)
+	if err != nil {
+		return runtime.Warming{}, err
+	}
+	return a.Warming()
 }
 
 // piURLs is each pi provider's baseUrl, from the models.json pi reads. No file: none.

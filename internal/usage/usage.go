@@ -16,6 +16,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"agent-watch/internal/fsutil"
 )
 
 // Price is USD per million tokens.
@@ -48,6 +50,11 @@ type Turn struct {
 	CacheLife time.Duration `json:"cache_life,omitempty"`
 	Rebuild   string        `json:"rebuild,omitempty"`
 	Rewritten int64         `json:"rewritten,omitempty"`
+	// For the cache warmer (D249). Began is when the turn's request went out, as near as the transcript
+	// says: the cache's lifetime counts from there. Zero = not known, so go by Time.
+	Began     time.Time `json:"began,omitzero"`
+	Side      bool      `json:"side,omitempty"`      // a sub-agent's: not the main conversation's cache
+	Compacted bool      `json:"compacted,omitempty"` // the context was summarized after it
 }
 
 // Tokens is every token the turn moved: in, out, cache write and cache read (D70).
@@ -62,6 +69,27 @@ type Session struct{ ID, Runtime string }
 // Sources are the transcripts of an agent's sessions that exist (D69): for claude-code
 // <claudeHome>/projects/*/<id>.jsonl, for pi the agent's sessions dir.
 func Sources(claudeHome, agent string, sessions []Session, piDir string) []Source {
+	return NewFinder(claudeHome).Sources(agent, sessions, piDir)
+}
+
+// Finder is Sources for several agents at one moment: it looks at Claude Code's directories once.
+type Finder struct {
+	claudeHome string
+	projects   func() []projectDir
+}
+
+// projectDir is one of Claude Code's project directories, with the names in it.
+type projectDir struct {
+	path  string
+	names map[string]bool
+}
+
+func NewFinder(claudeHome string) *Finder {
+	return &Finder{claudeHome, sync.OnceValue(func() []projectDir { return listProjects(filepath.Join(claudeHome, "projects")) })}
+}
+
+// Sources is Sources of the package, for f's claudeHome.
+func (f *Finder) Sources(agent string, sessions []Session, piDir string) []Source {
 	var out []Source
 	pi := false
 	for _, s := range sessions {
@@ -70,7 +98,7 @@ func Sources(claudeHome, agent string, sessions []Session, piDir string) []Sourc
 			if s.ID == "" || strings.ContainsAny(s.ID, `/\*?[`) {
 				continue
 			}
-			for _, m := range transcripts(claudeHome, s.ID) {
+			for _, m := range f.transcripts(s.ID) {
 				out = append(out, Source{Agent: agent, Runtime: s.Runtime, Path: m})
 			}
 		case "pi":
@@ -86,16 +114,46 @@ func Sources(claudeHome, agent string, sessions []Session, piDir string) []Sourc
 }
 
 // transcriptPaths remembers where each Claude Code session's transcript was found: it never
-// moves, and finding it is a glob over every project directory. Sessions with no transcript
-// yet aren't remembered, so they are looked for again.
+// moves. Sessions with no transcript yet aren't remembered, so they are looked for again.
 var transcriptPaths sync.Map
 
-func transcripts(claudeHome, id string) []string {
-	key := claudeHome + "\x00" + id
+// listings are the names in Claude Code's directories: many old sessions have no transcript any
+// more, and each refresh looks for them all (T-44).
+var listings fsutil.Cache[map[string]bool]
+
+// names lists dir, nothing when it can't be read.
+func names(dir string) map[string]bool {
+	out, _ := listings.Get(dir, func() (map[string]bool, error) {
+		ents, err := os.ReadDir(dir)
+		out := make(map[string]bool, len(ents))
+		for _, e := range ents {
+			out[e.Name()] = true
+		}
+		return out, err
+	})
+	return out
+}
+
+func listProjects(root string) []projectDir {
+	var out []projectDir
+	for _, n := range slices.Sorted(maps.Keys(names(root))) {
+		p := filepath.Join(root, n)
+		out = append(out, projectDir{p, names(p)})
+	}
+	return out
+}
+
+func (f *Finder) transcripts(id string) []string {
+	key := f.claudeHome + "\x00" + id
 	if v, ok := transcriptPaths.Load(key); ok {
 		return v.([]string)
 	}
-	ms, _ := filepath.Glob(filepath.Join(claudeHome, "projects", "*", id+".jsonl"))
+	var ms []string
+	for _, d := range f.projects() {
+		if d.names[id+".jsonl"] {
+			ms = append(ms, filepath.Join(d.path, id+".jsonl"))
+		}
+	}
 	if len(ms) > 0 {
 		transcriptPaths.Store(key, ms)
 	}
@@ -108,9 +166,12 @@ type Reader struct {
 	Since     time.Time        // a transcript last written before this isn't opened (zero = read all)
 	BytesRead int64            // bytes read from disk, over the reader's life
 	Skipped   int              // lines that didn't parse
+	Redone    int              // turns Attributed sorted and attributed, over the reader's life
 
 	files   map[string]*file
 	unsaved int64 // bytes taken in since the last Save
+	merged  merged
+	dirs    fsutil.Cache[[]string] // the transcripts in each of pi's directories
 }
 
 type file struct {
@@ -119,75 +180,96 @@ type file struct {
 	byMsg  map[string]int // claude message id -> turn
 	byTool map[string]int // tool call id -> turn
 	state  cacheState
+
+	dirty bool      // some turns changed since the last merge, the first of them at from
+	from  time.Time // see dirty
+
+	latest time.Time // the last turn's time at the last merge
 }
 
 // Read returns every turn of the sources, reading only what was added since the last call. It
 // forgets transcripts that are no longer among them.
 func (r *Reader) Read(srcs []Source) ([]Turn, error) {
+	files, err := r.readAll(srcs)
+	if err != nil {
+		return nil, err
+	}
+	out := appendFrom(nil, files, time.Time{})
+	for i := range out {
+		r.price(&out[i])
+	}
+	return out, nil
+}
+
+// readAll takes in what was added to the sources, and returns the transcript behind each path of
+// theirs, nil for one that has none or isn't opened.
+func (r *Reader) readAll(srcs []Source) ([]*file, error) {
 	if r.files == nil {
 		r.files = map[string]*file{}
 	}
-	var out []Turn
+	var out []*file
 	seen := map[string]bool{}
 	for _, s := range srcs {
 		paths := []string{s.Path}
-		if st, err := os.Stat(s.Path); err == nil && st.IsDir() {
-			paths, _ = filepath.Glob(filepath.Join(s.Path, "*.jsonl"))
-			sort.Strings(paths)
+		if s.Runtime == "pi" { // a directory of them
+			paths, _ = r.dirs.Get(s.Path, func() ([]string, error) {
+				if st, err := os.Stat(s.Path); err != nil || !st.IsDir() {
+					return []string{s.Path}, nil
+				}
+				ps, err := filepath.Glob(filepath.Join(s.Path, "*.jsonl"))
+				sort.Strings(ps)
+				return ps, err
+			})
 		}
 		for _, p := range paths {
-			f, err := r.read(s, p)
-			if err != nil {
+			if err := r.read(s, p); err != nil {
 				return nil, err
 			}
-			out = append(out, f.turns...)
+			out = append(out, r.files[p])
 			seen[p] = true
 		}
 	}
 	maps.DeleteFunc(r.files, func(p string, _ *file) bool { return !seen[p] })
-	for i := range out {
-		r.price(&out[i])
-	}
-	sort.SliceStable(out, func(i, j int) bool { return out[i].Time.Before(out[j].Time) })
 	return out, nil
 }
 
-func (r *Reader) read(s Source, path string) (*file, error) {
+// read takes in what was added to the transcript at path.
+func (r *Reader) read(s Source, path string) error {
 	f := r.files[path]
 	st, err := os.Stat(path)
 	if err != nil {
 		if os.IsNotExist(err) {
 			delete(r.files, path)
-			return &file{}, nil
+			return nil
 		}
-		return nil, err
+		return err
 	}
 	if f == nil && st.ModTime().Before(r.Since) {
-		return &file{}, nil // a turn is never newer than its file
+		return nil // a turn is never newer than its file
 	}
 	if f == nil || st.Size() < f.offset {
 		f = &file{byMsg: map[string]int{}, byTool: map[string]int{}}
 		r.files[path] = f
 	}
 	if st.Size() == f.offset {
-		return f, nil
+		return nil
 	}
 	h, err := os.Open(path)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	defer h.Close()
 	if _, err := h.Seek(f.offset, io.SeekStart); err != nil {
-		return nil, err
+		return err
 	}
 	raw, err := io.ReadAll(h)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	r.BytesRead += int64(len(raw))
 	end := bytes.LastIndexByte(raw, '\n')
 	if end < 0 {
-		return f, nil // only a partial line so far
+		return nil // only a partial line so far
 	}
 	for _, line := range bytes.Split(raw[:end], []byte("\n")) {
 		if len(bytes.TrimSpace(line)) == 0 {
@@ -205,7 +287,7 @@ func (r *Reader) read(s Source, path string) (*file, error) {
 	}
 	f.offset += int64(end + 1)
 	r.unsaved += int64(end + 1)
-	return f, nil
+	return nil
 }
 
 type claudeLine struct {
@@ -255,10 +337,14 @@ func (r *Reader) claudeLine(f *file, s Source, line []byte) bool {
 		return false
 	}
 	if l.Type == "system" && l.Subtype == "compact_boundary" && !l.Sidechain {
-		f.state.Compacted = true
+		f.compacted()
 	}
 	if l.Message == nil {
 		return true
+	}
+	before := f.state.Before
+	if !l.Sidechain && (l.Type == "user" || l.Type == "assistant") {
+		f.state.Before = l.Timestamp
 	}
 	switch l.Type {
 	case "assistant":
@@ -269,7 +355,10 @@ func (r *Reader) claudeLine(f *file, s Source, line []byte) bool {
 		if !seen || l.Message.ID == "" {
 			u := l.Message.Usage
 			t := Turn{Agent: s.Agent, Runtime: s.Runtime, Model: l.Message.Model, Time: l.Timestamp,
-				In: u.In, Out: u.Out, CacheWrite: u.CacheWrite, CacheRead: u.CacheRead}
+				In: u.In, Out: u.Out, CacheWrite: u.CacheWrite, CacheRead: u.CacheRead, Side: l.Sidechain}
+			if !l.Sidechain {
+				t.Began = before
+			}
 			f.turns = append(f.turns, t)
 			i = len(f.turns) - 1
 			f.byMsg[l.Message.ID] = i
@@ -290,6 +379,7 @@ func (r *Reader) claudeLine(f *file, s Source, line []byte) bool {
 				f.byTool[b.ID] = i
 			}
 		}
+		f.touch(i)
 	case "user":
 		for _, b := range blocks(l.Message.Content) {
 			if b.Type == "tool_result" && b.IsError {
@@ -301,10 +391,13 @@ func (r *Reader) claudeLine(f *file, s Source, line []byte) bool {
 }
 
 func (f *file) toolError(id string) {
-	if i, ok := f.byTool[id]; ok {
+	i, ok := f.byTool[id]
+	if !ok {
+		i = len(f.turns) - 1
+	}
+	if i >= 0 {
 		f.turns[i].ToolErrors++
-	} else if len(f.turns) > 0 {
-		f.turns[len(f.turns)-1].ToolErrors++
+		f.touch(i)
 	}
 }
 
@@ -336,7 +429,7 @@ func (r *Reader) piLine(f *file, s Source, line []byte) bool {
 		return false
 	}
 	if l.Type == "compaction" {
-		f.state.Compacted = true
+		f.compacted()
 	}
 	if l.Type != "message" || l.Message == nil {
 		return true
@@ -366,6 +459,7 @@ func (r *Reader) piLine(f *file, s Source, line []byte) bool {
 				f.byTool[b.ID] = i
 			}
 		}
+		f.touch(i)
 	case "toolResult":
 		if m.IsError {
 			f.toolError(m.ToolCallID)
@@ -446,10 +540,13 @@ func Sum(turns []Turn, since time.Time, by func(Turn) string) []Row {
 // RateWindow is how far back Rate looks.
 const RateWindow = 10 * time.Minute
 
-// Rate is tokens per minute over the last RateWindow.
+// Rate is tokens per minute over the last RateWindow, heartbeats left out.
 func Rate(turns []Turn, now time.Time) float64 {
 	var n int64
 	for _, t := range turns {
+		if t.Wake == Heartbeat { // D249: it reads a large cache, but isn't work
+			continue
+		}
 		if !t.Time.Before(now.Add(-RateWindow)) && !t.Time.After(now) {
 			n += t.Tokens()
 		}
@@ -473,6 +570,22 @@ func ContextPct(turns []Turn, agent string, since time.Time, window int64) int {
 		}
 	}
 	return -1
+}
+
+// LastTurn is the agent's last turn since a time, the start of its session, that used its main
+// conversation's prompt cache (D249): no sub-agent's, and none for which no request was made.
+func LastTurn(turns []Turn, agent string, since time.Time) (Turn, bool) {
+	for i := len(turns) - 1; i >= 0; i-- {
+		t := turns[i]
+		if t.Agent != agent || t.Side || t.In+t.CacheWrite+t.CacheRead == 0 {
+			continue
+		}
+		if t.Time.Before(since) {
+			break
+		}
+		return t, true
+	}
+	return Turn{}, false
 }
 
 // Periods are the named periods, shortest first (D73).
@@ -519,11 +632,15 @@ func Money(cost float64, known bool) string {
 	return fmt.Sprintf("$%.2f", cost)
 }
 
+// Heartbeat is the Wake.Kind of the cache warmer's line (D249). It is typed, but gives no work: it
+// isn't a wake where those are judged.
+const Heartbeat = "heartbeat"
+
 // Wake is one line aw typed into an agent's pane (D75).
 type Wake struct {
 	At     time.Time `json:"at"`
 	Agent  string    `json:"agent"`
-	Kind   string    `json:"kind"` // kickoff | restart | mail | work | prompt; skip | batch (D204, not typed)
+	Kind   string    `json:"kind"` // kickoff | restart | mail | work | prompt | heartbeat (D249); skip | batch (D204, not typed)
 	Detail string    `json:"detail,omitempty"`
 	Task   string    `json:"task,omitempty"`
 }
@@ -643,8 +760,13 @@ type Window struct {
 }
 
 // Attribute sets each turn's Wake (the agent's last wake at or before it, or "-") and Task (the
-// wake's task, else the one window of the agent that holds the turn).
-func Attribute(turns []Turn, wakes []Wake, windows []Window) {
+// wake's task, else the one window of the agent that holds the turn). A heartbeat has only the first
+// turn after it, and no task; the turns after that are the wake's before it (D249).
+func Attribute(turns []Turn, wakes []Wake, windows []Window) { attribute(turns, 0, wakes, windows) }
+
+// attribute is Attribute for the turns from the index from on. Those before it have theirs, and with
+// any the turns are in time order (T-44): they say whether a heartbeat has had its answer.
+func attribute(turns []Turn, from int, wakes []Wake, windows []Window) {
 	byAgent := map[string][]Wake{}
 	for _, w := range wakes {
 		if w.Typed() { // D204: a saved wake isn't one
@@ -654,11 +776,53 @@ func Attribute(turns []Turn, wakes []Wake, windows []Window) {
 	for _, ws := range byAgent {
 		sort.SliceStable(ws, func(i, j int) bool { return ws[i].At.Before(ws[j].At) })
 	}
-	for i := range turns {
+	wakeOf := func(t *Turn) int {
+		ws := byAgent[t.Agent]
+		return sort.Search(len(ws), func(j int) bool { return ws[j].At.After(t.Time) }) - 1
+	}
+	type beat struct {
+		agent string
+		wake  int
+	}
+	answers := map[beat]int{} // each heartbeat's turn
+	before := func(b beat) (int, bool) {
+		at := byAgent[b.agent][b.wake].At
+		for i := from - 1; i >= 0 && !turns[i].Time.Before(at); i-- {
+			if turns[i].Agent == b.agent && !turns[i].Side {
+				return i, true // any will do: it isn't one of those from from on
+			}
+		}
+		return 0, false
+	}
+	for i := from; i < len(turns); i++ {
+		t := &turns[i]
+		if k := wakeOf(t); k >= 0 && !t.Side && byAgent[t.Agent][k].Kind == Heartbeat {
+			b := beat{t.Agent, k}
+			j, ok := answers[b]
+			if !ok {
+				if j, ok = before(b); ok {
+					answers[b] = j
+				}
+			}
+			if !ok || t.Time.Before(turns[j].Time) {
+				answers[b] = i
+			}
+		}
+	}
+	for i := from; i < len(turns); i++ {
 		t := &turns[i]
 		ws := byAgent[t.Agent]
-		k := sort.Search(len(ws), func(j int) bool { return ws[j].At.After(t.Time) }) - 1
+		k := wakeOf(t)
 		t.Wake, t.Task = "-", ""
+		if k >= 0 && ws[k].Kind == Heartbeat {
+			if j, ok := answers[beat{t.Agent, k}]; ok && j == i {
+				t.Wake = ws[k].Label()
+				continue
+			}
+			for k >= 0 && ws[k].Kind == Heartbeat {
+				k--
+			}
+		}
 		if k >= 0 {
 			t.Wake, t.Task = ws[k].Label(), ws[k].Task
 		}

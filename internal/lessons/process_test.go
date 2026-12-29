@@ -107,6 +107,7 @@ func TestProcessWakes(t *testing.T) {
 			w(-1, "b", "mail", "task", ""),        // before
 			w(1, "b", "mail", "task", "T-1"),      // two turns
 			w(2, "b", "mail", "task", "T-2"),      // none
+			w(2.2, "b", usage.Heartbeat, "1", ""), // D249: not a wake, and its turn is nobody's work
 			w(2.5, "b", "skip", "status", ""),     // not typed
 			w(3, "b", "work", "assigned", "T-3"),  // a turn, but an hour later
 			w(3.5, "b", "enter", "", ""),          // the same line, sent again: T-3's wake has the turn
@@ -114,7 +115,7 @@ func TestProcessWakes(t *testing.T) {
 			w(6, "x", "mail", "task", "T-9"),      // no transcript to go by
 			w(23.99, "b", "mail", "task", "T-10"), // too new to judge
 		},
-		Turns: []usage.Turn{{Agent: "b", Time: h(1.01)}, {Agent: "b", Time: h(1.5)}, {Agent: "b", Time: h(4)}},
+		Turns: []usage.Turn{{Agent: "b", Time: h(1.01)}, {Agent: "b", Time: h(1.5)}, {Agent: "b", Time: h(2.21), Wake: usage.Heartbeat}, {Agent: "b", Time: h(4)}},
 	})
 	if got := fmt.Sprint(p.Wakes); got != "[{mail: task 2 2 1} {prompt 1 0 1} {work: assigned 1 1 0}]" {
 		t.Fatalf("wakes: %s", got)
