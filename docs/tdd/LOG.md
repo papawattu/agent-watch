@@ -4410,6 +4410,15 @@ The gap: when a remote task's Loop fails, D118 blocks the task. When the human u
 - **Tests:** TestNoNewReminderWhileBuildersBusy, TestFreeBuilderSignal, TestTwoBuildersFree (one pass, one after the other, after a restart), TestFreeRemoteBuilder, TestRollingReminder (across kinds and a restart, read and unread), TestNobodysMove; TestTopicReplacesUnread, TestReadReplaced, TestReplaceRace (mail). TestStaleTasks, TestRefill and TestRefillEndsAndStartsOver expect the unread mail replaced.
 - **Mutants caught:** 23: approved holding a builder or in review not, one place for a remote builder, nothing told apart from everybody busy, the hour counted from the update, a signal at the first look, told only once ever, not waking, not rolling, tasks that wait for the human listed, each kind of reminder without its topic, another sender's or flagged mail replaced, a read message as an error, no second try, no way from an old ID to the new message. Two of them only after tests were added.
 
+## Cycle 137: a clean task costs 6 mail copies, none to the orchestrator (T-28)
+
+- **Why.** The acceptance for the set that cuts mail per task (D232 to D235, the human's request 0896767e24): at most 8 copies for a task that passes everything the first time, and none to the orchestrator.
+- **The run.** The real aw in a full team of shell personas: orchestrator, builder, reviewer, devops, qa, product-owner. Each agent reads its mail and does its part in its own pane, as its persona says, from assign to accepted. The watcher makes a pass after each step. Then every file in `.aw/mail/*/{cur,new}` is counted.
+- **Result: 6 copies**, with `merged_after_push` on and off: `task` to the builder, `review-request` to the reviewer, `approved` to devops, `merged` to qa, `qa-passed` to the product-owner, and `accepted` to the human, whom the product-owner names when a feature is complete.
+- **With changes requested once: 8**, on and off: `changes-requested` and a second `review-request`. Reported by `go test -v`, without a limit.
+- **Not counted:** what a team sends of its own accord (questions, designs, status), and the watcher's mail that comes with time, such as stale tasks, a dry board or the daily summary. The run takes seconds.
+- **Tests:** TestE2EMailPerTask, TestE2EMailPerTaskWithChanges. The first fails with the list of copies when the limit is 5, or when `approved` goes to the managers too.
+
 ## Cycle 138: a bug's fix leaves a regression test behind (D236, T-29)
 
 - **Why.** 121 of pixme's 519 tasks are bugs that qa found after the merge (the human's request 01f16ec676). A fix with no test lets the same bug come back.
@@ -4466,3 +4475,12 @@ The gap: when a remote task's Loop fails, D118 blocks the task. When the human u
 - **Limits.** Only reverts of the task's merge are seen, not reverts of its single commits. Work of a reverted task inside another task's branch isn't put back by merging that other task. The release notes count a revert of a revert that was made on a branch as a merge of its own: after a conflict solved that way, a task that is merged and then reverted once more is still listed.
 - **Tests:** TestMergeFixAfterRevert (the regression test; three rounds and a re-apply), TestMergeFixPushed, TestMergeFixNothingToPutBack, TestMergeFixAfterTakingMainIn, TestMergeFixAfterPlainMerge, TestMergeFixConflict, TestMergeFixOldMessages, TestMergeNothingNewPutBackByHand, TestMergeFixFileInTheWay, TestAutoMergeFixAfterRevert, TestAutoMergeFixProtected, TestAutoMergeFixProtectedRename, TestMergeBackedOutOnBranch, and three cases in TestNotes.
 - **Mutants caught:** 14: renames followed in either diff, the builder's own reverts undone before or after they were merged, nothing put back, work the branch doesn't have, replaced work, older reverts undone again, the reverts not named, old and rewritten messages not read, protected paths, the trial merge, an empty re-apply. Two of them only after tests were added.
+
+## Cycle 142: a running git checkout isn't reported as an edit (D240, T-33)
+
+- **Why.** The watcher told the orchestrator that the reviewer had changed six files of T-32 (3c799d7c0d), and nineteen of T-5 the day before (469dcf4186). Both mails have the second of a `git checkout` in the reviewer's reflog, and the worktree was clean. git writes the files first and moves HEAD last, so `git status` shows those written so far as changed. The regression test does it with a checkout that is stopped between files.
+- **D240.** An agent's files outside its writes count once two passes in a row find the same list. A checkout that gets on changes the list from one pass to the next; an edit stays. The last list is in the watcher's state, so a restart in between loses nothing. It goes the other way too: files that are gone for one look only aren't forgotten, and aren't mailed again when they are back (D18).
+- **What it costs.** An edit is reported one pass later (2s), or once the list has stood still for a pass.
+- **Limits.** A checkout that gets no further than about one file between two passes, on a stalled disk or in one huge file, looks like an edit and is still reported. `aw check` looks once, so it can still show a checkout that is running.
+- **Tests:** TestCheckoutIsNoWrite (the regression test: a real checkout, stopped at each file, with no edit, one from before it and one right after), TestWriteViolationsLooksInARow, TestWriteViolationsReportedOnce (two looks, a restart in between, gone for one look).
+- **Mutants caught:** 5: one look enough, the looks not in a row, the last list never renewed or not saved, reported files forgotten too early. One of them only after a test was added.
