@@ -264,7 +264,7 @@ func newH(t *testing.T, w, h int) *harness {
 
 func newWith(t *testing.T, f *fake, w, h int) *harness {
 	hs := &harness{t: t, f: f, now: t0, w: w, h: h}
-	hs.a = New(f, Options{Now: func() time.Time { return hs.now }, Version: "test"})
+	hs.a = New(f, Options{Now: func() time.Time { return hs.now }, Version: "v0.2.0"})
 	hs.send(tea.WindowSizeMsg{Width: w, Height: h})
 	hs.run(hs.a.Init())
 	hs.send(tickMsg{})
@@ -878,7 +878,7 @@ func TestAgentAlertShown(t *testing.T) {
 func TestSpinnerWhileDoing(t *testing.T) {
 	f := fixture()
 	hs := &harness{t: t, f: f, now: t0, w: 120, h: 20}
-	hs.a = New(f, Options{Now: func() time.Time { return hs.now }, Version: "test", Spin: time.Millisecond})
+	hs.a = New(f, Options{Now: func() time.Time { return hs.now }, Version: "v0.2.0", Spin: time.Millisecond})
 	hs.send(tea.WindowSizeMsg{Width: 120, Height: 20})
 	hs.run(hs.a.Init())
 	hs.send(tickMsg{})

@@ -44,6 +44,7 @@ func TestOf(t *testing.T) {
 	}
 }
 
+// D258: a release, or dev. Never a commit hash.
 func TestShort(t *testing.T) {
 	for v, want := range map[string]string{
 		"v0.2.0":                   "v0.2.0",
@@ -51,9 +52,14 @@ func TestShort(t *testing.T) {
 		"v0.2.0-3-gabc1234":        "v0.2.0+3",
 		"v0.2.0-3-gabc1234-dirty":  "v0.2.0+3*",
 		"v1.0.0-rc.1-12-g0123456a": "v1.0.0-rc.1+12",
-		"abc1234":                  "abc1234",
-		"abc1234-dirty":            "abc1234*",
+		"v0.2.0-rc.1":              "v0.2.0-rc.1",
+		"v0.2.0-rc.1-dirty":        "v0.2.0-rc.1*",
+		"abc1234":                  "dev",
+		"abc1234-dirty":            "dev*",
+		"1234567":                  "dev",
+		rev:                        "dev",
 		"dev":                      "dev",
+		"":                         "dev",
 	} {
 		if got := Short(v); got != want {
 			t.Errorf("Short(%q) = %q, want %q", v, got, want)

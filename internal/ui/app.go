@@ -21,7 +21,7 @@ type Options struct {
 	Now     func() time.Time
 	Refresh time.Duration // 0: no automatic refresh (tests send tickMsg themselves)
 	Spin    time.Duration // D149: the spinner's frame time while an action runs; 0: no spinner
-	Version string
+	Version string        // the whole one; the header shows version.Short of it (D258)
 	// [ui] in aw.toml (D86).
 	DefaultView                    string   // a : command; "" = agents
 	Favorites                      []string // agents for the number keys 2-9 (D87)
@@ -1128,21 +1128,13 @@ func (a *App) header() []string {
 			l += fit(logoStyle.Render(logo[i]), logoW)
 		} else if showLogo {
 			used := leftW + ansi.StringWidth(strings.TrimRight(cols[i], " "))
-			v := versionIn(dash(a.opts.Version), max(a.w-used-2, logoW))
+			v := clip(version.Short(a.opts.Version), max(a.w-used-2, logoW)) // no hint is covered (D230)
 			w := max(ansi.StringWidth(v), logoW)
 			l = ansi.Truncate(l, a.w-w, "") + fit(logoStyle.Render(v), w)
 		}
 		out[i] = clip(l, a.w)
 	}
 	return out
-}
-
-// versionIn is v whole where it fits in w cells, which are free of hints, else in short (D230).
-func versionIn(v string, w int) string {
-	if ansi.StringWidth(v) > w {
-		v = clip(version.Short(v), w)
-	}
-	return v
 }
 
 func keyLabel(k string) string { return "<" + strings.ReplaceAll(k, "ctrl+", "ctrl-") + ">" }

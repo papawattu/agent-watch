@@ -4678,3 +4678,12 @@ The gap: when a remote task's Loop fails, D118 blocks the task. When the human u
 - **Live,** with Claude Code (Haiku) and pi (qwen4), at load 48 to 128: 58 prompts sent as soon as the agent was idle, none reported as lost. With a tmux that drops Enters: one dropped, the line went through after the second Enter; all dropped, exit 1 after 3 more, in about 20 s at load 124.
 - **Tests:** TestPromptLostEnter, TestPromptTaken, TestPromptReported, TestPromptReportOfTheLineBefore, TestPromptDrawnLate, TestPromptGivesUp, TestPromptBesideAPersonsText, TestPromptLongText, TestPromptBusyAgent (each for both ways and both harnesses), TestPromptShell (cli); TestPromptWaits (ui); more in TestClaudeCodeInput.
 - **Mutants caught:** 12, one of them only after a change: the check forgot between tries that it had seen the line.
+
+## Cycle 160: the header names the release, never the commit (D258, T-56)
+
+- **Why.** Where there was room, the header under the logo showed `v0.1.1-2-g8870731`, or only a hash for a build without a tag. The human wants the release there.
+- **D258,** which changes D230 for the header. It always shows `version.Short`, at any width: `v0.1.1` on the release's commit, `v0.1.1+2` for a build 2 commits after it, so that this isn't taken for the release, and `*` behind it with changed files. A version that doesn't begin with v and a digit names no release, and is `dev` or `dev*`. The choice by width (`versionIn`) is gone. `aw --version` still has the whole version and the commit.
+- **Limits.** A version too long for the free cells is still cut, with `…`, rather than covering a hint (D230). A release candidate has room at every width that shows the logo; a build many commits after a long tag may not.
+- **Red:** TestShort said `abc1234` for `dev`; TestHeaderVersion found the hash from 59 columns on.
+- **Tests:** TestShort (candidates, hashes, a hash of digits only, nothing at all); TestHeaderVersion (`:agents` and `:usage`, 40 to 200 columns, with colours and in ascii); TestVersion.
+- **Mutants caught:** 7: a hash kept, only a plain tag taken as a release, no `+N`, no `*`, the whole version in the header, cut to the logo's width, no look at the room.

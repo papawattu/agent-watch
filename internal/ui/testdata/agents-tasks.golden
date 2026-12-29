@@ -1,7 +1,7 @@
  Project: acme                <enter> Pane    <r>      Restart  <h> Harness                ┌─┐┬ ┬   
  Team:    4 (3 busy)          <a>     Attach  <ctrl-d> Kill     <H> Save harness           ├─┤│││   
  Tasks:   9 (1 in review)     <p>     Prompt  <s>      Start    <e> Edit aw.toml           ┴ ┴└┴┘   
- Unread:  1   watcher: ok     <m>     Mail    <space>  Mark     <d> Describe               test     
+ Unread:  1   watcher: ok     <m>     Mail    <space>  Mark     <d> Describe               v0.2.0   
 ┌───────────────────────────────────────── Agents(all)[4] ─────────────────────────────────────────┐
 │ NAME           STATE    STATUS  TASK  MODEL            UNREAD  ACTIVITY 1h           TOKENS  AGE │
 │>cox-builder-1  running  busy    T-10  claude-opus-5-6  0       ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁████  20.00M  3h  │

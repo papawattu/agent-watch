@@ -7,7 +7,7 @@ import (
 	"agent-watch/internal/version"
 )
 
-// D230: aw --version works outside a project, and the header shows the same version.
+// D230: aw --version works outside a project, and the TUI gets the same version, which its header shortens (D258).
 func TestVersion(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
@@ -19,6 +19,6 @@ func TestVersion(t *testing.T) {
 		t.Fatal(err)
 	}
 	if o.Version != version.Get().Version {
-		t.Errorf("the header's version: %q, want %q", o.Version, version.Get().Version)
+		t.Errorf("the TUI's version: %q, want %q", o.Version, version.Get().Version)
 	}
 }
