@@ -19,6 +19,7 @@ import (
 // assigned) and is refused closing the human's; what's still open past escalate is the human's
 // decision in aw decisions and the summary.
 func TestGroomCommand(t *testing.T) {
+	t.Parallel()
 	e := initialised(t)
 	board := &task.Board{Dir: filepath.Join(e.root, ".aw", "tasks"), Now: func() time.Time { e.clk = e.clk.Add(time.Second); return e.clk }}
 	move := func(id string, steps ...string) {
@@ -157,6 +158,7 @@ func TestGroomCommand(t *testing.T) {
 // D202: with no agent holding task.manage there's no one to mail: the findings go straight to
 // the human's decisions.
 func TestGroomWithoutOrchestrator(t *testing.T) {
+	t.Parallel()
 	e := harnessProject(t, map[string]string{"builder": ""})
 	e.run("", "task", "new", "-s", "Login form")
 	e.clk = e.clk.Add(3 * time.Hour)
@@ -175,6 +177,7 @@ func TestGroomWithoutOrchestrator(t *testing.T) {
 
 // D202: on by default in auto mode, like the other built-in jobs; off = true turns it off there too.
 func TestGroomOnInAutoMode(t *testing.T) {
+	t.Parallel()
 	e := initialised(t)
 	p := e.project()
 	if p.groomOn() {

@@ -12,6 +12,7 @@ import (
 
 // D135: aw harness shows, switches and clears an agent's harness; only the human may switch.
 func TestHarnessCmd(t *testing.T) {
+	t.Parallel()
 	e := harnessProject(t, map[string]string{"pib": piThenClaude})
 	e.path = []string{"pi", "claude"}
 	e.run("", "up", "--no-watch")
@@ -39,6 +40,7 @@ func TestHarnessCmd(t *testing.T) {
 
 // D135: the TUI backend parses "<runtime> [model]" and "" (clear).
 func TestParseHarness(t *testing.T) {
+	t.Parallel()
 	for in, want := range map[string]string{"": "<nil>", "persona": "<nil>", "pi": "pi/", " claude-code  claude-opus-5-5 ": "claude-code/claude-opus-5-5"} {
 		o, err := parseHarness(in)
 		got := "<nil>"
@@ -59,6 +61,7 @@ func TestParseHarness(t *testing.T) {
 // D136: --handoff needs the watcher for a running agent; with it, the switch waits, and aw harness
 // says so.
 func TestHarnessCmdHandoff(t *testing.T) {
+	t.Parallel()
 	e := harnessProject(t, map[string]string{"pib": piThenClaude})
 	e.path = []string{"pi", "claude"}
 	e.run("", "up", "--no-watch")
@@ -81,6 +84,7 @@ func TestHarnessCmdHandoff(t *testing.T) {
 // D137: aw harness <agent> coxswain stops it and says which tasks carry over; it shows as
 // switched; switching back is refused while a task is in progress there, then starts it.
 func TestHarnessCmdCoxswain(t *testing.T) {
+	t.Parallel()
 	e := initialised(t)
 	home := filepath.Join(e.root, ".aw")
 	os.WriteFile(filepath.Join(home, "aw.toml"), []byte("[team]\norchestrator = 1\n[coxswain]\ncontext = \"kc\"\n"+
@@ -131,6 +135,7 @@ func TestHarnessCmdCoxswain(t *testing.T) {
 // D139: --save writes the switched harness into aw.toml as the agent's own, drops the switch
 // without restarting the agent, and restarts the watcher so it reads the new aw.toml.
 func TestHarnessSave(t *testing.T) {
+	t.Parallel()
 	e := harnessProject(t, map[string]string{"pib": piThenClaude})
 	e.path = []string{"pi", "claude"}
 	e.run("", "up", "--no-watch")
@@ -171,6 +176,7 @@ func TestHarnessSave(t *testing.T) {
 // a template with a local runtime, so the save comments the template line out instead of leaving
 // it to break aw.toml — and the agent shows no longer switched.
 func TestHarnessSaveTemplate(t *testing.T) {
+	t.Parallel()
 	e := initialised(t)
 	home := filepath.Join(e.root, ".aw")
 	doc := "---\nname: pib\nworkspace: main\nmodel: claude-opus-5-5\n---\nYou are {{.Agent}}.\n"
@@ -200,6 +206,7 @@ func TestHarnessSaveTemplate(t *testing.T) {
 
 // D139: a switch to coxswain is saved as runtime = "coxswain"; the agent stays remote.
 func TestHarnessSaveCoxswain(t *testing.T) {
+	t.Parallel()
 	e := initialised(t)
 	home := filepath.Join(e.root, ".aw")
 	os.WriteFile(filepath.Join(home, "aw.toml"), []byte("[team]\norchestrator = 1\n[coxswain]\ncontext = \"kc\"\n"+

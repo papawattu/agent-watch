@@ -123,6 +123,7 @@ func at(m map[string]any, path ...any) any {
 // R2 (D154): aw run snapshots the worktree, uncommitted and untracked files included, pushes it,
 // runs the command in a Job on a sandbox node, prints its output, and cleans up after itself.
 func TestRunJob(t *testing.T) {
+	t.Parallel()
 	e := initialised(t)
 	e.fails("builder-1", "[run]", "run", "--", "go", "test")
 	if len(e.ran) != 0 {
@@ -248,6 +249,7 @@ func TestRunJob(t *testing.T) {
 
 // R3 (D154): the command's exit code is aw run's; a failed clone shows the clone's output.
 func TestRunFails(t *testing.T) {
+	t.Parallel()
 	e, bare := runProject(t, "")
 	f := &fakeJob{doneAt: 1, failed: true, exit: "3"}
 	e.respond = f.respond(e)
@@ -276,6 +278,7 @@ func TestRunFails(t *testing.T) {
 
 // R4 (D154): a Job that doesn't finish within the timeout is deleted, and aw run says so.
 func TestRunTimeout(t *testing.T) {
+	t.Parallel()
 	e, bare := runProject(t, "timeout = \"1m\"\n")
 	f := &fakeJob{}
 	e.respond = f.respond(e)
@@ -301,6 +304,7 @@ func TestRunTimeout(t *testing.T) {
 // container starts, a log that grows is printed as it grows, a failed read is retried on the next
 // poll, and a command that ends before aw sees it start is printed whole.
 func TestRunLive(t *testing.T) {
+	t.Parallel()
 	e, _ := runProject(t, "")
 	f := &fakeJob{startAt: 2, doneAt: 5, exit: "0"}
 	e.respond = f.respond(e)

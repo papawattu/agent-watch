@@ -10,6 +10,7 @@ import (
 
 // C7 (D35, D36): send and reply as the human, with the real store.
 func TestTUIBackendMail(t *testing.T) {
+	t.Parallel()
 	e := initialised(t)
 	b := e.backend("")
 	if err := b.Send(ui.Outgoing{To: []string{"builder-1"}, Subject: "Hello", Kind: "question", Task: "", Body: "hi\nthere"}); err != nil {
@@ -56,6 +57,7 @@ func inbox(t *testing.T, e *env, box string) []*mail.Message {
 
 // C8 (D37): assign, block and unblock through the same code as the CLI.
 func TestTUIBackendTasks(t *testing.T) {
+	t.Parallel()
 	e := initialised(t)
 	b := e.backend("")
 	e.run("", "task", "new", "-s", "Login")
@@ -91,6 +93,7 @@ func TestTUIBackendTasks(t *testing.T) {
 
 // C8 (D37): the branch diff, with git.
 func TestTUIBackendDiff(t *testing.T) {
+	t.Parallel()
 	e := gitProject(t)
 	e.toReview()
 	d, err := e.backend("").Diff("T-1")

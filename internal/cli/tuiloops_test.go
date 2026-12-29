@@ -97,6 +97,7 @@ func states(t *testing.T) []byte { return mustRead(t, "../coxswain/testdata/stat
 // T-19 (D228): with a list that doesn't answer, Load has everything else, says that the Loops are
 // loading, and starts no second list. The first view and a switch back after the poll both.
 func TestTUIBackendLoopsDontBlock(t *testing.T) {
+	t.Parallel()
 	e := queueEnv(t)
 	e.vars["XDG_STATE_HOME"] = t.TempDir()
 	home, other := filepath.Join(e.root, ".aw"), projectIn(t, e, "other")
@@ -139,6 +140,7 @@ func TestTUIBackendLoopsDontBlock(t *testing.T) {
 
 // T-19: a list that answers after a switch is its own project's, which has it when shown again.
 func TestTUIBackendLoopsAfterSwitch(t *testing.T) {
+	t.Parallel()
 	e := coxEnv(t)
 	e.vars["XDG_STATE_HOME"] = t.TempDir()
 	home, other := filepath.Join(e.root, ".aw"), projectIn(t, e, "other")
@@ -173,6 +175,7 @@ func TestTUIBackendLoopsAfterSwitch(t *testing.T) {
 // T-19: an edit of [coxswain] drops the Loops, and the answer of a list from before it. The new
 // context's list waits for that one to end: one at a time. Any other edit keeps them on screen.
 func TestTUIBackendLoopsConfigEdit(t *testing.T) {
+	t.Parallel()
 	e := coxEnv(t)
 	e.vars["XDG_STATE_HOME"] = t.TempDir()
 	home, other := filepath.Join(e.root, ".aw"), projectIn(t, e, "other")

@@ -15,6 +15,7 @@ import (
 // generated hook command itself, with the real aw, as Claude Code does: exit 0 lets the edit
 // through and only exit 2 blocks it, so every failure must be a 2.
 func TestEditGuardHook(t *testing.T) {
+	t.Parallel()
 	aw := filepath.Join(t.TempDir(), "aw")
 	if out, err := exec.Command("go", "build", "-o", aw, "agent-watch/cmd/aw").CombinedOutput(); err != nil {
 		t.Fatalf("build: %v\n%s", err, out)

@@ -130,6 +130,7 @@ func initialised(t *testing.T) *env {
 
 // I1
 func TestInitAndWho(t *testing.T) {
+	t.Parallel()
 	e := initialised(t)
 	if _, err := os.Stat(filepath.Join(e.root, ".aw", "aw.toml")); err != nil {
 		t.Fatal(err)
@@ -148,6 +149,7 @@ func TestInitAndWho(t *testing.T) {
 
 // I2
 func TestInitTwice(t *testing.T) {
+	t.Parallel()
 	e := initialised(t)
 	toml := filepath.Join(e.root, ".aw", "aw.toml")
 	os.WriteFile(toml, []byte("# edited\n[team]\nqa = 1\n"), 0o644)
@@ -159,6 +161,7 @@ func TestInitTwice(t *testing.T) {
 
 // H1 + H2
 func TestHomeDiscovery(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.fails("", "aw init", "who")
 
@@ -179,6 +182,7 @@ func TestHomeDiscovery(t *testing.T) {
 
 // U1 + U2 (worktree personas need git, so use a main-only team here)
 func TestUpDown(t *testing.T) {
+	t.Parallel()
 	e := initialised(t)
 	os.WriteFile(filepath.Join(e.root, ".aw", "aw.toml"), []byte("[team]\norchestrator = 1\narchitect = 1\ndevops = 1\n"), 0o644)
 	if out := e.run("", "up", "--no-watch", "devops"); !strings.Contains(out, "devops") || len(e.tmux.Created) != 1 {
@@ -199,6 +203,7 @@ func TestUpDown(t *testing.T) {
 
 // E1
 func TestMailFlow(t *testing.T) {
+	t.Parallel()
 	e := initialised(t)
 	e.run("", "task", "new", "-s", "Build it") // D5: --task must name an existing task
 	out := e.run("orchestrator", "mail", "send", "builder-1", "-s", "Do T-1", "--kind", "task", "--task", "T-1", "-m", "Please build it.")
@@ -228,6 +233,7 @@ func TestMailFlow(t *testing.T) {
 
 // E2
 func TestMailBodyFromStdin(t *testing.T) {
+	t.Parallel()
 	e := initialised(t)
 	if _, err := e.runIn("qa", "multi\nline body\n", "mail", "send", "orchestrator", "-s", "report"); err != nil {
 		t.Fatal(err)
@@ -239,6 +245,7 @@ func TestMailBodyFromStdin(t *testing.T) {
 
 // E3
 func TestJSONOutput(t *testing.T) {
+	t.Parallel()
 	e := initialised(t)
 	e.run("", "task", "new", "-s", "Something") // D5
 	e.run("qa", "mail", "send", "orchestrator", "-s", "hi", "--kind", "bug", "--task", "T-1", "-m", "x")
@@ -261,6 +268,7 @@ func TestJSONOutput(t *testing.T) {
 
 // E4 + E5
 func TestMailSenderAndErrors(t *testing.T) {
+	t.Parallel()
 	e := initialised(t)
 	e.run("", "mail", "send", "orchestrator", "-s", "from the operator", "-m", "x")
 	if msg := e.run("orchestrator", "mail", "read", "latest"); !strings.Contains(msg, "From: human") {
@@ -272,6 +280,7 @@ func TestMailSenderAndErrors(t *testing.T) {
 
 // ST1 + ST2
 func TestStatusCommand(t *testing.T) {
+	t.Parallel()
 	e := initialised(t)
 	e.run("qa", "status", "busy")
 	b, err := os.ReadFile(filepath.Join(e.root, ".aw", "state", "qa.status"))
@@ -288,6 +297,7 @@ func TestStatusCommand(t *testing.T) {
 // D142: Claude Code's Notification hook also fires after ~60s idle. With --notification, aw
 // status reads the hook's input and reports waiting only for a prompt or a question.
 func TestStatusNotification(t *testing.T) {
+	t.Parallel()
 	e := initialised(t)
 	read := func() string {
 		b, _ := os.ReadFile(filepath.Join(e.root, ".aw", "state", "qa.status"))
@@ -330,6 +340,7 @@ func TestStatusNotification(t *testing.T) {
 
 // attach replaces the process with tmux attach on the project's socket.
 func TestAttach(t *testing.T) {
+	t.Parallel()
 	e := initialised(t)
 	e.run("", "attach", "qa")
 	if len(e.execd) != 1 || !strings.Contains(strings.Join(e.execd[0], " "), "attach-session -t =aw-qa") {
@@ -341,6 +352,7 @@ func TestAttach(t *testing.T) {
 // D124: aw attach runs tmux with tmux.AttachArgs, which bind C-q to come back
 // (TestIntegrationDetachKey checks them against real tmux).
 func TestAttachDetachKey(t *testing.T) {
+	t.Parallel()
 	e := initialised(t)
 	e.run("", "attach", "qa")
 	want := strings.Join(append([]string{"tmux"}, tmux.AttachArgs(e.execd[0][2], "qa")...), " ")
@@ -359,6 +371,7 @@ func mainTeam(t *testing.T) *env {
 
 // P1
 func TestPrompt(t *testing.T) {
+	t.Parallel()
 	e := mainTeam(t)
 	e.fails("", "not running", "prompt", "architect", "hello")
 	if len(e.tmux.Sent) != 0 {
@@ -378,6 +391,7 @@ func TestPrompt(t *testing.T) {
 
 // P2
 func TestPeek(t *testing.T) {
+	t.Parallel()
 	e := mainTeam(t)
 	e.fails("", "not running", "peek", "architect")
 	e.run("", "up")
@@ -390,6 +404,7 @@ func TestPeek(t *testing.T) {
 
 // W13
 func TestUpStartsWatcherAndDownStopsIt(t *testing.T) {
+	t.Parallel()
 	e := mainTeam(t)
 	e.run("", "up")
 	w, ok := e.tmux.Sessions["aw-watcher"]
@@ -421,6 +436,7 @@ func TestUpStartsWatcherAndDownStopsIt(t *testing.T) {
 
 // W11
 func TestWatchOnce(t *testing.T) {
+	t.Parallel()
 	e := mainTeam(t)
 	e.run("", "up", "--no-watch")
 	e.tmux.Sessions["aw-architect"].Dead = true
@@ -446,6 +462,7 @@ func TestWatchOnce(t *testing.T) {
 // V3b: the CLI watcher reads tasks and the aw.toml timings: an idle architect with an
 // in-progress task gets a work nudge after idle_after.
 func TestWatchWorkNudgeFromConfig(t *testing.T) {
+	t.Parallel()
 	e := mainTeam(t)
 	cfg := filepath.Join(e.root, ".aw", "aw.toml")
 	raw, err := os.ReadFile(cfg)
@@ -472,6 +489,7 @@ func TestWatchWorkNudgeFromConfig(t *testing.T) {
 
 // V1: aw who shows a stuck agent's alert.
 func TestWhoShowsAlert(t *testing.T) {
+	t.Parallel()
 	e := mainTeam(t)
 	e.run("", "up", "--no-watch")
 	e.run("architect", "status", "idle")
@@ -506,6 +524,7 @@ func TestWhoShowsAlert(t *testing.T) {
 
 // W7 wired into the CLI with the default team's personas.
 func TestSendRespectsAllowFrom(t *testing.T) {
+	t.Parallel()
 	e := initialised(t)
 	e.fails("builder-1", "does not accept", "mail", "send", "product-owner", "-s", "hi", "-m", "x")
 	e.run("orchestrator", "mail", "send", "product-owner", "-s", "hi", "-m", "x")
@@ -514,6 +533,7 @@ func TestSendRespectsAllowFrom(t *testing.T) {
 // aw restart: agents are stopped and started again; the watcher (and anything else in its
 // session, such as the TUI) is left alone.
 func TestRestart(t *testing.T) {
+	t.Parallel()
 	e := initialised(t)
 	os.WriteFile(filepath.Join(e.root, ".aw", "aw.toml"), []byte("[team]\norchestrator = 1\narchitect = 1\ndevops = 1\n"), 0o644)
 	e.run("", "up")
@@ -549,6 +569,7 @@ func TestRestart(t *testing.T) {
 
 // D143: owns says whether a task is still the agent's to do: its owner and open.
 func TestOwns(t *testing.T) {
+	t.Parallel()
 	ts := []*task.Task{
 		{ID: "T-1", Owner: "cox-1", State: "in-progress"},
 		{ID: "T-2", Owner: "builder-2", State: "in-progress"}, // moved

@@ -8,6 +8,7 @@ import (
 // D191: aw guide prints a reference on demand: an agent sees the ones its capabilities allow,
 // the human sees them all, and no topic lists them.
 func TestGuide(t *testing.T) {
+	t.Parallel()
 	e := initialised(t)
 	if out := e.run("qa", "guide", "test-strategy"); !strings.Contains(out, "qa/test-map.json") {
 		t.Fatalf("qa:\n%.300s", out)

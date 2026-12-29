@@ -19,6 +19,7 @@ func (e *env) mailFiles() int {
 
 // D234: aw task note puts a line on the task: no mail, no move. aw task show has it whole.
 func TestTaskNote(t *testing.T) {
+	t.Parallel()
 	e := initialised(t)
 	e.moved("builder-1", inReview...)
 	before, mails := e.onFile("T-1"), e.mailFiles()
@@ -56,6 +57,7 @@ func TestTaskNote(t *testing.T) {
 
 // D234: whoever follows the board sees others' notes there, cut to a line, once.
 func TestTaskNoteChanged(t *testing.T) {
+	t.Parallel()
 	e := initialised(t)
 	e.moved("builder-1", inReview...)
 	changed := func(as string, more ...string) string {
@@ -90,6 +92,7 @@ func TestTaskNoteChanged(t *testing.T) {
 // D234 (T-24's review): a filter on the first look hides tasks. The next look without it treats those
 // as a first look does: where each open one stands, and nothing of the finished ones.
 func TestTaskListChangedFirstFiltered(t *testing.T) {
+	t.Parallel()
 	e := initialised(t)
 	e.moved("builder-1", inReview...) // T-1
 	for _, s := range []string{"Done with", "New", "Assigned"} {
@@ -132,6 +135,7 @@ func TestTaskListChangedFirstFiltered(t *testing.T) {
 // do. Not where a note wouldn't: to the human, from the human, about no task or a finished one, or
 // where the sender may not write one.
 func TestStatusHint(t *testing.T) {
+	t.Parallel()
 	const hint = "aw task note T-1"
 	e := initialised(t)
 	e.moved("builder-1", inReview...)
@@ -171,6 +175,7 @@ func TestStatusHint(t *testing.T) {
 // D234: a builder that writes notes and doesn't move is still found: the watcher's clocks don't see
 // notes.
 func TestNotesDontHideStale(t *testing.T) {
+	t.Parallel()
 	for _, notes := range []bool{false, true} {
 		e := gitProject(t)
 		e.team("[team]\norchestrator = 1\nbuilder = 2\nreviewer = 1\n")

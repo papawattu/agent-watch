@@ -18,6 +18,7 @@ func toApproved(t *testing.T) *env {
 
 // Q1 + Q3 (D89, D90)
 func TestMergeSyncsQA(t *testing.T) {
+	t.Parallel()
 	e := toApproved(t)
 	e.run("", "up", "--no-watch", "builder-2") // clean, on its base, and behind main: syncable but not qa
 	q, b := e.worktree("qa"), e.worktree("builder-2")
@@ -46,6 +47,7 @@ func TestMergeSyncsQA(t *testing.T) {
 
 // Q2: aw never moves a worktree qa is using.
 func TestMergeLeavesBusyQAAlone(t *testing.T) {
+	t.Parallel()
 	for name, setup := range map[string]struct {
 		prep    func(e *env, q string)
 		mention string
@@ -82,6 +84,7 @@ func TestMergeLeavesBusyQAAlone(t *testing.T) {
 
 // Q4: the watcher catches merges done outside aw.
 func TestWatchSyncsQA(t *testing.T) {
+	t.Parallel()
 	e := gitProject(t)
 	e.run("", "up", "--no-watch", "qa")
 	e.git(e.root, "switch", "-q", "-c", "hotfix")

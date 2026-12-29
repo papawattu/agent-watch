@@ -30,6 +30,7 @@ func coxEnv(t *testing.T) *env {
 
 // C2 (D96)
 func TestLoopList(t *testing.T) {
+	t.Parallel()
 	e := initialised(t)
 	e.fails("", "not configured", "loop", "list")
 	if len(e.ran) != 0 {
@@ -49,6 +50,7 @@ func TestLoopList(t *testing.T) {
 
 // C3 (D96): acting on a loop is the human's, with exactly one argv and no shell.
 func TestLoopActions(t *testing.T) {
+	t.Parallel()
 	e := coxEnv(t)
 	n := len(e.ran)
 	e.fails("orchestrator", "loop.approve capability", "loop", "approve", "awaiting") // D146: not in its persona
@@ -85,6 +87,7 @@ func TestLoopActions(t *testing.T) {
 
 // C4 (D97)
 func TestWhoShowsLoops(t *testing.T) {
+	t.Parallel()
 	if out := initialised(t).run("", "who"); strings.Contains(out, "coxswain") {
 		t.Fatalf("off: %s", out)
 	}
@@ -101,6 +104,7 @@ func TestWhoShowsLoops(t *testing.T) {
 // C1 (cycle 22, D98): the TUI backend lists Loops at most once per poll, and a cluster error
 // never fails Load.
 func TestTUIBackendLoops(t *testing.T) {
+	t.Parallel()
 	e := coxEnv(t)
 	b, err := newTUIBackend(e.deps("", &bytes.Buffer{}, &bytes.Buffer{}, ""))
 	if err != nil {
@@ -145,6 +149,7 @@ func TestTUIBackendLoops(t *testing.T) {
 
 // C1 (cycle 23): aw watch mails the human about a Loop event from the cluster.
 func TestWatchLoops(t *testing.T) {
+	t.Parallel()
 	e := coxEnv(t)
 	if out := e.run("", "watch", "--once"); strings.Contains(out, "loop") {
 		t.Fatalf("the first pass mails nothing: %s", out)
@@ -181,6 +186,7 @@ func remoteEnv(t *testing.T) *env {
 
 // R4 (cycle 24, D106-D108)
 func TestRemoteAgentCLI(t *testing.T) {
+	t.Parallel()
 	e := remoteEnv(t)
 	e.run("", "up", "--no-watch")
 	out := e.run("", "who")
@@ -207,6 +213,7 @@ func TestRemoteAgentCLI(t *testing.T) {
 
 // R4b: the TUI shows the remote agent with its Loop status, and refuses its pane.
 func TestTUIBackendRemote(t *testing.T) {
+	t.Parallel()
 	e := remoteEnv(t)
 	b, err := newTUIBackend(e.deps("", &bytes.Buffer{}, &bytes.Buffer{}, ""))
 	if err != nil {
@@ -225,6 +232,7 @@ func TestTUIBackendRemote(t *testing.T) {
 
 // C1 (cycle 25): aw watch dispatches a remote agent's task; aw task start refuses it.
 func TestWatchDispatches(t *testing.T) {
+	t.Parallel()
 	e := gitProject(t)
 	bare := t.TempDir()
 	e.git(bare, "init", "-q", "--bare")
@@ -320,6 +328,7 @@ func TestWatchDispatches(t *testing.T) {
 // The TUI picks up aw.toml edits on its next refresh: a remote agent added while it runs
 // shows up without restarting it (D114).
 func TestTUIBackendReloadsConfig(t *testing.T) {
+	t.Parallel()
 	e := remoteEnv(t)
 	cfg := filepath.Join(e.root, ".aw", "aw.toml")
 	full, _ := os.ReadFile(cfg)
@@ -360,6 +369,7 @@ func TestTUIBackendReloadsConfig(t *testing.T) {
 
 // C4 (D126): aw loop purge deletes old Loops now; --dry-run lists them; it's for the human.
 func TestLoopPurge(t *testing.T) {
+	t.Parallel()
 	e := gitProject(t)
 	os.WriteFile(filepath.Join(e.root, ".aw", "aw.toml"), []byte("[settings]\nproject = \"acme\"\n[team]\norchestrator = 1\nreviewer = 1\n"+
 		"[[agent]]\nname = \"cox-builder-1\"\npersona = \"builder\"\nruntime = \"coxswain\"\n"+
@@ -404,6 +414,7 @@ func TestLoopPurge(t *testing.T) {
 
 // C5 (D126): the watcher deletes old Loops itself, after the default loop_retention (24h).
 func TestWatchCleansUpLoops(t *testing.T) {
+	t.Parallel()
 	e := gitProject(t)
 	os.WriteFile(filepath.Join(e.root, ".aw", "aw.toml"), []byte("[settings]\nproject = \"acme\"\n[team]\norchestrator = 1\nreviewer = 1\n"+
 		"[[agent]]\nname = \"cox-builder-1\"\npersona = \"builder\"\nruntime = \"coxswain\"\n"+
@@ -433,6 +444,7 @@ func TestWatchCleansUpLoops(t *testing.T) {
 
 // The watcher's dispatcher gets loop_stall and loop_retention from aw.toml (D126, D127).
 func TestDispatcherSettings(t *testing.T) {
+	t.Parallel()
 	e := gitProject(t)
 	os.WriteFile(filepath.Join(e.root, ".aw", "aw.toml"), []byte("[team]\norchestrator = 1\n"+
 		"[[agent]]\nname = \"cox-builder-1\"\npersona = \"builder\"\nruntime = \"coxswain\"\n"+
@@ -453,6 +465,7 @@ func TestDispatcherSettings(t *testing.T) {
 
 // TestDispatcherSettingsFoldMailOff: fold_mail = false disables mail folding in the dispatcher (D156).
 func TestDispatcherSettingsFoldMailOff(t *testing.T) {
+	t.Parallel()
 	e := gitProject(t)
 	os.WriteFile(filepath.Join(e.root, ".aw", "aw.toml"), []byte("[team]\norchestrator = 1\n"+
 		"[[agent]]\nname = \"cox-builder-1\"\npersona = \"builder\"\nruntime = \"coxswain\"\n"+
@@ -471,6 +484,7 @@ func TestDispatcherSettingsFoldMailOff(t *testing.T) {
 // The watcher's lines for remote-agent events nothing else in a one-pass CLI run can produce:
 // a resumed Loop needs two passes (pause, then unblock), and a failed pod list a broken cluster.
 func TestPrintRemoteReport(t *testing.T) {
+	t.Parallel()
 	var b bytes.Buffer
 	printReport(&b, watch.Report{Resumed: []string{"T-4 cox-builder-1-t-4-1"}, Retried: []string{"T-5 cox-builder-1-t-5-2 VerifyInfraFailed"},
 		Held:    map[string]string{"builder-2": "vllm is full (1 of 1 slots busy)"},
@@ -499,6 +513,7 @@ func TestPrintRemoteReport(t *testing.T) {
 // D146: an agent whose persona has loop.approve may approve or reject a plan, and nothing else
 // the human does with a Loop. One without it may do neither.
 func TestLoopApproveCapability(t *testing.T) {
+	t.Parallel()
 	e := coxEnv(t)
 	path := filepath.Join(e.root, ".aw", "personas", "orchestrator.md")
 	raw, err := os.ReadFile(path)
@@ -547,6 +562,7 @@ func coxSelEnv(t *testing.T) *env {
 // bare name or ns/name — so one project's agents can't act on another's Loops in a shared
 // namespace. Without a selector, a qualified ref passes through unchecked as before.
 func TestLoopSelectorScopesActions(t *testing.T) {
+	t.Parallel()
 	e := coxSelEnv(t)
 	path := filepath.Join(e.root, ".aw", "personas", "orchestrator.md")
 	raw, err := os.ReadFile(path)
@@ -595,6 +611,7 @@ func TestLoopSelectorScopesActions(t *testing.T) {
 // D159: the cluster file's max_active reaches the dispatcher, which counts every Loop in the
 // namespaces (no project selector); a broken cluster file stops aw with its path.
 func TestDispatcherClusterSettings(t *testing.T) {
+	t.Parallel()
 	e := gitProject(t)
 	os.WriteFile(filepath.Join(e.root, ".aw", "aw.toml"), []byte("[team]\norchestrator = 1\n"+
 		"[[agent]]\nname = \"cox-builder-1\"\npersona = \"builder\"\nruntime = \"coxswain\"\n"+
@@ -673,6 +690,7 @@ func TestDispatcherClusterSettings(t *testing.T) {
 // D160: approve and reject retry, 15s apart and 3 tries in all, while coxswain's plan-reading
 // peek pod is still pending; any other error fails at once.
 func TestLoopApproveRetriesPendingPeek(t *testing.T) {
+	t.Parallel()
 	const pending = "Error: read the plan (to compute its hash): cli: plan peek pod did not run (phase=Pending)\n"
 	// script answers cox approve/reject calls in turn with fails (pending or other), then succeeds.
 	script := func(e *env, fails ...string) *[][]string {
@@ -732,6 +750,7 @@ func TestLoopApproveRetriesPendingPeek(t *testing.T) {
 // D161: cluster.toml's endpoint slots, groups and Loop endpoint reach the watcher, and with a Loop
 // endpoint it lists every project's Loops (no selector) to count them on the model.
 func TestWatcherClusterSettings(t *testing.T) {
+	t.Parallel()
 	e := gitProject(t)
 	os.WriteFile(filepath.Join(e.root, ".aw", "aw.toml"), []byte("[team]\norchestrator = 1\n"+
 		"[coxswain]\ncontext = \"kc\"\nnamespaces = [\"aw-cox\"]\nselector = \"agent-watch/project=acme\"\n"), 0o644)
@@ -771,6 +790,7 @@ func TestWatcherClusterSettings(t *testing.T) {
 // D170 (auto-loops A3): an agent's approve is re-checked against aw's rules and refused with the
 // rule's reason; the human's isn't. A plan that can't be read refuses an agent's approve too.
 func TestLoopApproveRules(t *testing.T) {
+	t.Parallel()
 	e := coxEnv(t)
 	path := filepath.Join(e.root, ".aw", "personas", "orchestrator.md")
 	raw, _ := os.ReadFile(path)
@@ -799,6 +819,7 @@ func TestLoopApproveRules(t *testing.T) {
 // D170: [auto] approve and approve_wait reach the watcher, whose plan check reads the plan with
 // cox and applies the rules.
 func TestWatcherAutoApprove(t *testing.T) {
+	t.Parallel()
 	e := coxEnv(t)
 	cfg := filepath.Join(e.root, ".aw", "aw.toml")
 	orig, _ := os.ReadFile(cfg)

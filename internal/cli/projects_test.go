@@ -35,6 +35,7 @@ func rowNamed(rows []ui.ProjectRow, name string) (ui.ProjectRow, bool) {
 // D134: init and up remember a project; one with aw processes running is found from AW_HOME;
 // a remembered one whose aw.toml is gone isn't offered.
 func TestProjectsKnown(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.vars["XDG_STATE_HOME"] = t.TempDir()
 	e.run("", "init")
@@ -75,6 +76,7 @@ func TestProjectsKnown(t *testing.T) {
 // D134: Switch shows the other project from then on, and an edit to its aw.toml reloads it,
 // not the project in the current directory.
 func TestProjectsSwitchBackend(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.vars["XDG_STATE_HOME"] = t.TempDir()
 	e.run("", "init")
@@ -110,6 +112,7 @@ func TestProjectsSwitchBackend(t *testing.T) {
 // D162: every other project's running, busy local agents are counted on their endpoints, for the
 // watcher's shared capacity; this project's own agents and idle ones aren't.
 func TestOtherProjectsBusy(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.vars["XDG_STATE_HOME"] = t.TempDir()
 	e.run("", "init")

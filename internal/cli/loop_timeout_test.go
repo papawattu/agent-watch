@@ -21,6 +21,7 @@ func hangingKubectl(t *testing.T) string {
 }
 
 // D213: a hung API server is given up on after poll_timeout, and the Loops say so.
+// Not parallel: a test that forks meanwhile could still have the script it writes open, and then it doesn't run (ETXTBSY).
 func TestTUIBackendLoopsTimeout(t *testing.T) {
 	e := initialised(t)
 	cfg := filepath.Join(e.root, ".aw", "aw.toml")
@@ -45,6 +46,7 @@ func TestTUIBackendLoopsTimeout(t *testing.T) {
 // D213: a list that times out keeps the last Loops, and the next one waits a whole poll from
 // when it gave up, so a cluster that's down isn't asked back to back.
 func TestTUIBackendLoopsTimeoutFakeRunner(t *testing.T) {
+	t.Parallel()
 	e := coxEnv(t)
 	b, err := newTUIBackend(e.deps("", &bytes.Buffer{}, &bytes.Buffer{}, ""))
 	if err != nil {
@@ -70,6 +72,7 @@ func TestTUIBackendLoopsTimeoutFakeRunner(t *testing.T) {
 	}
 }
 
+// Not parallel: a test that forks meanwhile could still have the script it writes open, and then it doesn't run (ETXTBSY).
 func TestExecRunner(t *testing.T) {
 	r := execRunner{timeout: 200 * time.Millisecond}
 	if _, err := r.Run([]string{hangingKubectl(t)}); err == nil || err.Error() != "kubectl: no answer in 200ms" {
@@ -89,6 +92,7 @@ func TestExecRunner(t *testing.T) {
 
 // D213: kubectl-cox may wait on a pod for 30s, so it doesn't get the poll's limit.
 func TestCoxClientLimits(t *testing.T) {
+	t.Parallel()
 	e := coxEnv(t)
 	d := e.deps("", &bytes.Buffer{}, &bytes.Buffer{}, "")
 	d.Run = nil

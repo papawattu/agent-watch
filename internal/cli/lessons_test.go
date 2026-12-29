@@ -32,6 +32,7 @@ func (e *env) withCoach() {
 // next digest reports what the last review cost; aw lessons review sends one now (the human only);
 // aw lessons digest prints it without mailing.
 func TestLessonsJob(t *testing.T) {
+	t.Parallel()
 	e := usageEnv(t) // qa's turns at 08:00, the orchestrator's at 09:00 on 2026-12-05
 	e.clk = time.Date(2026, 12, 5, 8, 50, 0, 0, time.UTC)
 	e.run("qa", "mail", "send", "orchestrator", "-s", "T-1?", "-m", "Is T-1 ready for qa yet, or is the builder still working on the upload form?")
@@ -129,6 +130,7 @@ func TestLessonsJob(t *testing.T) {
 // D203 (Q1): the coach reviews the digest when the team has one; with neither a coach nor a
 // task.manage holder nobody is mailed.
 func TestLessonsToCoach(t *testing.T) {
+	t.Parallel()
 	e := initialised(t)
 	e.withCoach()
 	e.run("qa", "mail", "send", "orchestrator", "-s", "x", "-m", "x")
@@ -148,6 +150,7 @@ func TestLessonsToCoach(t *testing.T) {
 
 // D203: on by default in auto mode, like the other built-in jobs; off = true turns it off there too.
 func TestLessonsOnInAutoMode(t *testing.T) {
+	t.Parallel()
 	e := initialised(t)
 	p := e.project()
 	if p.lessonsOn() {
@@ -176,6 +179,7 @@ const builderPatch = `--- a/.aw/personas/builder.md
 // accepts or rejects; accepting applies a patch confined to .aw/, or leaves the files as they
 // were and says why; a lesson about aw goes to aw's backlog; proposed lessons are decisions.
 func TestLessonCommands(t *testing.T) {
+	t.Parallel()
 	e := initialised(t)
 	e.withCoach()
 	persona := filepath.Join(e.root, ".aw", "personas", "builder.md")
@@ -307,6 +311,7 @@ func TestLessonCommands(t *testing.T) {
 // D203: a line the human types into an agent is kept with its text, so the digest can find the
 // same fix typed twice.
 func TestPromptLogsText(t *testing.T) {
+	t.Parallel()
 	e := mainTeam(t)
 	e.run("", "up")
 	e.run("", "prompt", "architect", "run", "the", "tests")
@@ -328,6 +333,7 @@ func TestPromptLogsText(t *testing.T) {
 // D203: the revert evidence comes from the bug aw files when the check after merging reverts a
 // merge (D175) and from git's "Reapply T-n:" commits (D190).
 func TestLessonsRevertEvidence(t *testing.T) {
+	t.Parallel()
 	e := initialised(t)
 	p := e.project()
 	e.run("orchestrator", "task", "new", "-s", "Duplicates")
@@ -343,6 +349,7 @@ func TestLessonsRevertEvidence(t *testing.T) {
 
 // D210: the digest has the tasks and aw's own decisions that wait for the human.
 func TestLessonsDigestGated(t *testing.T) {
+	t.Parallel()
 	e := usageEnv(t)
 	e.run("orchestrator", "task", "new", "-s", "Needs a merge", "-m", "x")
 	e.run("orchestrator", "task", "wait", "T-1", "--until", "human merge of #706")

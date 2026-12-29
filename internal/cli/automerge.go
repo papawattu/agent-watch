@@ -115,11 +115,12 @@ func (p *project) mergeDone(t *task.Task, from, head string) remote.MergeResult 
 	return remote.MergeResult{Merged: fmt.Sprintf("%.10s", head)}
 }
 
-// checkTimeout bounds [auto] after_merge_check. checkGrace is how long the watcher's tick waits
-// for it before going on and picking up the result on a later tick (D183).
-var (
-	checkTimeout = 30 * time.Minute
-	checkGrace   = 2 * time.Second
+// What a project's checkTimeout and checkGrace start as. checkTimeout bounds one run of an [auto]
+// hook. checkGrace is how long the watcher's tick waits for a check around a merge before going on
+// and picking up the result on a later tick (D183).
+const (
+	defaultCheckTimeout = 30 * time.Minute
+	defaultCheckGrace   = 2 * time.Second
 )
 
 // mergeCheck is one after_merge_check running in the background (D183). Its file in
@@ -158,12 +159,12 @@ func (p *project) runCheck(c *mergeCheck) {
 	p.checkMu.Unlock()
 	line := p.Config.Auto.AfterMergeCheck
 	go func() {
-		c.err = afterMergeCheck(p.Root, line, "AW_TASK="+c.Task, "AW_MERGE_HEAD="+c.Head)
+		c.err = p.afterMergeCheck(p.Root, line, "AW_TASK="+c.Task, "AW_MERGE_HEAD="+c.Head)
 		close(c.done)
 	}()
 	select {
 	case <-c.done:
-	case <-time.After(checkGrace):
+	case <-time.After(p.checkGrace):
 	}
 }
 
@@ -249,8 +250,8 @@ func (p *project) pendingCheck(t *task.Task) (remote.MergeResult, bool) {
 }
 
 // runHook runs line with sh in dir, up to checkTimeout, and returns the output's last 4000 bytes.
-func runHook(dir, line string, env ...string) (string, error) {
-	cx, cancel := context.WithTimeout(context.Background(), checkTimeout)
+func (p *project) runHook(dir, line string, env ...string) (string, error) {
+	cx, cancel := context.WithTimeout(context.Background(), p.checkTimeout)
 	defer cancel()
 	c := exec.CommandContext(cx, "sh", "-c", line)
 	c.Dir = dir
@@ -267,8 +268,8 @@ func runHook(dir, line string, env ...string) (string, error) {
 // afterMergeCheck runs line with sh in dir; a failure carries the output's tail. The watcher's
 // check gets AW_TASK and AW_MERGE_HEAD (D189), so it can diff the merge itself
 // ("$AW_MERGE_HEAD^1" "$AW_MERGE_HEAD") even if HEAD has moved on since.
-func afterMergeCheck(dir, line string, env ...string) error {
-	out, err := runHook(dir, line, env...)
+func (p *project) afterMergeCheck(dir, line string, env ...string) error {
+	out, err := p.runHook(dir, line, env...)
 	if err == nil {
 		return nil
 	}
