@@ -6,6 +6,8 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/x/ansi"
+
+	"agent-watch/internal/task"
 )
 
 // textView shows text: an agent's pane, a describe, a message or the help.
@@ -24,8 +26,11 @@ type textView struct {
 	query   string   // the last search
 	disp    []string // the lines as last displayed (wrapped or not); search and scroll use these
 	box, id string   // the message shown, for R (D36)
-	load    func(a *App, lines int) (string, error)
-	after   func(a *App) tea.Cmd // run after the text arrives (e.g. reload after reading mail)
+	task    string   // the task shown, for b (D244)
+	// taskEvents is how many events and notes the task had when the page was read.
+	taskEvents int
+	load       func(a *App, lines int) (string, error)
+	after      func(a *App) tea.Cmd // run after the text arrives (e.g. reload after reading mail)
 }
 
 // textMsg carries text loaded for v.
@@ -131,6 +136,9 @@ func (v *textView) refresh(a *App) tea.Cmd {
 	if (v.pane != "" || v.remote != "") && v.follow {
 		return v.fetch(a)
 	}
+	if v.task != "" && v.taskChanged(a) {
+		return v.fetch(a)
+	}
 	return nil
 }
 
@@ -178,6 +186,12 @@ func (v *textView) handle(a *App, k tea.KeyMsg) (tea.Cmd, bool) {
 		}
 	case "w":
 		v.wrap = !v.wrap
+	case "b":
+		t := a.taskByID(v.task)
+		if t == nil || t.State != task.Blocked {
+			return nil, false
+		}
+		return a.openBlocked(t), true
 	case "R":
 		if v.box == "" {
 			return nil, false

@@ -4511,3 +4511,19 @@ The gap: when a remote task's Loop fails, D118 blocks the task. When the human u
 - **A longer grace in four tests** (TestAutoMergeCheck, TestAutoMergeAfterRevert, TestAutoMergeWaitsForPush, TestAutoMergeFixAfterRevert): they expect the check's result on the same tick, and 2 seconds can be too short for that on a loaded machine. They give the check a minute. It is a limit, not a wait: a check that is done goes on at once.
 - **Measured** with -race on 16 cores, load in brackets: 362 s before (36 to 59); 160 s (59 to 76), 164 s (76 to 67), 143 s (67 to 61) after. All three green.
 - **Test:** TestCheckLimitsPerProject: the defaults, and one project's limit doesn't stop another's check.
+
+## Cycle 146: b on a blocked task shows why it is blocked and the ways on (D244, T-38)
+
+- **Why.** The human asked for it: `b` unblocked a blocked task at once, without a word on why it was blocked, where it went or what else could be done. The task's own page had no such key.
+- **D244. This changes D37's unblock without a question.** `b` on a blocked task opens a dialog, in `:tasks` and on the task's page. Unblock is the first option and the selected one, so `b` and then enter is the old unblock. The others are answer and unblock, give to someone else, say what it waits for, and close. `b` on any other task in `:tasks` still asks for a reason and blocks.
+  - **The reason is the blocked mail's text** where a mail blocked the task. The history has only its subject, and for a remote agent's task that is the title. Looking marks no mail as read.
+  - **Where unblock goes** comes from `Task.UnblocksTo`, which `Unblock` uses too (D188). What aw does next with a remote task is `Dispatcher.AfterUnblock`, beside the rules it repeats. Its test runs the dispatcher on the same Loops and compares. When the Loops aren't known, or a Loop runs and may be stuck, it says nothing.
+  - **A task that changed since the dialog opened is left alone.** Amend, assign and close work on a task that isn't blocked too, so the board checks first that the task is still blocked with the same history, under the same lock (`Board.If`). A progress note is no change.
+  - **An answer is two steps,** the amendment and its mail, then the unblock, which has to be the last event (D122, D130, D186). If the first fails the task stays blocked. If somebody gets in between, it stays as they left it, and the message says that the answer was added.
+  - **Giving it away leaves it blocked.** That is what `aw task assign` does with a blocked task; the state table is as it was.
+- **Room.** The reason gives way first and scrolls with pgup and pgdn, then the empty line, the ends of long options and the wait. All options and the keys show down to 16 lines.
+- **Also:** the task's page is read again when the task changes. Before, it went on showing the old state.
+- **Limits.** The mail is found by sender, subject and time (a minute), in the newest `mail_list_cap` mails of each mailbox. Without it the history's reason shows.
+- **Tests:** TestBlockedDialog (goldens at 80 and 160 columns), TestBlockedDialogSays, TestBlockedDialogLongReason (60 to 160 columns, 16 to 40 lines), TestBlockedDialogLowWait, TestBlockedDialogOptions, TestBlockedDialogOnPage, TestTUIFromBlocked, TestTUIFromBlockedChanged, TestTUIAnswerFails, TestTUIFromBlockedBugs, TestTUIBlockReason, TestTUIAfterUnblock, TestAfterUnblock, TestAfterUnblockRounds, TestAfterUnblockReview, TestUnblocksTo, TestBlockedBy, TestIf.
+- **Mutants caught:** 25, in the checks for a changed task, where unblock goes, the rounds, which mail is the reason, the room and the scrolling, and the page's keys. Nine only after tests were added or the mutant was made to compile.
+- **Seen live** in a scratch project at 80 and 160 columns: a reason of several paragraphs, an answer from the task's page, and a second TUI whose dialog was older than that answer, which changed nothing.

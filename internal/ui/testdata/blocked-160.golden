@@ -1,0 +1,24 @@
+ Project: acme                <enter> Open        <b> Block/Unblock  <:> Command                                                                       ┌─┐┬ ┬   
+ Team:    3 (1 busy)          <o>     Owner pane  <D> Diff           <?> Help                                                                          ├─┤│││   
+ Tasks:   2 (0 in review)     <d>     Describe    <m> Mail                                                                                             ┴ ┴└┴┘   
+ Unread:  1   watcher: ok     <a>     Assign      </> Filter                                                                                           test     
+┌─────────────────────────────────────────────────────────────────────── Tasks(all)[2] ────────────────────────────────────────────────────────────────────────┐
+│ ID   TITLE       STATE        OWNER      REVIEWER  BRANCH            AGE  TOKENS  NOTE                                                                       │
+│ T-1  Login form  in-progress  builder-1  reviewer  aw/builder-1/T-1  1h   0       -                                                                          │
+│>T-2  Signup      blocked      builder-2  reviewer  aw/builder-2/T-2  30m  0       -                                                                          │
+│                             ┌─ Blocked by builder-2, 2h ago ───────────────────────────────────────────────────────────────────┐                             │
+│                             │ T-2  Signup                                                                                      │                             │
+│                             │ needs the API key                                                                                │                             │
+│                             │                                                                                                  │                             │
+│                             │ > 1 Unblock                goes back to in-review                                                │                             │
+│                             │   2 Answer and unblock     adds your text and tells builder-2                                    │                             │
+│                             │   3 Give to someone else   stays blocked; the new owner is mailed                                │                             │
+│                             │   4 Say what it waits for  stays blocked; no more nudges about it                                │                             │
+│                             │   5 Close                  ends it for good; asks for a reason first                             │                             │
+│                             └─ <enter> or <1-5> Do it   <esc> Cancel ──────────────────────────────────────────────────────────┘                             │
+│                                                                                                                                                              │
+│                                                                                                                                                              │
+│                                                                                                                                                              │
+│                                                                                                                                                              │
+└──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+ <tasks>                                                                                                                                                        

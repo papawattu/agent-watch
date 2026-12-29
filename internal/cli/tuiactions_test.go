@@ -80,7 +80,7 @@ func TestTUIBackendTasks(t *testing.T) {
 	if tk, _ = e.project().Tasks.Get("T-1"); tk.State != "blocked" || tk.BlockedFrom != "assigned" {
 		t.Fatalf("blocked: %+v", tk)
 	}
-	if err := b.Unblock("T-1"); err != nil {
+	if _, err := b.FromBlocked(ui.BlockedAction{ID: "T-1", Do: ui.Unblock, Events: len(tk.History)}); err != nil {
 		t.Fatal(err)
 	}
 	if tk, _ = e.project().Tasks.Get("T-1"); tk.State != "assigned" {

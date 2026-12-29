@@ -886,24 +886,15 @@ func init() {
 			{hint{"d", "Describe"}, describeTask},
 			{hint{"a", "Assign"}, func(a *App, _ *tableView, r row) tea.Cmd {
 				id := r.key
-				a.startPrompt(prompt{label: "assign " + id + " to>", run: func(text string) tea.Cmd {
-					f := strings.Fields(text)
-					if len(f) > 2 {
-						a.flashError("usage: <owner> [reviewer]")
-						return nil
-					}
-					owner, reviewer := f[0], ""
-					if len(f) == 2 {
-						reviewer = f[1]
-					}
+				a.assignPrompt("assign "+id+" to>", func(owner, reviewer string) tea.Cmd {
 					return act("assigned "+id+" to "+owner, func() error { return a.b.Assign(id, owner, reviewer) })
-				}})
+				})
 				return nil
 			}},
 			{hint{"b", "Block/Unblock"}, func(a *App, _ *tableView, r row) tea.Cmd {
 				id := r.key
 				if t := a.taskByID(id); t != nil && t.State == task.Blocked {
-					return act("unblocked "+id, func() error { return a.b.Unblock(id) }) // reversible: no question (D37)
+					return a.openBlocked(t) // D244
 				}
 				a.startPrompt(prompt{label: "block " + id + " because>", allowEmpty: true, run: func(text string) tea.Cmd {
 					return act("blocked "+id, func() error { return a.b.Block(id, strings.TrimSpace(text)) })
@@ -1038,7 +1029,23 @@ func init() {
 }
 
 func describeTask(a *App, _ *tableView, r row) tea.Cmd {
-	return a.push(newDescribe("task", r.key))
+	return a.push(newTaskPage(a, r.key))
+}
+
+// assignPrompt asks for an owner and, if wanted, a reviewer.
+func (a *App) assignPrompt(label string, run func(owner, reviewer string) tea.Cmd) {
+	a.startPrompt(prompt{label: label, run: func(text string) tea.Cmd {
+		f := strings.Fields(text)
+		if len(f) > 2 {
+			a.flashError("usage: <owner> [reviewer]")
+			return nil
+		}
+		owner, reviewer := f[0], ""
+		if len(f) == 2 {
+			reviewer = f[1]
+		}
+		return run(owner, reviewer)
+	}})
 }
 
 // ing is a verb's -ing form for the in-progress line: Kill → Killing, Restart → Restarting.
