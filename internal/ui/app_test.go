@@ -142,6 +142,13 @@ func (f *fake) Attach(a string) (*exec.Cmd, error) {
 	}
 	return exec.Command("true"), nil
 }
+func (f *fake) Terminal() (*exec.Cmd, error) {
+	f.calls = append(f.calls, "terminal")
+	if f.actErr != nil {
+		return nil, f.actErr
+	}
+	return exec.Command("true"), nil
+}
 func (f *fake) Loop(ns, name string, args ...string) (string, error) {
 	k := strings.TrimSpace("loop " + ns + " " + name + " " + strings.Join(args, " "))
 	f.calls = append(f.calls, k)

@@ -169,7 +169,7 @@ func ApplySkin(s Skin) func() {
 
 // ValidView reports whether name is a view command (for [ui] default_view).
 func ValidView(name string) bool {
-	if name == "quit" {
+	if name == "quit" || name == "terminal" {
 		return false
 	}
 	for _, c := range commands {

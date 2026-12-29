@@ -842,6 +842,27 @@ func (m *Manager) EnsureWatcher(cmd string) (bool, error) {
 	return true, m.Tmux.NewSession(tmux.WatcherSession, m.Root, map[string]string{"AW_HOME": m.Home}, cmd)
 }
 
+// EnvKeys are the variables aw gives its agents.
+var EnvKeys = []string{"AW_AGENT", "AW_PERSONA", "AW_HOME", "AW_PERSONA_PROMPT", "AW_SKILL_DIR"}
+
+// EnsureTerminal starts the human's shell in the project's root unless it runs already (D247).
+// The tmux server may have been started from an agent's session and then passes that environment on
+// to everything in it, so the variables of agents are taken out: aw must see the human in there.
+// For windows opened in it later, tmux.TerminalArgs does the same.
+func (m *Manager) EnsureTerminal(socket, shell string) error {
+	if m.Tmux.HasSession(tmux.TerminalSession) {
+		return nil
+	}
+	cmd := "exec env" // exec: the pane's process is the shell itself
+	for _, k := range EnvKeys {
+		cmd += " -u " + k
+	}
+	q := runtime.ShellQuote(shell)
+	// tmux sets SHELL to its own default-shell, so it's set here and not in the session's environment.
+	cmd += " SHELL=" + q + " " + q
+	return m.Tmux.NewSession(tmux.TerminalSession, m.Root, map[string]string{tmux.TerminalEnv: socket}, cmd)
+}
+
 // StopWatcher kills the watcher session if there is one, reporting whether it did.
 // ErrRemote: the agent runs on coxswain and has no session (D106).
 var ErrRemote = errors.New("runs on coxswain: it has no session")

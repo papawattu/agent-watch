@@ -13,6 +13,7 @@ import (
 	"syscall"
 
 	"agent-watch/internal/procs"
+	"agent-watch/internal/tmux"
 	"agent-watch/internal/watch"
 )
 
@@ -92,7 +93,8 @@ func Check(in Input) []Finding {
 	// passing tmux command, not a server.
 	inside := map[int][]procs.Proc{}
 	for _, p := range in.Procs {
-		if s := serverOf(p, in.Socket); s != 0 {
+		// D247: the human's own shell and what runs in it are no team, and no reason to stop a server.
+		if s := serverOf(p, in.Socket); s != 0 && p.Env[tmux.TerminalEnv] != in.Socket {
 			inside[s] = append(inside[s], p)
 		}
 	}
