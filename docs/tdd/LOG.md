@@ -4512,6 +4512,22 @@ The gap: when a remote task's Loop fails, D118 blocks the task. When the human u
 - **Measured** with -race on 16 cores, load in brackets: 362 s before (36 to 59); 160 s (59 to 76), 164 s (76 to 67), 143 s (67 to 61) after. All three green.
 - **Test:** TestCheckLimitsPerProject: the defaults, and one project's limit doesn't stop another's check.
 
+## Cycle 146: b on a blocked task shows why it is blocked and the ways on (D244, T-38)
+
+- **Why.** The human asked for it: `b` unblocked a blocked task at once, without a word on why it was blocked, where it went or what else could be done. The task's own page had no such key.
+- **D244. This changes D37's unblock without a question.** `b` on a blocked task opens a dialog, in `:tasks` and on the task's page. Unblock is the first option and the selected one, so `b` and then enter is the old unblock. The others are answer and unblock, give to someone else, say what it waits for, and close. `b` on any other task in `:tasks` still asks for a reason and blocks.
+  - **The reason is the blocked mail's text** where a mail blocked the task. The history has only its subject, and for a remote agent's task that is the title. Looking marks no mail as read.
+  - **Where unblock goes** comes from `Task.UnblocksTo`, which `Unblock` uses too (D188). What aw does next with a remote task is `Dispatcher.AfterUnblock`, beside the rules it repeats. Its test runs the dispatcher on the same Loops and compares. When the Loops aren't known, or a Loop runs and may be stuck, it says nothing.
+  - **A task that changed since the dialog opened is left alone.** Amend, assign and close work on a task that isn't blocked too, so the board checks first that the task is still blocked with the same history, under the same lock (`Board.If`). A progress note is no change.
+  - **An answer is two steps,** the amendment and its mail, then the unblock, which has to be the last event (D122, D130, D186). If the first fails the task stays blocked. If somebody gets in between, it stays as they left it, and the message says that the answer was added.
+  - **Giving it away leaves it blocked.** That is what `aw task assign` does with a blocked task; the state table is as it was.
+- **Room.** The reason gives way first and scrolls with pgup and pgdn, then the empty line, the ends of long options and the wait. All options and the keys show down to 16 lines.
+- **Also:** the task's page is read again when the task changes. Before, it went on showing the old state.
+- **Limits.** The mail is found by sender, subject and time (a minute), in the newest `mail_list_cap` mails of each mailbox. Without it the history's reason shows.
+- **Tests:** TestBlockedDialog (goldens at 80 and 160 columns), TestBlockedDialogSays, TestBlockedDialogLongReason (60 to 160 columns, 16 to 40 lines), TestBlockedDialogLowWait, TestBlockedDialogOptions, TestBlockedDialogOnPage, TestTUIFromBlocked, TestTUIFromBlockedChanged, TestTUIAnswerFails, TestTUIFromBlockedBugs, TestTUIBlockReason, TestTUIAfterUnblock, TestAfterUnblock, TestAfterUnblockRounds, TestAfterUnblockReview, TestUnblocksTo, TestBlockedBy, TestIf.
+- **Mutants caught:** 25, in the checks for a changed task, where unblock goes, the rounds, which mail is the reason, the room and the scrolling, and the page's keys. Nine only after tests were added or the mutant was made to compile.
+- **Seen live** in a scratch project at 80 and 160 columns: a reason of several paragraphs, an answer from the task's page, and a second TUI whose dialog was older than that answer, which changed nothing.
+
 ## Cycle 147: aw usage shows cold starts (D245, T-39)
 
 - **Why.** A provider drops a cached prompt after a time without use, and the next turn writes it again at a higher price. The human asked for a cache warmer; this is the measure for before and after it.
@@ -4526,3 +4542,8 @@ The gap: when a remote task's Loop fails, D118 blocks the task. When the human u
 - **Limits.** The time is that of the first line of each reply, not of the request, so a cold start within a minute or so of the lifetime can come out as `unknown`. The TUI doesn't show any of this.
 - **Tests:** TestColdStarts (24 transcripts), TestColdStartsPerSession, TestPiCacheLife, TestColdStartsAfterRestore (stopped after every line), TestSumCache, TestUsageColdStarts.
 - **Mutants caught:** 22, three of them only after tests were added.
+
+## Cycle 148: TestHealthCommand on a full disk (D246, T-42)
+
+- **Why.** The test ran `aw health` with the default `disk_min` (5GB) against the real disk, so `make test` was red on any branch while the temp dir had less than that free.
+- **D246.** Only the test was wrong. It sets `disk_min = "1B"`, so the free space is still read and shown, but doesn't decide the result. The levels themselves are tested in TestChecks with a free space of its own, and the default in internal/config. No other test runs the health checks on the real disk.

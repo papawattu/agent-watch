@@ -56,6 +56,7 @@ const (
 	confirming
 	searching
 	composing
+	unblocking
 )
 
 // prompt is the one-line input behind p, a and b (D40).
@@ -85,6 +86,7 @@ type App struct {
 
 	prompt   prompt
 	form     *form
+	blocked  *blockedDialog // in mode unblocking (D244)
 	question string
 	action   func() error
 	done     string
@@ -455,6 +457,10 @@ func (a *App) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.v.after != nil && m.err == nil {
 			return a, m.v.after(a)
 		}
+	case reasonMsg:
+		if m.text != "" {
+			m.d.why = m.text
+		}
 	case formMsg:
 		if a.form == nil {
 			return a, nil
@@ -527,6 +533,8 @@ func (a *App) keyMsg(k tea.KeyMsg) tea.Cmd {
 		return a.typing(k)
 	case composing:
 		return a.formKey(k)
+	case unblocking:
+		return a.blockedKey(k)
 	case confirming:
 		if a.yesCmd != nil {
 			var run tea.Cmd
@@ -1150,6 +1158,9 @@ func (a *App) box(inner int) []string {
 	}
 	if a.mode == composing && a.form != nil {
 		body = overlay(body, a.form.box(cw, inner), cw, inner)
+	}
+	if a.mode == unblocking && a.blocked != nil {
+		body = overlay(body, a.blocked.box(a, cw, inner), cw, inner)
 	}
 	side := frameStyle.Render("│")
 	for i := 0; i < inner; i++ {

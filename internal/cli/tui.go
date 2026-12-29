@@ -269,6 +269,7 @@ func (b *tuiBackend) Load() (ui.Snapshot, error) {
 		return s, tasksErr
 	}
 	s.Tasks = tasks
+	s.AfterUnblock = p.afterUnblock(&s)
 	if plansErr != nil {
 		return s, plansErr
 	}
@@ -572,11 +573,6 @@ func (b *tuiBackend) Assign(id, owner, reviewer string) error {
 
 func (b *tuiBackend) Block(id, note string) error {
 	_, err := b.p.Tasks.Block(mail.Human, id, note)
-	return err
-}
-
-func (b *tuiBackend) Unblock(id string) error {
-	_, err := b.p.Tasks.Unblock(mail.Human, id)
 	return err
 }
 

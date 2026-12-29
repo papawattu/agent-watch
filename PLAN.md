@@ -375,7 +375,7 @@ Mail views:
 `enter` read · `R` reply · `m` new message · `t` show thread · `u` mark unread · `F` flag · `ctrl-d` delete (moves to `trash/`).
 
 Tasks view:
-`enter` open · `a` assign/reassign · `b` block/unblock · `D` show the branch diff in a pager · `o` jump to the owner's pane · `m` mail the thread.
+`enter` open · `a` assign/reassign · `b` block; on a blocked task, here or on its own page, why it is blocked and the ways on: unblock, answer and unblock, give to someone else, say what it waits for, close (D244) · `D` show the branch diff in a pager · `o` jump to the owner's pane · `m` mail the thread.
 
 Compose opens as a modal form (Kind and Task fields included) (To with autocomplete, Subject, Body textarea); `ctrl-s` sends. Confirmations use the k9s-style centred dialog.
 

@@ -10,7 +10,8 @@ aw init               # .aw/aw.toml + .aw/personas/*.md
 aw up                 # start the team + watcher (builder/reviewer/qa need a git repo with a commit)
 aw tui                # k9s-style UI: :agents :tasks :mail :inbox :threads :log (tab completes), / filter, enter pane (a remote agent's: its Loop),
                       #   a attach, s start, p prompt, r restart, h harness, ctrl-d kill, d describe, ? help, :q quit,
-                      #   m compose (ctrl-s send), R reply, tasks: a assign, b block/unblock, D diff,
+                      #   m compose (ctrl-s send), R reply, tasks: a assign, b block (on a blocked task: why, and what
+                      #   to do: unblock, answer, give away, wait, close; also on its own page), D diff,
                       #   mail: t thread, u read/unread, F flag, ctrl-d delete (to trash/), o lists older mail:
                       #   :mail, :threads and :log hold the newest [settings] mail_list_cap (2000; 0 = all) of
                       #   each mailbox and say how many are older,

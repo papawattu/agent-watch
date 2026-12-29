@@ -80,6 +80,9 @@ type Snapshot struct {
 	Endpoints []EndpointRow
 	// Queue is the remote agents' queued tasks in the dispatcher's order, with why each waits (D167).
 	Queue []QueueRow
+	// AfterUnblock is what aw does next with a blocked task once it is unblocked, by task, where that
+	// is known (D244).
+	AfterUnblock map[string]string
 	// Decisions are what only the human can decide (D198), as last worked out by the summary or
 	// aw decisions.
 	Decisions []DecisionRow
@@ -174,10 +177,14 @@ type Backend interface {
 	Send(m Outgoing) error
 	// Reply replies from the human's mailbox to message id in box (D36: box must be human).
 	Reply(box, id, kind, body string) error
-	// Assign, Block, Unblock and Diff act on a task as the human (D37).
+	// Assign, Block, FromBlocked and Diff act on a task as the human (D37).
 	Assign(id, owner, reviewer string) error
 	Block(id, note string) error
-	Unblock(id string) error
+	// FromBlocked does one of the things the human can do with a blocked task (D244), and says what
+	// came of it. It does nothing if the task has changed since x.Events.
+	FromBlocked(x BlockedAction) (string, error)
+	// BlockReason is the whole reason a task is blocked when its history has only the start, else "".
+	BlockReason(id string) (string, error)
 	Diff(id string) (string, error)
 	// SetSeen, SetFlagged and Delete change one message in any mailbox (D41).
 	SetSeen(box, id string, seen bool) error
@@ -206,6 +213,22 @@ type Backend interface {
 	SetHarness(agent, harness string, handoff bool) (string, error)
 	// SaveHarness writes an agent's switched harness into aw.toml as its own (D139).
 	SaveHarness(agent string) (string, error)
+}
+
+// What the human can do with a blocked task (D244).
+const (
+	Unblock   = "unblock"
+	Answer    = "answer"   // amend it with Text, then unblock it
+	Reassign  = "reassign" // to Owner, and Reviewer unless empty; it stays blocked
+	WaitFor   = "wait"     // for Text; it stays blocked
+	CloseTask = "close"    // because of Text
+)
+
+// BlockedAction is one of those for task ID, whose history had Events entries when the human looked.
+type BlockedAction struct {
+	ID, Do                string
+	Events                int
+	Text, Owner, Reviewer string
 }
 
 // Outgoing is a new message from the human.
