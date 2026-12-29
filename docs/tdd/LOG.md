@@ -4419,6 +4419,18 @@ The gap: when a remote task's Loop fails, D118 blocks the task. When the human u
 - **Not counted:** what a team sends of its own accord (questions, designs, status), and the watcher's mail that comes with time, such as stale tasks, a dry board or the daily summary. The run takes seconds.
 - **Tests:** TestE2EMailPerTask, TestE2EMailPerTaskWithChanges. The first fails with the list of copies when the limit is 5, or when `approved` goes to the managers too.
 
+## Cycle 138: a bug's fix leaves a regression test behind (D236, T-29)
+
+- **Why.** 121 of pixme's 519 tasks are bugs that qa found after the merge (the human's request 01f16ec676). A fix with no test lets the same bug come back.
+- **D236.**
+  - **The rule,** the same in the builder, reviewer and qa personas and in tasks.md, review.md, qa.md and bugs.md: a task of type bug is delivered with a test that fails without the fix and passes with it, and the review-request names it. Without one the reviewer sends it back. The one exception is a bug that truly can't be tested, and the approval says why in one line. For a remote builder a line in the `checks` block that does the same counts. It isn't in persona/protocol.md: every agent carries that text, and only three roles need the rule.
+  - **`aw task report --check "command"`** (repeatable) puts the failing test or command in the bug's text, as what has to pass once it is fixed. aw stored only the title and the text of `-m` before. It doesn't run the command. It is plain text and not a `checks` block: a remote Loop runs that block instead of its template's own checks, so one command from a report would have switched off the project's build and tests.
+  - **A review-request for a bug whose branch changes no file that looks like a test** gets one line at its end, in the same mail. It compares with the integration branch, by path only. What was merged and reverted counts as the branch's (D239), a deleted test doesn't. The patterns cover the usual names in Go, Python, JavaScript, TypeScript, Ruby, the JVM and .NET languages, Swift, PHP, C, C++, Objective-C, shell and Gherkin, and are listed in review.md. Nothing here stops the send: no branch, or one that git can't read, means no line.
+- **Also:** a tab in a note is a space in `aw task list --changed`, where it shifted the row (T-26's review).
+- **Limits.** The line goes by names: it doesn't see a test inside a source file (Rust), nor that a changed test has nothing to do with the bug. The reviewer judges. Projects with their own copies of the personas keep the old text until they are edited.
+- **Tests:** TestTestFile, TestReviewRequestForBug, TestReviewRequestForBugSends, TestReviewRequestForBugReverted, TestReviewRequestForBugOwnerLeft, TestTaskReportCheck, TestChangedNoteTab.
+- **Mutants caught:** 15: tasks flagged, every remote builder let off, a local one for its checks block, an empty block counted, deleted tests, names that git quotes, the integration branch's own changes, reverted work, other kinds of mail, the case of a directory, markdown, a check with a line break or a comma, an empty one, the tab. Three of them only after tests were changed.
+
 ## Cycle 139: a plain list of the open tasks under :agents, and no timeline (D237, T-30)
 
 - **Why.** The human found the timeline of Cycles 127 and 128 too complex: its marks and shades had to be learned, and it didn't say who has the next move. They chose this list on 2026-12-28; it overrules Q4 to Q7 and §2 of the spec, which now describes the list.

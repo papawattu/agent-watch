@@ -27,7 +27,7 @@ One line each. `aw <command> --help` has the flags and the detail; most lists ta
 - `aw task new -s "…" -m "…"`, `aw task assign T-n <agent> [--reviewer r]`, `aw task amend T-n -m "…"` [task.manage].
 - `aw task block T-n -m "why"`, `aw task unblock T-n`, `aw task close T-n -m "why"` [task.manage].
 - `aw task wait T-n --until "what"`: stop the nudges while it waits for something outside the team. Start the text with "human" when it's the human's to do [task.manage].
-- `aw task report --for T-n -s "…" -m "…"`: file a bug [task.report].
+- `aw task report --for T-n -s "…" -m "…" [--check "command"]`: file a bug, with the command that shows it [task.report].
 - `aw review checkout T-n`: the task's branch in your worktree [review].
 - `aw merge T-n`: merge an approved task [merge].
 - `aw check`: files changed outside a persona's `writes`.

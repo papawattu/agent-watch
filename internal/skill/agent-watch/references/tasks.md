@@ -14,6 +14,7 @@ Tasks live in `$AW_HOME/tasks/T-<n>.md`. Their state moves when the right person
    ```sh
    aw mail send reviewer -s "T-n ready for review" --kind review-request --task T-n -m "Branch aw/{{.Agent}}/T-n. What changed, how to run the tests."
    ```
+   **A bug** (`Type: bug` in `aw task show`) leaves a regression test behind: one that fails without the fix and passes with it. See it fail first, starting from the check in the bug's text if it has one, and name it in the review-request. For a remote builder, a line in the task's `checks` block that does the same counts too. If the bug truly can't be tested, say why. Otherwise the reviewer sends it back.
 4. On `changes-requested`: `aw task start T-n`, fix the points, and send `review-request` again. If you disagree, reply with your reasons.
 5. You get no mail when it's approved, merged or accepted: `aw task show T-n` says where it is.
 

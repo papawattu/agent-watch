@@ -107,6 +107,7 @@ func taskNewCmd(d Deps) *cobra.Command {
 
 func taskReportCmd(d Deps) *cobra.Command {
 	var title, msg, parent string
+	var checks []string
 	c := &cobra.Command{
 		Use: "report", Short: "File a bug against a task (task.report)", Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -117,7 +118,11 @@ func taskReportCmd(d Deps) *cobra.Command {
 			if err := require(p, me, "task.report"); err != nil {
 				return err
 			}
-			t, err := p.Tasks.Report(me, parent, task.Task{Title: title, Body: msg})
+			text, err := withChecks(msg, checks)
+			if err != nil {
+				return err
+			}
+			t, err := p.Tasks.Report(me, parent, task.Task{Title: title, Body: text})
 			if err != nil {
 				return err
 			}
@@ -127,6 +132,7 @@ func taskReportCmd(d Deps) *cobra.Command {
 	}
 	c.Flags().StringVarP(&title, "subject", "s", "", "title (one line)")
 	c.Flags().StringVarP(&msg, "message", "m", "", "steps to reproduce, expected vs actual, failing test")
+	c.Flags().StringArrayVar(&checks, "check", nil, "a command that fails because of the bug and can run unattended: it goes into the bug's text, and isn't run (repeatable)")
 	c.Flags().StringVar(&parent, "for", "", "the task that failed (required)")
 	c.MarkFlagRequired("for")
 	return c
