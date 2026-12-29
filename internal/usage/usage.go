@@ -48,6 +48,11 @@ type Turn struct {
 	CacheLife time.Duration `json:"cache_life,omitempty"`
 	Rebuild   string        `json:"rebuild,omitempty"`
 	Rewritten int64         `json:"rewritten,omitempty"`
+	// For the cache warmer (D249). Began is when the turn's request went out, as near as the transcript
+	// says: the cache's lifetime counts from there. Zero = not known, so go by Time.
+	Began     time.Time `json:"began,omitzero"`
+	Side      bool      `json:"side,omitempty"`      // a sub-agent's: not the main conversation's cache
+	Compacted bool      `json:"compacted,omitempty"` // the context was summarized after it
 }
 
 // Tokens is every token the turn moved: in, out, cache write and cache read (D70).
@@ -255,10 +260,14 @@ func (r *Reader) claudeLine(f *file, s Source, line []byte) bool {
 		return false
 	}
 	if l.Type == "system" && l.Subtype == "compact_boundary" && !l.Sidechain {
-		f.state.Compacted = true
+		f.compacted()
 	}
 	if l.Message == nil {
 		return true
+	}
+	before := f.state.Before
+	if !l.Sidechain && (l.Type == "user" || l.Type == "assistant") {
+		f.state.Before = l.Timestamp
 	}
 	switch l.Type {
 	case "assistant":
@@ -269,7 +278,10 @@ func (r *Reader) claudeLine(f *file, s Source, line []byte) bool {
 		if !seen || l.Message.ID == "" {
 			u := l.Message.Usage
 			t := Turn{Agent: s.Agent, Runtime: s.Runtime, Model: l.Message.Model, Time: l.Timestamp,
-				In: u.In, Out: u.Out, CacheWrite: u.CacheWrite, CacheRead: u.CacheRead}
+				In: u.In, Out: u.Out, CacheWrite: u.CacheWrite, CacheRead: u.CacheRead, Side: l.Sidechain}
+			if !l.Sidechain {
+				t.Began = before
+			}
 			f.turns = append(f.turns, t)
 			i = len(f.turns) - 1
 			f.byMsg[l.Message.ID] = i
@@ -336,7 +348,7 @@ func (r *Reader) piLine(f *file, s Source, line []byte) bool {
 		return false
 	}
 	if l.Type == "compaction" {
-		f.state.Compacted = true
+		f.compacted()
 	}
 	if l.Type != "message" || l.Message == nil {
 		return true
@@ -446,10 +458,13 @@ func Sum(turns []Turn, since time.Time, by func(Turn) string) []Row {
 // RateWindow is how far back Rate looks.
 const RateWindow = 10 * time.Minute
 
-// Rate is tokens per minute over the last RateWindow.
+// Rate is tokens per minute over the last RateWindow, heartbeats left out.
 func Rate(turns []Turn, now time.Time) float64 {
 	var n int64
 	for _, t := range turns {
+		if t.Wake == Heartbeat { // D249: it reads a large cache, but isn't work
+			continue
+		}
 		if !t.Time.Before(now.Add(-RateWindow)) && !t.Time.After(now) {
 			n += t.Tokens()
 		}
@@ -473,6 +488,22 @@ func ContextPct(turns []Turn, agent string, since time.Time, window int64) int {
 		}
 	}
 	return -1
+}
+
+// LastTurn is the agent's last turn since a time, the start of its session, that used its main
+// conversation's prompt cache (D249): no sub-agent's, and none for which no request was made.
+func LastTurn(turns []Turn, agent string, since time.Time) (Turn, bool) {
+	for i := len(turns) - 1; i >= 0; i-- {
+		t := turns[i]
+		if t.Agent != agent || t.Side || t.In+t.CacheWrite+t.CacheRead == 0 {
+			continue
+		}
+		if t.Time.Before(since) {
+			break
+		}
+		return t, true
+	}
+	return Turn{}, false
 }
 
 // Periods are the named periods, shortest first (D73).
@@ -519,11 +550,15 @@ func Money(cost float64, known bool) string {
 	return fmt.Sprintf("$%.2f", cost)
 }
 
+// Heartbeat is the Wake.Kind of the cache warmer's line (D249). It is typed, but gives no work: it
+// isn't a wake where those are judged.
+const Heartbeat = "heartbeat"
+
 // Wake is one line aw typed into an agent's pane (D75).
 type Wake struct {
 	At     time.Time `json:"at"`
 	Agent  string    `json:"agent"`
-	Kind   string    `json:"kind"` // kickoff | restart | mail | work | prompt; skip | batch (D204, not typed)
+	Kind   string    `json:"kind"` // kickoff | restart | mail | work | prompt | heartbeat (D249); skip | batch (D204, not typed)
 	Detail string    `json:"detail,omitempty"`
 	Task   string    `json:"task,omitempty"`
 }
@@ -643,7 +678,8 @@ type Window struct {
 }
 
 // Attribute sets each turn's Wake (the agent's last wake at or before it, or "-") and Task (the
-// wake's task, else the one window of the agent that holds the turn).
+// wake's task, else the one window of the agent that holds the turn). A heartbeat has only the first
+// turn after it, and no task; the turns after that are the wake's before it (D249).
 func Attribute(turns []Turn, wakes []Wake, windows []Window) {
 	byAgent := map[string][]Wake{}
 	for _, w := range wakes {
@@ -654,11 +690,38 @@ func Attribute(turns []Turn, wakes []Wake, windows []Window) {
 	for _, ws := range byAgent {
 		sort.SliceStable(ws, func(i, j int) bool { return ws[i].At.Before(ws[j].At) })
 	}
+	wakeOf := func(t *Turn) int {
+		ws := byAgent[t.Agent]
+		return sort.Search(len(ws), func(j int) bool { return ws[j].At.After(t.Time) }) - 1
+	}
+	type beat struct {
+		agent string
+		wake  int
+	}
+	answers := map[beat]int{} // each heartbeat's turn
+	for i := range turns {
+		t := &turns[i]
+		if k := wakeOf(t); k >= 0 && !t.Side && byAgent[t.Agent][k].Kind == Heartbeat {
+			b := beat{t.Agent, k}
+			if j, ok := answers[b]; !ok || t.Time.Before(turns[j].Time) {
+				answers[b] = i
+			}
+		}
+	}
 	for i := range turns {
 		t := &turns[i]
 		ws := byAgent[t.Agent]
-		k := sort.Search(len(ws), func(j int) bool { return ws[j].At.After(t.Time) }) - 1
+		k := wakeOf(t)
 		t.Wake, t.Task = "-", ""
+		if k >= 0 && ws[k].Kind == Heartbeat {
+			if j, ok := answers[beat{t.Agent, k}]; ok && j == i {
+				t.Wake = ws[k].Label()
+				continue
+			}
+			for k >= 0 && ws[k].Kind == Heartbeat {
+				k--
+			}
+		}
 		if k >= 0 {
 			t.Wake, t.Task = ws[k].Label(), ws[k].Task
 		}

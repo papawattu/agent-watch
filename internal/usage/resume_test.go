@@ -80,13 +80,13 @@ func TestRestoreDamaged(t *testing.T) {
 		"missing":     "",
 		"junk":        "{not json",
 		"version":     `{"version":99,"files":{"` + path + `":{"offset":` + size + `}}}`,
-		"null file":   `{"version":2,"files":{"` + path + `":null}}`,
-		"bad message": `{"version":2,"files":{"` + path + `":{"offset":10,"msgs":{"msg_1":5}}}}`,
-		"bad tool":    `{"version":2,"files":{"` + path + `":{"offset":10,"tools":{"t":-1}}}}`,
-		"bad offset":  `{"version":2,"files":{"` + path + `":{"offset":-4}}}`,
-		"bad cache":   `{"version":2,"files":{"` + path + `":{"offset":10,"cache":{"last":3}}}}`,
-		"old version": `{"version":1,"files":{"` + path + `":{"offset":` + size + `}}}`,
-		"past end":    `{"version":2,"files":{"` + path + `":{"offset":99999999}}}`,
+		"null file":   `{"version":3,"files":{"` + path + `":null}}`,
+		"bad message": `{"version":3,"files":{"` + path + `":{"offset":10,"msgs":{"msg_1":5}}}}`,
+		"bad tool":    `{"version":3,"files":{"` + path + `":{"offset":10,"tools":{"t":-1}}}}`,
+		"bad offset":  `{"version":3,"files":{"` + path + `":{"offset":-4}}}`,
+		"bad cache":   `{"version":3,"files":{"` + path + `":{"offset":10,"cache":{"last":3}}}}`,
+		"old version": `{"version":2,"files":{"` + path + `":{"offset":` + size + `}}}`,
+		"past end":    `{"version":3,"files":{"` + path + `":{"offset":99999999}}}`,
 	} {
 		os.Remove(state)
 		if raw != "" {

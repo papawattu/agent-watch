@@ -319,7 +319,9 @@ func toHuman(m *mail.Message) bool {
 func (p *Process) wakes(in_ Inputs) {
 	turns := map[string][]time.Time{}
 	for _, t := range in_.Turns {
-		turns[t.Agent] = append(turns[t.Agent], t.Time)
+		if t.Wake != usage.Heartbeat { // D249: neither work nor a wake to judge
+			turns[t.Agent] = append(turns[t.Agent], t.Time)
+		}
 	}
 	for _, ts := range turns {
 		slices.SortFunc(ts, time.Time.Compare)
@@ -332,7 +334,7 @@ func (p *Process) wakes(in_ Inputs) {
 	}
 	byAgent := map[string][]usage.Wake{}
 	for _, w := range in_.Wakes {
-		if w.Typed() && w.Kind != "enter" && w.At.Before(in_.Now) { // enter only sends the line typed before it
+		if w.Typed() && w.Kind != "enter" && w.Kind != usage.Heartbeat && w.At.Before(in_.Now) { // enter only sends the line typed before it
 			byAgent[w.Agent] = append(byAgent[w.Agent], w)
 		}
 	}

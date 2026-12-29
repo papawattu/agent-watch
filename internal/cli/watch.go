@@ -4,8 +4,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -132,7 +134,7 @@ func (p *project) watcher(d Deps) *watch.Watcher {
 // across ticks. It's nil when neither check is on, so the watcher reads no transcripts.
 func (p *project) usageFeed(d Deps) func() ([]usage.Turn, error) {
 	s := p.Config.Settings
-	if s.DailyBudget <= 0 && s.BurnAlert <= 0 && (s.ContextHandoff == nil || *s.ContextHandoff <= 0) {
+	if s.DailyBudget <= 0 && s.BurnAlert <= 0 && (s.ContextHandoff == nil || *s.ContextHandoff <= 0) && !p.Config.WarmerOn() {
 		return nil
 	}
 	r := &usage.Reader{Prices: p.Config.Prices}
@@ -211,6 +213,12 @@ func printReport(w io.Writer, r watch.Report) {
 	}
 	for _, id := range sortedKeys(r.Waiting) { // D159
 		fmt.Fprintf(w, "%s waits for a Loop slot: %s\n", id, r.Waiting[id])
+	}
+	for _, a := range slices.Sorted(maps.Keys(r.Heartbeats)) { // D249
+		fmt.Fprintf(w, "sent %s a cache heartbeat (%d in a row)\n", a, r.Heartbeats[a])
+	}
+	for _, a := range sortedKeys(r.CantWarm) {
+		fmt.Fprintf(w, "no cache heartbeats for %s (human notified): %s\n", a, r.CantWarm[a])
 	}
 	for _, a := range sortedKeys(r.Held) {
 		fmt.Fprintf(w, "holding %s's nudge: %s\n", a, r.Held[a])

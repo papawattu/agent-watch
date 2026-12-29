@@ -738,7 +738,9 @@ func (b *tuiBackend) nudgeRows() ([]ui.NudgeRow, error) {
 	}
 	last := map[string]usage.Wake{}
 	for _, w := range wakes {
-		last[w.Agent] = w
+		if w.Kind != usage.Heartbeat { // D249: it didn't wake the agent to anything
+			last[w.Agent] = w
+		}
 	}
 	var out []ui.NudgeRow
 	for _, a := range p.Config.Agents {

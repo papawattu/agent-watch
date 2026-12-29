@@ -1,0 +1,350 @@
+package watch
+
+import (
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"agent-watch/internal/mail"
+	"agent-watch/internal/task"
+	"agent-watch/internal/usage"
+)
+
+const inputLine = "● ok\n──────\n\x1b[38;5;248m❯ \x1b[39m\n──────\n  auto mode on\n"
+
+// warmFixture is an idle builder with an open task, whose last turn just left 80k tokens in a prompt
+// cache of the given lifetime (0 = its transcript doesn't say).
+type warmFixture struct {
+	*fixture
+	turns []usage.Turn
+	life  time.Duration
+}
+
+func warmSetup(t *testing.T, cfg string, life time.Duration) *warmFixture {
+	t.Helper()
+	fx := &warmFixture{fixture: setup(t, "[team]\nbuilder = 1\nreviewer = 1\norchestrator = 1\n"+cfg), life: life}
+	fx.w.Usage = func() ([]usage.Turn, error) { return fx.turns, nil }
+	fx.w.WakeLog = filepath.Join(fx.m.Home, "state", "typed.jsonl")
+	fx.w.ReportTo = []string{"orchestrator"}
+	fx.w.IdleAfter = 1000 * time.Hour // reminders have tests of their own
+	fx.spawn("builder")
+	fx.ready("builder")
+	fx.f.Screens["aw-builder"] = inputLine
+	fx.setTasks(fx.task("T-1", task.InProgress, "builder", 0))
+	fx.clk.Add(time.Minute)
+	fx.status("builder", "idle")
+	fx.used(80_000)
+	fx.tick()
+	return fx
+}
+
+const warmerOn = "[cache_warmer]\non = true\n"
+
+// used is a turn of the builder's now, with n tokens of context.
+func (fx *warmFixture) used(n int64, tools ...string) {
+	fx.turns = append(fx.turns, usage.Turn{Agent: "builder", Time: fx.clk.Now(), CacheRead: n, CacheLife: fx.life, Tools: tools})
+}
+
+// beat passes d and says how many heartbeats the next pass sent.
+func (fx *warmFixture) beat(d time.Duration) int {
+	fx.t.Helper()
+	fx.clk.Add(d)
+	return len(fx.tick().Heartbeats)
+}
+
+// answer is the turn that answers a heartbeat: the hooks report busy and then idle.
+func (fx *warmFixture) answer(passBetween bool) {
+	fx.t.Helper()
+	fx.status("builder", "busy")
+	if passBetween {
+		fx.tick()
+	}
+	fx.clk.Add(2 * time.Second)
+	fx.used(80_100)
+	fx.status("builder", "idle")
+	fx.tick()
+}
+
+func (fx *warmFixture) state() *agentState {
+	fx.t.Helper()
+	st, err := fx.w.load()
+	if err != nil {
+		fx.t.Fatal(err)
+	}
+	return st.Agents["builder"]
+}
+
+func (fx *warmFixture) humanMail() []*mail.Message {
+	fx.t.Helper()
+	es, err := fx.store.List(mail.Human, false)
+	if err != nil {
+		fx.t.Fatal(err)
+	}
+	var out []*mail.Message
+	for _, e := range es {
+		out = append(out, e.Message)
+	}
+	return out
+}
+
+func TestHeartbeatBeforeTheCacheRunsOut(t *testing.T) {
+	for _, x := range []struct {
+		life, margin time.Duration
+		most         int
+	}{{time.Hour, 5 * time.Minute, 3}, {5 * time.Minute, time.Minute, 10}} {
+		t.Run(x.life.String(), func(t *testing.T) {
+			fx := warmSetup(t, warmerOn, x.life)
+			sent := len(fx.f.Sent["aw-builder"])
+			if fx.beat(x.life-x.margin-time.Second) != 0 {
+				t.Fatal("sent before the margin")
+			}
+			for i := range x.most {
+				if fx.beat(time.Second) != 1 {
+					t.Fatalf("heartbeat %d didn't go", i+1)
+				}
+				if fx.beat(time.Second) != 0 {
+					t.Fatal("sent twice for one turn")
+				}
+				fx.answer(i%2 == 0)
+				if fx.beat(x.life-x.margin-time.Second) != 0 {
+					t.Fatal("the answer didn't start the lifetime again")
+				}
+			}
+			if fx.beat(time.Second) != 0 {
+				t.Fatalf("more than %d in a row", x.most)
+			}
+			lines := fx.f.Sent["aw-builder"][sent:]
+			if len(lines) != x.most || !strings.Contains(lines[0], "Heartbeat from the aw watcher") {
+				t.Fatalf("typed %q", lines)
+			}
+			n := 0
+			for _, k := range fx.wakes() {
+				if k.Kind == usage.Heartbeat {
+					n++
+				}
+			}
+			if n != x.most {
+				t.Errorf("%d heartbeats in the wake log", n)
+			}
+			// Work resets the count.
+			fx.status("builder", "busy")
+			fx.tick()
+			fx.used(81_000, "Bash")
+			fx.status("builder", "idle")
+			fx.tick()
+			if fx.beat(x.life-x.margin) != 1 {
+				t.Error("none after new work")
+			}
+		})
+	}
+}
+
+func TestNoHeartbeat(t *testing.T) {
+	const due = 56 * time.Minute
+	for name, x := range map[string]struct {
+		cfg string
+		do  func(fx *warmFixture)
+	}{
+		"off":               {"", nil},
+		"off for endpoint":  {warmerOn + "[endpoints.anthropic.cache_warmer]\non = false\n", nil},
+		"off for agent":     {warmerOn + "[[agent]]\nname = \"builder\"\n[agent.cache_warmer]\non = false\n", nil},
+		"busy":              {warmerOn, func(fx *warmFixture) { fx.status("builder", "busy") }},
+		"waiting":           {warmerOn, func(fx *warmFixture) { fx.status("builder", "waiting") }},
+		"nudge off":         {warmerOn, func(fx *warmFixture) { fx.w.Nudge = "off" }},
+		"small context":     {warmerOn, func(fx *warmFixture) { fx.used(49_999) }},
+		"Claude compacts":   {warmerOn, func(fx *warmFixture) { fx.used(200_000) }},
+		"above max_context": {warmerOn + "max_context = 70000\n", nil},
+		"summarized since":  {warmerOn, func(fx *warmFixture) { fx.turns[len(fx.turns)-1].Compacted = true }},
+		"attached":          {warmerOn, func(fx *warmFixture) { fx.f.Sessions["aw-builder"].Attached = true }},
+		"text typed": {warmerOn, func(fx *warmFixture) {
+			fx.f.Screens["aw-builder"] = "──────\n❯ wait, first\n──────\n"
+		}},
+		"no input line":  {warmerOn, func(fx *warmFixture) { fx.f.Screens["aw-builder"] = "Select a model\n" }},
+		"no task":        {warmerOn, func(fx *warmFixture) { fx.setTasks() }},
+		"closed task":    {warmerOn, func(fx *warmFixture) { fx.setTasks(fx.task("T-1", task.Closed, "builder", 0)) }},
+		"another's task": {warmerOn, func(fx *warmFixture) { fx.setTasks(fx.task("T-1", task.InProgress, "qa", 0)) }},
+		"task waits outside": {warmerOn, func(fx *warmFixture) {
+			x := fx.task("T-1", task.Blocked, "builder", 0)
+			x.History = append(x.History, task.Event{At: fx.clk.Now(), By: "builder", To: task.Blocked, Note: "waiting: the vendor answers"})
+			fx.setTasks(x)
+		}},
+		"quiet hours": {warmerOn + "[schedule]\nquiet = \"00:00-23:59\"\n", nil},
+		"endpoint full": {warmerOn + "[endpoints.anthropic]\nslots = 1\n", func(fx *warmFixture) {
+			fx.w.OtherBusy = func() map[string]int { return map[string]int{"anthropic": 1} }
+		}},
+		"hand-off": {warmerOn, func(fx *warmFixture) {
+			fx.w.ContextHandoff, fx.w.ContextWindow = 50, func(string) int64 { return 100_000 }
+			fx.tick() // asks for it
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			fx := warmSetup(t, x.cfg, time.Hour)
+			if x.do != nil {
+				x.do(fx)
+			}
+			if fx.beat(due) != 0 {
+				t.Fatal("a heartbeat went out")
+			}
+			for _, m := range fx.humanMail() { // a hand-off that is late is told too
+				if strings.Contains(m.Subject, "heartbeats") {
+					t.Errorf("mailed the human: %q", m.Subject)
+				}
+			}
+		})
+	}
+	t.Run("run out already", func(t *testing.T) {
+		if warmSetup(t, warmerOn, time.Hour).beat(time.Hour) != 0 {
+			t.Fatal("a heartbeat wrote a cold cache")
+		}
+	})
+}
+
+func TestHeartbeatForThoseWhoWillWorkAgain(t *testing.T) {
+	for _, x := range []struct{ name, owner, reviewer string }{{"reviewer", "builder-9", "builder"}, {"manager", "someone", ""}} {
+		t.Run(x.name, func(t *testing.T) {
+			fx := warmSetup(t, warmerOn, time.Hour)
+			if x.name == "manager" {
+				fx.w.ReportTo = []string{"builder"}
+			}
+			tk := fx.task("T-1", task.InProgress, x.owner, 0)
+			tk.Reviewer = x.reviewer
+			fx.setTasks(tk)
+			if fx.beat(56*time.Minute) != 1 {
+				t.Fatal("no heartbeat")
+			}
+		})
+	}
+}
+
+// Mail that is due goes out instead, and the work it brings resets the count.
+func TestMailGoesBeforeTheHeartbeat(t *testing.T) {
+	fx := warmSetup(t, warmerOn+"max_beats = 1\n", time.Hour)
+	if fx.beat(56*time.Minute) != 1 {
+		t.Fatal("no heartbeat")
+	}
+	fx.answer(true)
+	fx.mail("orchestrator", "builder", "go")
+	fx.clk.Add(56 * time.Minute)
+	if r := fx.tick(); r.Nudged["builder"] != 1 || len(r.Heartbeats) != 0 {
+		t.Fatalf("nudged %v, heartbeats %v", r.Nudged, r.Heartbeats)
+	}
+	if n := fx.state().Beats; n != 0 {
+		t.Errorf("%d heartbeats in a row after mail", n)
+	}
+}
+
+func TestReminderGoesBeforeTheHeartbeat(t *testing.T) {
+	fx := warmSetup(t, warmerOn, time.Hour)
+	fx.w.IdleAfter = 50 * time.Minute
+	fx.clk.Add(56 * time.Minute)
+	if r := fx.tick(); r.Worked["builder"] != "T-1" || len(r.Heartbeats) != 0 {
+		t.Fatalf("worked %v, heartbeats %v", r.Worked, r.Heartbeats)
+	}
+}
+
+// The idle clock, and with it the reminder, goes on as if there had been no heartbeat.
+func TestHeartbeatMovesNoClock(t *testing.T) {
+	for _, passBetween := range []bool{true, false} {
+		fx := warmSetup(t, warmerOn, time.Hour)
+		fx.w.IdleAfter = 70 * time.Minute
+		idle := fx.state().Since
+		if fx.beat(56*time.Minute) != 1 {
+			t.Fatal("no heartbeat")
+		}
+		fx.answer(passBetween)
+		if as := fx.state(); !as.Since.Equal(idle) || as.Status != "idle" || as.Beats != 1 {
+			t.Fatalf("idle since %s, was %s; %d heartbeats", as.Since, idle, as.Beats)
+		}
+		fx.clk.Add(idle.Add(70 * time.Minute).Sub(fx.clk.Now()))
+		if r := fx.tick(); r.Worked["builder"] != "T-1" {
+			t.Errorf("the reminder didn't come at idle_after (pass between: %v)", passBetween)
+		}
+	}
+}
+
+// An agent that went to work on a heartbeat, or was given some while it answered, did work.
+func TestWorkOnAHeartbeatCounts(t *testing.T) {
+	fx := warmSetup(t, warmerOn, time.Hour)
+	idle := fx.state().Since
+	if fx.beat(56*time.Minute) != 1 {
+		t.Fatal("no heartbeat")
+	}
+	fx.status("builder", "busy")
+	fx.tick()
+	fx.clk.Add(2 * time.Second)
+	fx.used(80_000, "Bash")
+	fx.clk.Add(10 * time.Minute)
+	fx.used(90_000)
+	fx.status("builder", "idle")
+	fx.tick()
+	if as := fx.state(); as.Beats != 0 || !as.Since.After(idle.Add(time.Hour)) {
+		t.Errorf("idle since %s (was %s), %d in a row", as.Since, idle, as.Beats)
+	}
+}
+
+// The lifetime counts from the request, not from the end of a long answer.
+func TestLifetimeCountsFromTheRequest(t *testing.T) {
+	fx := warmSetup(t, warmerOn, time.Hour)
+	last := &fx.turns[len(fx.turns)-1]
+	last.Began = last.Time.Add(-20 * time.Minute)
+	if fx.beat(34*time.Minute) != 0 || fx.beat(time.Minute) != 1 {
+		t.Error("not 55 minutes after the request")
+	}
+}
+
+func TestSetLifetimeWins(t *testing.T) {
+	fx := warmSetup(t, warmerOn+"[endpoints.anthropic]\ncache_life = \"20m\"\n", time.Hour)
+	if fx.beat(18*time.Minute) != 0 || fx.beat(20*time.Second) != 1 {
+		t.Error("not by the endpoint's 20m")
+	}
+	fx = warmSetup(t, warmerOn+"[endpoints.anthropic]\ncache_life = \"20m\"\n[[agent]]\nname = \"builder\"\ncache_life = \"10m\"\n", 0)
+	if fx.beat(8*time.Minute) != 0 || fx.beat(time.Minute) != 1 {
+		t.Error("not by the agent's 10m")
+	}
+}
+
+// Where the warmer is on but can't work, the human is told, once.
+func TestWarmerThatCantIsSaidOnce(t *testing.T) {
+	for name, x := range map[string]struct {
+		cfg  string
+		life time.Duration
+		want string
+	}{
+		"no lifetime":      {warmerOn, 0, "cache_life"},
+		"margin":           {warmerOn + "margin = \"6m\"\n", 5 * time.Minute, "margin"},
+		"min above Claude": {warmerOn + "min_context = 300000\n", time.Hour, "min_context"},
+		"runtime":          {warmerOn + "[[agent]]\nname = \"builder\"\nruntime = \"shell\"\n", time.Hour, "runtime shell"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			fx := warmSetup(t, x.cfg, x.life)
+			if fx.beat(4*time.Minute)+fx.beat(52*time.Minute) != 0 {
+				t.Fatal("a heartbeat went out")
+			}
+			fx.w = func(old *Watcher) *Watcher { // a watcher started again remembers it
+				w := fx.newWatcher()
+				w.Usage, w.Tasks, w.IdleAfter = old.Usage, old.Tasks, old.IdleAfter
+				return w
+			}(fx.w)
+			fx.tick()
+			ms := fx.humanMail()
+			if len(ms) != 1 || !strings.Contains(ms[0].Subject, "builder") || !strings.Contains(ms[0].Body, x.want) {
+				t.Fatalf("mail to the human: %+v", ms)
+			}
+		})
+	}
+}
+
+// A heartbeat isn't a runaway agent, however large the context it reads.
+func TestHeartbeatsDontBurn(t *testing.T) {
+	fx := warmSetup(t, warmerOn, 5*time.Minute)
+	fx.w.BurnAlert, fx.w.BurnFor = 1000, time.Second
+	fx.turns[len(fx.turns)-1].Time = fx.clk.Now().Add(-time.Hour)
+	for range 5 {
+		fx.turns = append(fx.turns, usage.Turn{Agent: "builder", Time: fx.clk.Now(), CacheRead: 80_000, Wake: usage.Heartbeat})
+		if r := fx.tick(); len(r.Burning) != 0 {
+			t.Fatal("reported as burning")
+		}
+		fx.clk.Add(time.Minute)
+	}
+}

@@ -45,6 +45,8 @@ type Launch struct {
 type Adapter interface {
 	Launch(s Spec) (Launch, error)
 	Program() string // the program it runs when aw.toml sets no cmd
+	// Warming is how its prompt cache is kept from running out, or why aw can't do that (D249).
+	Warming() (Warming, error)
 }
 
 // ToolNames are the harness-neutral tool names, in canonical order (D32).

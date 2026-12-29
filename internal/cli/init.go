@@ -43,6 +43,22 @@ devops        = 1
 # [endpoints.vllm]
 # slots = 2
 #
+# Cache warmer: a provider forgets a prompt some time after its last use, and an idle agent's next
+# turn then pays for its whole context again. With this on, the watcher types a line shortly before
+# that into an idle agent with open work, which answers "ok". Every heartbeat costs a cache read of
+# the whole context, a little input and a few tokens of output, whether or not the agent works again.
+# Worth it for large contexts, 5-minute lifetimes and gaps a little longer than the lifetime; see
+# "Cache warmer" in the README, and aw usage for the cold starts you have now. The same table under
+# an endpoint ([endpoints.anthropic.cache_warmer]) or an [[agent]] overrides it there.
+# [cache_warmer]
+# on          = true
+# max_beats   = 3       # in a row, without work in between; default 3 on 1h or more, 10 on less
+# min_context = 50000   # tokens; leave smaller contexts alone
+# max_context = 200000  # 0 = no limit; default: where the harness compacts an idle conversation itself
+# margin      = "5m"    # before the lifetime ends; default a twelfth of it, 1m to 5m
+# [endpoints.anthropic]
+# cache_life = "1h"     # only to override what the transcript says
+#
 # A pool spreads agents over interchangeable models: a persona harness with model "pool:qwen"
 # starts on the member with the fewest agents.
 # [pools]

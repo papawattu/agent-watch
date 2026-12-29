@@ -8,7 +8,7 @@ import (
 )
 
 // savedVersion changes when the saved form, or what a turn is made of, does.
-const savedVersion = 2
+const savedVersion = 3
 
 // saved is a Reader's state on disk (D217). An offset is only of use with the turns before it, so
 // both are kept.

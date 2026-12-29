@@ -16,8 +16,17 @@ const (
 // cacheState is what a transcript's next turn is compared with.
 type cacheState struct {
 	// Last is the last turn that used the main conversation's cache, as its index + 1 (0 = none yet).
-	Last      int  `json:"last,omitempty"`
-	Compacted bool `json:"compacted,omitempty"` // since Last
+	Last      int       `json:"last,omitempty"`
+	Compacted bool      `json:"compacted,omitempty"` // since Last
+	Before    time.Time `json:"before,omitzero"`     // the main conversation's last line: the next turn's request went out then
+}
+
+// compacted notes that the context was summarized after the last turn.
+func (f *file) compacted() {
+	f.state.Compacted = true
+	if f.state.Last > 0 {
+		f.turns[f.state.Last-1].Compacted = true
+	}
 }
 
 // cache sets CacheLife, Rebuild and Rewritten of the turn just added to f. life is the lifetime of
@@ -35,7 +44,7 @@ func (f *file) cache(life time.Duration) {
 		}
 		t.Rebuild, t.Rewritten = rebuild(p, *t, f.state.Compacted)
 	}
-	f.state = cacheState{Last: len(f.turns)}
+	f.state = cacheState{Last: len(f.turns), Before: f.state.Before}
 }
 
 // rebuild says whether t wrote again what p, the turn before it, had in the cache, why, and how
