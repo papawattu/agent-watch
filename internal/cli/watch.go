@@ -217,6 +217,9 @@ func printReport(w io.Writer, r watch.Report) {
 	for _, a := range slices.Sorted(maps.Keys(r.Heartbeats)) { // D249
 		fmt.Fprintf(w, "sent %s a cache heartbeat (%d in a row)\n", a, r.Heartbeats[a])
 	}
+	for _, a := range sortedKeys(r.Unsent) { // D251
+		fmt.Fprintf(w, "a line stays in %s's input (manager notified): %s\n", a, r.Unsent[a])
+	}
 	for _, a := range sortedKeys(r.CantWarm) {
 		fmt.Fprintf(w, "no cache heartbeats for %s (human notified): %s\n", a, r.CantWarm[a])
 	}

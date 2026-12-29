@@ -316,6 +316,7 @@ func TestLostHeartbeatThenHandoff(t *testing.T) {
 	if fx.beat(56*time.Minute) != 1 {
 		t.Fatal("no heartbeat")
 	}
+	fx.clk.Add(lineWait) // until then nothing is typed after the heartbeat (D251)
 	fx.w.ContextHandoff, fx.w.ContextWindow = 50, func(string) int64 { return 100_000 }
 	if r := fx.tick(); r.Handoff["builder"] == "" {
 		t.Fatalf("no hand-off asked: %+v", r.Handoff)
@@ -423,6 +424,7 @@ func TestHeartbeatIsNoHandoffAnswer(t *testing.T) {
 	fx.clk.Add(time.Second)
 	fx.writeNotes("builder", "hand-off\n")
 	fx.clk.Add(time.Second)
+	fx.clk.Add(lineWait) // until then nothing is typed after the heartbeat (D251)
 	fx.w.ContextHandoff, fx.w.ContextWindow = 50, func(string) int64 { return 100_000 }
 	if r := fx.tick(); r.Handoff["builder"] == "" {
 		t.Fatalf("no hand-off asked: %+v", r.Handoff)

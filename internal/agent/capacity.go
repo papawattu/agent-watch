@@ -119,6 +119,20 @@ func (m *Manager) Warming(name string) (runtime.Warming, error) {
 	return a.Warming()
 }
 
+// Input is what stands in an agent's input line on a screen captured with its colours; seen is false
+// when aw finds no input line there (D251).
+func (m *Manager) Input(name, screen string) (text string, seen bool) {
+	e, ok := m.record(name)
+	if !ok {
+		return "", false
+	}
+	a, err := runtime.For(e.Runtime)
+	if err != nil {
+		return "", false
+	}
+	return a.Input(screen)
+}
+
 // piURLs is each pi provider's baseUrl, from the models.json pi reads. No file: none.
 func (m *Manager) piURLs() (map[string]string, error) {
 	out := map[string]string{}

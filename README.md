@@ -132,6 +132,9 @@ aw watch --once       # one watcher pass: restart crashed agents, start new sess
                       #   idle agent waits until the newest is that old (at most 3x that for the
                       #   oldest), so a burst is one 📬; urgent mail doesn't wait. Both are logged to
                       #   .aw/state/typed.jsonl and counted by aw usage
+                      #   A line whose Enter got lost stays in the agent's input: the watcher presses Enter
+                      #   again, up to 3 times, 10s apart, when nothing else stands there, then mails the
+                      #   manager once. It types nothing more to that agent while the line is there
                       #   Reminders: a newer one about a task replaces the unread older one. Nobody is
                       #   reminded of new tasks while every running builder has one; when a builder
                       #   frees up, whoever assigns is told at once, with the new tasks; also when every

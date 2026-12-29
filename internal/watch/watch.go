@@ -286,6 +286,7 @@ type Report struct {
 	JobsStarted     []string            // scheduled jobs started this pass (D192)
 	JobsFinished    []string            // "job result" per scheduled job finished this pass (D192)
 	Heartbeats      map[string]int      // agent -> its heartbeats in a row, with the one typed this pass (D249)
+	Unsent          map[string]string   // agent -> the typed line that stays in its input, newly told to the managers (D251)
 	CantWarm        map[string]string   // agent -> why the cache warmer can't work for it, when that's new (D249)
 	ScheduleErr     string              // the scheduler's problem this pass; the rest of the pass went ahead (D192)
 }
@@ -314,12 +315,15 @@ type agentState struct {
 	BurnMailed  bool                `json:"burn_mailed,omitempty"`
 
 	KickedAt time.Time `json:"kicked_at,omitempty"` // when the session in Kicked was first seen (D131)
-	// D141: the first line typed into the session in Kicked, until the harness reports it taken;
-	// the hook report it was typed on, and how often Enter was pressed again for it.
-	KickLine     string    `json:"kick_line,omitempty"`
-	KickStamp    string    `json:"kick_stamp,omitempty"`
-	KickEnter    int       `json:"kick_enter,omitempty"`
-	KickTry      time.Time `json:"kick_try,omitempty"`
+	// D141, D251: the last line typed, until the harness has taken it; the idle report it was typed
+	// on ("" = the agent wasn't idle); how often it was found in the input since, when it was typed
+	// or last found, and whether the managers were told that it doesn't go through.
+	Typed      string    `json:"typed,omitempty"`
+	TypedStamp string    `json:"typed_stamp,omitempty"`
+	TypedTries int       `json:"typed_tries,omitempty"`
+	TypedAt    time.Time `json:"typed_at,omitzero"`
+	TypedTold  bool      `json:"typed_told,omitempty"`
+
 	HandoffAsked string    `json:"handoff_asked,omitempty"` // the session asked for a hand-off
 	HandoffAt    time.Time `json:"handoff_at,omitempty"`    // when it was asked
 	HandoffStamp string    `json:"handoff_stamp,omitempty"` // the idle report it was asked on; "" = its next idle report is no answer (T-45)
@@ -425,7 +429,7 @@ func (w *Watcher) window() time.Duration {
 func (w *Watcher) Tick() (Report, error) {
 	r := Report{Synced: map[string]string{}, Nudged: map[string]int{}, Skipped: map[string]int{}, Violations: map[string][]string{}, Kicked: map[string]string{},
 		Worked: map[string]string{}, Alerted: map[string]string{}, Handoff: map[string]string{}, Held: map[string]string{},
-		Heartbeats: map[string]int{}, CantWarm: map[string]string{}}
+		Heartbeats: map[string]int{}, Unsent: map[string]string{}, CantWarm: map[string]string{}}
 	st, err := w.loadForTick(&r)
 	if err != nil {
 		return r, err
@@ -968,7 +972,7 @@ func (w *Watcher) keep(name string, as *agentState, tasks []*task.Task, now time
 			if !w.mayNudge(name) {
 				return nil // no mail or work nudge before the session's first line
 			}
-			if err := w.Tmux.SendText(tmux.SessionName(name), oneLine(line, maxLine)); err != nil {
+			if err := w.typeLine(name, as, oneLine(line, maxLine), now); err != nil {
 				return err
 			}
 			w.took(name, capacity.Normal)
@@ -979,12 +983,11 @@ func (w *Watcher) keep(name string, as *agentState, tasks []*task.Task, now time
 			w.logWake(r, name, wk, "", "")
 			as.Kicked, as.KickedAt, as.HandedOff, as.HandedOffTo = sess.ID, now, 0, ""
 			as.HandedOffWhy = ""
-			as.KickLine, as.KickStamp, as.KickEnter, as.KickTry = oneLine(line, maxLine), stamp, 0, now
 			r.Kicked[name] = kind
 			return nil
 		}
 	}
-	if held, err := w.confirmKick(name, as, stamp, now, r); err != nil || held {
+	if held, err := w.confirmLine(name, as, now, r); err != nil || held {
 		return err
 	}
 	if held, err := w.switchHandoff(name, sess.ID, as, now, r); err != nil || held {
@@ -1112,67 +1115,6 @@ var modelPhases = map[string]bool{"Planning": true, "Implementing": true}
 
 const maxLine = 300
 
-// Pressing Enter again for a session's first line (D141): how long after typing it, or the last
-// Enter, before looking; how many Enters; and how much of the line must show in the pane.
-const (
-	kickWait   = 10 * time.Second
-	kickEnters = 3
-	kickPrefix = 24
-)
-
-// confirmKick makes sure a session's first line was taken (D141). A harness reports idle as it
-// starts (SessionStart, session_start), which can be before its input box takes a submit, so
-// the line can be typed and its Enter lost. A submitted line always brings a new hook report
-// (busy); while none has come and the line still shows in the pane, Enter is pressed again, up
-// to kickEnters times. It reports whether the agent is held: Enter pressed this pass, so nothing
-// else is typed into it.
-func (w *Watcher) confirmKick(name string, as *agentState, stamp string, now time.Time, r *Report) (bool, error) {
-	if as.KickLine == "" {
-		return false, nil
-	}
-	done := func() { as.KickLine, as.KickStamp, as.KickEnter, as.KickTry = "", "", 0, time.Time{} }
-	if stamp != as.KickStamp || as.Status != "idle" { // reported on since: taken
-		done()
-		return false, nil
-	}
-	if now.Sub(as.KickTry) < kickWait {
-		return false, nil
-	}
-	if as.KickEnter >= kickEnters {
-		done() // the stall checks take it from here
-		return false, nil
-	}
-	sess := tmux.SessionName(name)
-	screen, err := w.Tmux.Capture(sess, 40, false)
-	if err != nil {
-		return false, err
-	}
-	if !strings.Contains(squash(screen), squash(prefix(as.KickLine, kickPrefix))) { // not waiting in its input
-		done()
-		return false, nil
-	}
-	if err := w.Tmux.SendText(sess, ""); err != nil { // Enter alone
-		return true, err
-	}
-	as.KickEnter++
-	as.KickTry = now
-	w.logWake(r, name, "enter", fmt.Sprintf("%d", as.KickEnter), "")
-	return true, nil
-}
-
-// prefix is the first n runes of s.
-func prefix(s string, n int) string {
-	if rs := []rune(s); len(rs) > n {
-		return string(rs[:n])
-	}
-	return s
-}
-
-// squash drops all white space, so a line the pane wrapped still matches.
-func squash(s string) string {
-	return strings.Join(strings.Fields(s), "")
-}
-
 // handoff is the context hand-off of one running, kicked-off agent (D131). It reports whether
 // the agent is held: asked this pass, restarted, or still writing its hand-off, so nothing else
 // is typed into it.
@@ -1289,7 +1231,7 @@ func (w *Watcher) handoff(name, sess string, as *agentState, now time.Time, r *R
 		}
 		line := w.compactRequest(name)
 		stamp := w.idleStamp(name, as)
-		if err := w.Tmux.SendText(tmux.SessionName(name), oneLine(line, maxLine)); err != nil {
+		if err := w.typeLine(name, as, oneLine(line, maxLine), now); err != nil {
 			return true, err
 		}
 		w.logWake(r, name, "handoff", compactWhy, "")
@@ -1307,7 +1249,7 @@ func (w *Watcher) handoff(name, sess string, as *agentState, now time.Time, r *R
 	}
 	line := w.contextRequest(name, pct)
 	stamp := w.idleStamp(name, as)
-	if err := w.Tmux.SendText(tmux.SessionName(name), oneLine(line, maxLine)); err != nil {
+	if err := w.typeLine(name, as, oneLine(line, maxLine), now); err != nil {
 		return true, err
 	}
 	w.logWake(r, name, "handoff", fmt.Sprintf("%d%%", pct), "")
@@ -1418,7 +1360,7 @@ func (w *Watcher) switchHandoff(name, sess string, as *agentState, now time.Time
 	to := agent.HarnessText(p.Override)
 	line := w.switchRequest(name, to, p.Override != nil && p.Override.Runtime == agent.Coxswain)
 	stamp := w.idleStamp(name, as)
-	if err := w.Tmux.SendText(tmux.SessionName(name), oneLine(line, maxLine)); err != nil {
+	if err := w.typeLine(name, as, oneLine(line, maxLine), now); err != nil {
 		return true, err
 	}
 	w.logWake(r, name, "handoff", "switch", "")
@@ -1568,7 +1510,7 @@ func (w *Watcher) work(name string, as *agentState, tasks []*task.Task, now time
 	if len(untold) > 0 {
 		line += fmt.Sprintf(". Also %d unread mail: aw mail inbox", len(untold))
 	}
-	if err := w.Tmux.SendText(tmux.SessionName(name), oneLine(line, maxLine)); err != nil {
+	if err := w.typeLine(name, as, oneLine(line, maxLine), now); err != nil {
 		return err
 	}
 	as.Nudged = append(as.Nudged, untold...)
@@ -1828,7 +1770,7 @@ func (w *Watcher) nudge(name string, as *agentState, now time.Time, r *Report) (
 		as.Held = why
 		return false, nil
 	}
-	if err := w.Tmux.SendText(tmux.SessionName(name), NudgeLine(pending)); err != nil {
+	if err := w.typeLine(name, as, NudgeLine(pending), now); err != nil {
 		return false, err
 	}
 	w.took(name, prio)
