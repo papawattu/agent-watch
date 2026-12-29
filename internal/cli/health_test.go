@@ -48,7 +48,8 @@ func TestHealthCommand(t *testing.T) {
 	for i := 1; i <= 3; i++ {
 		e.commit(e.root, "README.md", fmt.Sprintf("v%d\n", i), fmt.Sprintf("v%d", i))
 	}
-	e.appendConfig("[health]\nunpushed = 2\n\n[coxswain]\ncontext = \"kc\"\nnamespaces = [\"samples\"]\nrepo = \"http://gitea/x.git\"\ngit_remote = \"origin\"\n")
+	// disk_min is next to nothing: how full this machine is mustn't matter (T-42).
+	e.appendConfig("[health]\ndisk_min = \"1B\"\nunpushed = 2\n\n[coxswain]\ncontext = \"kc\"\nnamespaces = [\"samples\"]\nrepo = \"http://gitea/x.git\"\ngit_remote = \"origin\"\n")
 	e.respond = func(argv []string) ([]byte, error) {
 		if e.clusterErr != nil {
 			return nil, e.clusterErr
