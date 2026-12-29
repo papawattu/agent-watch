@@ -115,6 +115,11 @@ aw watch --once       # one watcher pass: restart crashed agents, start new sess
                       #   idle agent waits until the newest is that old (at most 3x that for the
                       #   oldest), so a burst is one 📬; urgent mail doesn't wait. Both are logged to
                       #   .aw/state/typed.jsonl and counted by aw usage
+                      #   Reminders: a newer one about a task replaces the unread older one. Nobody is
+                      #   reminded of new tasks while every running builder has one; when a builder
+                      #   frees up, whoever assigns is told at once, with the new tasks. Tasks nobody on
+                      #   the team can move (in QA with no qa agent) are a line in your summary, or one
+                      #   mail to you with the summary off
 aw schedule           # scheduled jobs: name, kind, every/at, last run, result, next (--json). The
                       #   watcher starts due jobs in the background each pass (one run per job at a
                       #   time, sh -c in the project root, its process group killed at timeout) and keeps

@@ -266,6 +266,7 @@ type Report struct {
 	Escalated       []string            // agent/T-n escalated after its reminders
 	Alerted         map[string]string   // agent -> stalled | waiting, mailed this pass
 	Stale           []string            // tasks reported stale this pass
+	Free            []string            // builders the managers were told are free this pass (D235)
 	Budget          string              // the day's budget mail, when sent this pass (D77)
 	Burning         []string            // agents reported burning this pass
 	Handoff         map[string]string   // agent -> "asked N%" | "restarted" | "late" this pass (D131)
@@ -360,6 +361,12 @@ type state struct {
 	RemoteWaiting map[string]string `json:"remote_waiting,omitempty"`
 	// Dry is the task board's current dry spell, if any (D205).
 	Dry *dryState `json:"dry,omitempty"`
+	// Slots is how many more tasks each builder could take when it was last seen running (D235);
+	// nil = not looked yet. NewHeld: every running builder had work, so nobody is reminded of new
+	// tasks; NewFrom is when that last ended.
+	Slots   map[string]int `json:"slots,omitempty"`
+	NewHeld bool           `json:"new_held,omitempty"`
+	NewFrom time.Time      `json:"new_from,omitzero"`
 }
 
 func or(d, def time.Duration) time.Duration {
@@ -428,6 +435,15 @@ func (w *Watcher) Tick() (Report, error) {
 	if err := w.afterAccept(st, tasks, &r); err != nil {
 		return r, err
 	}
+	if w.Tasks != nil { // before the 📬s, so its mail wakes the managers in this pass
+		if err := w.freed(st, statuses, tasks, now, &r); err != nil {
+			return r, err
+		}
+	}
+	nudgeable := tasks // the tasks to remind agents of
+	if st.NewHeld {
+		nudgeable = slices.DeleteFunc(slices.Clone(tasks), func(t *task.Task) bool { return t.State == task.New })
+	}
 	for _, s := range statuses {
 		if s.State == agent.Orphan {
 			r.Orphans = append(r.Orphans, s.Agent)
@@ -454,7 +470,7 @@ func (w *Watcher) Tick() (Report, error) {
 				*as = agentState{Nudged: as.Nudged, Kicked: as.Kicked}
 			}
 			as.RestartAt = time.Time{}
-			if err := w.keep(s.Agent, as, tasks, now, &r); err != nil {
+			if err := w.keep(s.Agent, as, nudgeable, now, &r); err != nil {
 				return r, err
 			}
 		default:
@@ -601,6 +617,9 @@ func (w *Watcher) sendSummary(d *dayLog, tasks []*task.Task, since, now, tokensD
 	}
 	if len(blocked) > 0 {
 		fmt.Fprintf(&b, "Blocked (%d): %s\n", len(blocked), strings.Join(blocked, "; "))
+	}
+	if l := nobodysLine(w.nobodys(tasks, now), now); l != "" { // D235
+		b.WriteString(l + "\n")
 	}
 	var done []string
 	part := func(label string, xs []string) {
@@ -1482,7 +1501,7 @@ func (w *Watcher) untold(name string, as *agentState) ([]string, error) {
 }
 
 func (w *Watcher) escalate(name string, t *task.Task, rec *workRec, now time.Time) error {
-	_, err := w.Store.Send(&mail.Message{From: mail.Watcher, To: w.managers(name), Kind: "status", Task: t.ID,
+	_, err := w.Store.Send(&mail.Message{From: mail.Watcher, To: w.managers(name), Kind: "status", Task: t.ID, Topic: taskTopic(t.ID),
 		Subject: fmt.Sprintf("%s hasn't moved %s after %d nudges", name, t.ID, rec.Count),
 		Body: fmt.Sprintf("%s (%s) has been %s for %s and is %s's move. The watcher nudged %s %d times while it was idle, and it didn't move the task.\n"+
 			"Look at it with `aw peek %s`, then reassign, unblock or ask. If it waits for something outside the team, `aw task wait %s --until \"...\"` stops these.\n",
@@ -1555,34 +1574,58 @@ func (w *Watcher) alerts(name string, as *agentState, tasks []*task.Task, now ti
 	return nil
 }
 
-// staleTasks mails about open, unblocked tasks that haven't changed for task_stale (D54).
+// staleTasks mails about open, unblocked tasks that haven't changed for task_stale (D54). Not
+// about new ones while every builder has work, nor to anyone who can't move the task (D235): those
+// nobody can move are a line in the human's summary, or one mail to them with the summary off.
 func (w *Watcher) staleTasks(st *state, tasks []*task.Task, now time.Time, r *Report) error {
 	if st.Stale == nil {
 		st.Stale = map[string]string{}
 	}
 	open := map[string]bool{}
+	stuck := false // a task nobody can move, not reported yet
 	for _, t := range tasks {
 		if !t.Open() || t.State == task.Blocked {
 			continue
 		}
 		open[t.ID] = true
 		key := t.State + "@" + t.Updated.UTC().Format(time.RFC3339Nano)
-		if now.Sub(t.Updated) < or(w.TaskStale, time.Hour) || st.Stale[t.ID] == key {
+		since := t.Updated
+		if t.State == task.New {
+			if st.NewHeld {
+				continue
+			}
+			if st.NewFrom.After(since) {
+				since = st.NewFrom
+			}
+		}
+		if now.Sub(since) < or(w.TaskStale, time.Hour) || st.Stale[t.ID] == key {
 			continue
 		}
 		movers := w.movers(t)
-		who := "nobody"
-		if len(movers) > 0 {
-			who = strings.Join(movers, ", ")
+		if len(movers) == 0 {
+			if !w.Summary && t.Waiting() == "" {
+				st.Stale[t.ID], stuck = key, true
+				r.Stale = append(r.Stale, t.ID)
+			}
+			continue
 		}
-		if _, err := w.Store.Send(&mail.Message{From: mail.Watcher, To: w.managers(movers...), Kind: "status", Task: t.ID,
+		if _, err := w.Store.Send(&mail.Message{From: mail.Watcher, To: w.managers(movers...), Kind: "status", Task: t.ID, Topic: taskTopic(t.ID),
 			Subject: fmt.Sprintf("%s has been %s for %s", t.ID, t.State, ago(now.Sub(t.Updated))),
 			Body: fmt.Sprintf("%s (%s) hasn't changed for %s. It's %s's move.\nCheck it with `aw task show %s`, then reassign, block or unblock it.\n",
-				t.ID, oneLine(t.Title, maxSubject), ago(now.Sub(t.Updated)), who, t.ID)}); err != nil {
+				t.ID, oneLine(t.Title, maxSubject), ago(now.Sub(t.Updated)), strings.Join(movers, ", "), t.ID)}); err != nil {
 			return err
 		}
 		st.Stale[t.ID] = key
 		r.Stale = append(r.Stale, t.ID)
+	}
+	if stuck {
+		ts := w.nobodys(tasks, now)
+		if _, err := w.Store.Send(&mail.Message{From: mail.Watcher, To: []string{mail.Human}, Kind: "status", Topic: nobodyTopic,
+			Subject: fmt.Sprintf("%d task%s nobody on the team can move", len(ts), plural(len(ts))),
+			Body: nobodysLine(ts, now) + "\n\nNo agent has the capability for the next step, or the task has no owner or reviewer. " +
+				"Move them on yourself, or add such an agent to the team.\n"}); err != nil {
+			return err
+		}
 	}
 	for id := range st.Stale {
 		if !open[id] {

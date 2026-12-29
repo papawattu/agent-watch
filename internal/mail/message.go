@@ -26,6 +26,10 @@ type Message struct {
 	Task       string // e.g. T-7
 	Body       string
 
+	// Topic, if set, makes the message rolling (D235): it replaces what its sender sent before with
+	// the same topic in each recipient's inbox, while that is unread. The watcher's reminders set it.
+	Topic string
+
 	// Dropped are the recipients the sender named that Store.Route left out (D232). Only Send's
 	// result has it: it isn't written to the message.
 	Dropped []string
@@ -76,6 +80,7 @@ func (m *Message) Format() ([]byte, error) {
 	put("X-Aw-Priority", m.Priority)
 	put("X-Aw-Kind", m.Kind)
 	put("X-Aw-Task", m.Task)
+	put("X-Aw-Topic", m.Topic)
 	if err != nil {
 		return nil, err
 	}
@@ -134,6 +139,8 @@ func Parse(raw []byte) (*Message, error) {
 			m.Kind = v
 		case "x-aw-task":
 			m.Task = v
+		case "x-aw-topic":
+			m.Topic = v
 		}
 		if err != nil {
 			break
