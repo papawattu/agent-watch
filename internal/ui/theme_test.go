@@ -1,9 +1,11 @@
 package ui
 
 import (
+	"maps"
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -12,6 +14,7 @@ import (
 	"github.com/charmbracelet/lipgloss"
 	"github.com/muesli/termenv"
 
+	"agent-watch/internal/config"
 	"agent-watch/internal/task"
 )
 
@@ -19,7 +22,7 @@ func fg(name string) lipgloss.TerminalColor { return styles[name].GetForeground(
 
 // H1 (D221): extends names a built-in theme, and the file's own keys win over it.
 func TestSkinExtends(t *testing.T) {
-	s, err := ParseSkin([]byte("extends: high-contrast\nstatus.busy: \"21\"\nmeter.burn: \"#123456\"\n"))
+	s, err := ParseSkin([]byte("extends: high-contrast\nstatus.busy: \"21\"\nmeter.burn: \"#123456\"\n"), "dark")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -38,7 +41,7 @@ func TestSkinExtendsDark(t *testing.T) {
 	for k := range styles {
 		was[k] = fg(k)
 	}
-	s, err := ParseSkin([]byte("extends: dark\n"))
+	s, err := ParseSkin([]byte("extends: dark\n"), "dark")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -53,21 +56,21 @@ func TestSkinExtendsDark(t *testing.T) {
 // H3 (D221): bad themes and bad new keys are refused by name.
 func TestSkinRefuses(t *testing.T) {
 	for doc, mention := range map[string]string{
-		"extends: light\n":           `"light" (want dark or high-contrast)`,
+		"extends: solarized\n":       `"solarized" (want dark, light or high-contrast)`,
 		"extends:\n":                 "extends",
 		"meter.lo: \"1\"\n":          "meter.lo",
 		"timeline.new: \"256\"\n":    "timeline.new",
 		"slice.active: \"green\"\n":  "slice.active",
 		"loop.deliver: \"#12345\"\n": "loop.deliver",
 	} {
-		if _, err := ParseSkin([]byte(doc)); err == nil || !strings.Contains(err.Error(), mention) {
+		if _, err := ParseSkin([]byte(doc), "dark"); err == nil || !strings.Contains(err.Error(), mention) {
 			t.Errorf("%q: want an error with %q, got %v", doc, mention, err)
 		}
 	}
 	home := t.TempDir()
 	p := filepath.Join(home, "skin.yaml")
 	os.WriteFile(p, []byte("extends: nope\n"), 0o644)
-	if _, err := LoadSkin(home, ""); err == nil || !strings.Contains(err.Error(), p) {
+	if _, err := LoadSkin(home, "", "dark"); err == nil || !strings.Contains(err.Error(), p) {
 		t.Errorf("a bad theme names its file: %v", err)
 	}
 }
@@ -87,7 +90,7 @@ func TestThemeKeys(t *testing.T) {
 			base + ": \"#010203\"\n" + key + ": \"#040506\"\n": "#040506",
 			key + ": \"7\"\n":                                  "7",
 		} {
-			s, err := ParseSkin([]byte(doc))
+			s, err := ParseSkin([]byte(doc), "dark")
 			if err != nil {
 				t.Errorf("%q: %v", doc, err)
 				continue
@@ -112,7 +115,7 @@ func TestSkinTimelineKeys(t *testing.T) {
 		"slice.done", "slice.pending", "slice.active", "loop.build", "loop.verify", "loop.deliver"} {
 		doc += k + ": \"#040506\"\n"
 	}
-	s, err := ParseSkin([]byte(doc))
+	s, err := ParseSkin([]byte(doc), "dark")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -146,10 +149,20 @@ func TestThemes(t *testing.T) {
 			}
 			continue
 		}
-		if r := (luminance(t, c) + 0.05) / 0.05; r < 7 {
+		if r := contrast(t, c, "#000000"); r < 7 {
 			t.Errorf("%s %s: contrast %.1f:1 on black", k, c, r)
 		}
 	}
+	// D260: aw.toml and extends know the same names, and each has its colours.
+	if got, want := slices.Sorted(maps.Keys(themes)), slices.Sorted(slices.Values(config.Themes)); !slices.Equal(got, want) {
+		t.Errorf("themes %q, config.Themes %q", got, want)
+	}
+}
+
+func contrast(t *testing.T, a, b string) float64 {
+	t.Helper()
+	x, y := luminance(t, a), luminance(t, b)
+	return (max(x, y) + 0.05) / (min(x, y) + 0.05)
 }
 
 func luminance(t *testing.T, hex string) float64 {

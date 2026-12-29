@@ -23,7 +23,9 @@ aw tui                # k9s-style UI: :agents :tasks :mail :inbox :threads :log 
                       #   :projects lists every aw project on this machine; enter switches the TUI to one
                       #   0-9 scope :mail/:agents/:tasks (1 human, 2-9 [ui] favorites); e edits
                       #   skin: .aw/skin.yaml or ~/.config/aw/skin.yaml (status.busy: "#00ff00", ...);
-                      #   extends: dark (the default) or high-contrast starts from that theme, the file's own keys win;
+                      #   themes: [ui] theme = dark (the default), light (for a light background) or high-contrast in
+                      #   aw.toml; the skin file's keys go over it, and extends: <theme> in that file wins over it;
+                      #   read when aw tui starts;
                       #   the ACTIVITY meters: meter.low/.mid/.high/.burn (timeline.*, slice.* and loop.* keys of
                       #   the timeline there was before still load, and do nothing)
                       #   colours: [ui] color_profile = auto (from NO_COLOR, COLORTERM and TERM), truecolor,

@@ -13,6 +13,8 @@ import (
 
 	"github.com/charmbracelet/lipgloss"
 	"gopkg.in/yaml.v3"
+
+	"agent-watch/internal/config"
 )
 
 // Skin maps k9s-like colour keys to colours: 0-255 or #rrggbb (D85).
@@ -74,8 +76,9 @@ func buildThemed(s Skin) {
 	}
 }
 
-// themes are the built-in skins a file can start from with "extends" (D221). They leave the themed
-// keys out, so that those follow a base colour the file changes.
+// themes are the built-in skins, by the names in config.Themes: [ui] theme chooses one, or a skin file
+// with "extends" (D221, D260). They leave the themed keys out, so that those follow a base colour the
+// file changes.
 var themes = map[string]Skin{
 	"dark": {}, // the defaults in style.go
 	// Every colour is at 7:1 or better on black.
@@ -84,6 +87,16 @@ var themes = map[string]Skin{
 		"views.table.header": "#ffffff", "key": "#00ffff", "label": "#ffaf5f", "logo": "#ffaf5f", "dialog": "#ffff00",
 		"flash.ok": "#00ffff", "flash.error": "#ff8787",
 		"status.idle": "#00ffff", "status.busy": "#00ff00", "status.waiting": "#ffff00", "status.error": "#ff8787", "status.stopped": "#c0c0c0",
+	},
+	// For a light background, which aw doesn't paint. Every text is at 4.5:1 or better on white, and
+	// each colour is one of the 256 palette's, so it is the same there. On 16 colours they become red,
+	// green, magenta, blue and grey: never yellow or cyan, which many terminals draw too pale for white.
+	// frame.crumbs is a background, under black.
+	"light": {
+		"body": "#000000", "frame.border": "#005faf", "frame.title": "#005f87", "frame.crumbs": "#ff8700",
+		"views.table.header": "#000000", "key": "#005faf", "label": "#af5f00", "logo": "#af5f00", "dialog": "#8700af",
+		"flash.ok": "#005f87", "flash.error": "#af0000",
+		"status.idle": "#005f87", "status.busy": "#008700", "status.waiting": "#8700af", "status.error": "#af0000", "status.stopped": "#5f5f5f",
 	},
 }
 
@@ -97,22 +110,22 @@ func checkColour(k, v string) error {
 	return nil
 }
 
-// ParseSkin reads a skin file, refusing unknown keys and colours that aren't 0-255 or #rrggbb. With
-// "extends" the result is that theme with the file's own keys over it.
-func ParseSkin(raw []byte) (Skin, error) {
+// ParseSkin reads a skin file, refusing unknown keys and colours that aren't 0-255 or #rrggbb. The
+// result is the theme that "extends" names, else the given one, with the file's own keys over it.
+func ParseSkin(raw []byte, theme string) (Skin, error) {
 	own := map[string]string{}
 	if err := yaml.Unmarshal(raw, &own); err != nil {
 		return nil, err
 	}
-	s := Skin{}
 	if name, ok := own["extends"]; ok {
-		theme, known := themes[name]
-		if !known {
-			return nil, fmt.Errorf("extends: unknown theme %q (want dark or high-contrast)", name)
+		if !slices.Contains(config.Themes, name) {
+			return nil, fmt.Errorf("extends: unknown theme %q (want %s)", name, config.ThemeNames())
 		}
-		maps.Copy(s, theme)
+		theme = name
 		delete(own, "extends")
 	}
+	s := Skin{}
+	maps.Copy(s, themes[theme])
 	for _, k := range slices.Sorted(maps.Keys(own)) {
 		if err := checkColour(k, own[k]); err != nil {
 			return nil, err
@@ -122,9 +135,9 @@ func ParseSkin(raw []byte) (Skin, error) {
 	return s, nil
 }
 
-// LoadSkin reads <projectHome>/skin.yaml, else <userConfig>/aw/skin.yaml; neither gives an empty
-// skin (the built-in defaults).
-func LoadSkin(projectHome, userConfig string) (Skin, error) {
+// LoadSkin reads <projectHome>/skin.yaml, else <userConfig>/aw/skin.yaml; its keys go
+// over the theme (D260). With neither it is the theme alone, which for dark is empty (the defaults).
+func LoadSkin(projectHome, userConfig, theme string) (Skin, error) {
 	paths := []string{filepath.Join(projectHome, "skin.yaml")}
 	if userConfig != "" {
 		paths = append(paths, filepath.Join(userConfig, "aw", "skin.yaml"))
@@ -137,13 +150,13 @@ func LoadSkin(projectHome, userConfig string) (Skin, error) {
 		if err != nil {
 			return nil, err
 		}
-		s, err := ParseSkin(raw)
+		s, err := ParseSkin(raw, theme)
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", p, err)
 		}
 		return s, nil
 	}
-	return Skin{}, nil
+	return ParseSkin(nil, theme)
 }
 
 // ApplySkin sets the TUI's styles from s and returns a function that puts them back.
