@@ -64,6 +64,9 @@ aw task list         # or: aw task show T-1, aw task mine (as an agent)
 aw task note T-1 -m "half done"   # progress on a task: no mail, no wake, and the task doesn't move. Whole in
                      #   aw task show, cut to a line in --changed and the TUI's :tasks. For its owner and
                      #   reviewer, those who manage, merge, test or accept tasks, and you
+aw task accept T-1 T-2 -m "does what we asked"   # accept tasks that passed QA (you, or an agent with accept).
+                     #   -m is optional, and nobody is mailed. One that can't be accepted is named with
+                     #   the reason, the others still are, and the command fails
                      # agents move tasks by mail: aw mail send reviewer --kind review-request --task T-1
                      # builder: aw task start T-1 (branch aw/builder-1/T-1); reviewer: aw review checkout T-1
 aw plan list         # plans found in the project (PLAN*.md and anything with slices, phases or a

@@ -23,6 +23,9 @@ aw mail inbox --unread          # what the team wrote to the human
 - A remote agent (`remote` in `aw who`) reads no mail while it works. Change its task: `aw task amend T-n -m "…"`.
 - The orchestrator assigns tasks. Mail it, rather than assigning around it.
 
+## Accept what passed QA
+`aw task list --state qa-passed`, then `aw task accept T-n T-m`, with `-m "why"` if there is something to say. It finishes the tasks and mails nobody. To turn one down: `aw mail send -s "T-n rejected" --kind rejected --task T-n -m "why"`.
+
 ## Loop plans
 `aw loop plan <loop>`, then `aw loop approve <loop>` or `aw loop reject <loop> --reason "why"`.
 
@@ -48,4 +51,4 @@ The orchestrator reviews its own process once a week. `aw lessons proposals` lis
 `aw restart` leaves the watcher alone. After installing a new `aw`, the watcher has to be restarted too; `aw doctor` says so.
 
 ## Ask first
-Before `aw down`, `aw cleanup --approve`, `aw loop purge`, `aw merge`, or closing or rejecting anything, make sure the user asked for it.
+Before `aw down`, `aw cleanup --approve`, `aw loop purge`, `aw merge`, or accepting, closing or rejecting anything, make sure the user asked for it.

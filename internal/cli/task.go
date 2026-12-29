@@ -2,6 +2,7 @@ package cli
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"strings"
@@ -30,7 +31,7 @@ func taskGuard(b *task.Board) func(*mail.Message, func() error) error {
 func taskCmd(d Deps) *cobra.Command {
 	c := &cobra.Command{Use: "task", Short: "Create, assign and track tasks"}
 	c.AddCommand(taskNewCmd(d), taskReportCmd(d), taskListCmd(d), taskMineCmd(d), taskShowCmd(d),
-		taskAssignCmd(d), taskStartCmd(d), taskBlockCmd(d), taskUnblockCmd(d), taskCloseCmd(d), taskAmendCmd(d), taskWaitCmd(d), taskNoteCmd(d))
+		taskAssignCmd(d), taskStartCmd(d), taskBlockCmd(d), taskUnblockCmd(d), taskCloseCmd(d), taskAmendCmd(d), taskWaitCmd(d), taskNoteCmd(d), taskAcceptCmd(d))
 	return c
 }
 
@@ -348,6 +349,40 @@ func taskWaitCmd(d Deps) *cobra.Command {
 			return fmt.Sprintf("%s waits for %s; the watcher won't nudge about it until anything else happens to it", t.ID, t.Waiting()), nil
 		})
 	c.Flags().StringVar(&until, "until", "", "what it waits for, e.g. \"the next release cut\" or \"T-216 merged\"; start with \"human\" if it's the human's to do, and the lessons digest lists it with its age")
+	return c
+}
+
+// taskAcceptCmd is mail of kind accepted without the mail to write (D255): the store and the board
+// check it, record it and route it to nobody, as they do for aw mail send.
+func taskAcceptCmd(d Deps) *cobra.Command {
+	var why string
+	c := &cobra.Command{
+		Use: "accept <id>...", Short: "Accept tasks that passed QA (accept)", Args: cobra.MinimumNArgs(1),
+		Long: `Accepts each task that is qa-passed, which finishes it. It does what aw mail send --kind accepted
+--task T-n does: the task's history has it, and nobody is mailed. A task that can't be accepted is
+named with the reason, and the others are still accepted; the command then fails.`,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			p, me, err := d.caller()
+			if err != nil {
+				return err
+			}
+			reason, _, _ := strings.Cut(strings.TrimSpace(why), "\n") // the subject is one line
+			var errs []error
+			for _, id := range args {
+				subject := id + " accepted"
+				if reason != "" {
+					subject += ": " + reason
+				}
+				if _, err := p.Store.Send(&mail.Message{From: me, Kind: "accepted", Task: id, Subject: subject, Body: why}); err != nil {
+					errs = append(errs, fmt.Errorf("%s isn't accepted: %s", id, strings.TrimPrefix(err.Error(), "not sent: ")))
+					continue
+				}
+				fmt.Fprintf(cmd.OutOrStdout(), "%s is accepted\n", id)
+			}
+			return errors.Join(errs...)
+		},
+	}
+	c.Flags().StringVarP(&why, "message", "m", "", "why; its first line goes in the task's history")
 	return c
 }
 
