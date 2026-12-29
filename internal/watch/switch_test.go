@@ -35,6 +35,7 @@ func (fx *fixture) request(o *agent.Override) {
 func TestSwitchHandoff(t *testing.T) {
 	fx := switchFixture(t)
 	fx.writeNotes("architect", "old notes\n")
+	fx.clk.Add(handoffFresh + time.Second) // too old to be the hand-off (T-45)
 	before := fx.session("architect")
 	fx.request(&agent.Override{Runtime: "pi", Model: "vllm/q"})
 	if fx.session("architect") != before {

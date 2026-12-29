@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"agent-watch/internal/agent"
 	"agent-watch/internal/usage"
 )
 
@@ -61,7 +62,7 @@ func TestContextHandoff(t *testing.T) {
 	fx, turns := handoffFixture(t)
 	started := fx.clk.Now().Add(-time.Minute)
 	fx.writeNotes("architect", "old notes\n")
-	fx.clk.Add(time.Minute)
+	fx.clk.Add(handoffFresh)                   // too old to be the hand-off (T-45)
 	fx.turn(turns, "architect", 1_000, 78_000) // 79.5%
 	fx.status("architect", "idle")
 	if r := fx.tick(); len(fx.sent("architect")) != 0 || len(r.Handoff) != 0 {
@@ -283,6 +284,7 @@ func TestCompactFailedHandoff(t *testing.T) {
 	fx, turns := handoffFixture(t)
 	fx.w.ContextHandoff = 0
 	fx.writeNotes("architect", "old notes\n")
+	fx.clk.Add(handoffFresh)                                    // too old to be the hand-off (T-45)
 	fx.turn(turns, "architect", 1_000, 64_000)                  // 65%
 	fx.compactFailed("architect", fx.clk.Now().Add(-time.Hour)) // the last session's
 	fx.clk.Add(time.Minute)
@@ -399,5 +401,153 @@ func TestCompactFailedAgain(t *testing.T) {
 	fx.status("architect", "idle")
 	if r = fx.tick(); r.Handoff["architect"] != "asked (compaction failed)" {
 		t.Fatalf("an hour on, handed off again: %+v", r.Handoff)
+	}
+}
+
+// answer is one turn of the agent that leaves its notes as they are: its reply to a request.
+func (fx *fixture) answer(agent string) Report {
+	fx.t.Helper()
+	fx.clk.Add(10 * time.Second)
+	fx.status(agent, "busy")
+	fx.tick()
+	fx.clk.Add(10 * time.Second)
+	fx.status(agent, "idle")
+	return fx.tick()
+}
+
+// H8 (T-45): an agent that wrote its hand-off just before it was asked has nothing to add. Once it
+// has answered the request it is restarted, whichever of the three hand-offs it was asked for.
+func TestHandoffWrittenBefore(t *testing.T) {
+	asks := map[string]struct {
+		ask  func(fx *fixture, turns *[]usage.Turn)
+		want string
+	}{
+		"context":    {func(fx *fixture, turns *[]usage.Turn) { fx.turn(turns, "architect", 0, 85_000) }, "restarted"},
+		"compaction": {func(fx *fixture, _ *[]usage.Turn) { fx.compactFailed("architect", fx.clk.Now()) }, "restarted"},
+		"switch": {func(fx *fixture, _ *[]usage.Turn) {
+			fx.m.LookPath = func(string) error { return nil }
+			fx.request(&agent.Override{Runtime: "pi"})
+		}, "switched"},
+	}
+	for name, a := range asks {
+		for _, c := range []struct {
+			what     string
+			before   time.Duration // the notes' age at the request
+			restarts bool
+		}{
+			{"just before", 1300 * time.Millisecond, true},
+			{"at the limit", handoffFresh, true},
+			{"older than the limit", handoffFresh + time.Second, false},
+			{"from an earlier session", 20 * time.Minute, false},
+		} {
+			t.Run(name+" "+c.what, func(t *testing.T) {
+				fx, turns := handoffFixture(t)
+				fx.w.HandoffWait = time.Hour
+				start := fx.clk.Now()
+				fx.clk.Add(10 * time.Minute)
+				fx.writeNotes("architect", "hand-off\n")
+				at := fx.clk.Now().Add(-c.before)
+				if err := os.Chtimes(fx.notesPath("architect"), at, at); err != nil {
+					t.Fatal(err)
+				}
+				if early := at.Before(start); early != (c.what == "from an earlier session") {
+					t.Fatalf("notes at %s, session at %s", at, start)
+				}
+				a.ask(fx, turns)
+				fx.status("architect", "idle")
+				before := fx.session("architect")
+				fx.tick()
+				if line := one(t, "request", fx.sent("architect")); !strings.Contains(line, "Already there?") {
+					t.Fatalf("request %q", line)
+				}
+				fx.clk.Add(time.Minute)
+				if fx.tick(); fx.session("architect") != before {
+					t.Fatal("restarted before it answered")
+				}
+				r := fx.answer("architect")
+				if restarted := fx.session("architect") != before; restarted != c.restarts || restarted && r.Handoff["architect"] != a.want {
+					t.Fatalf("restarted %v, want %v; report %+v", restarted, c.restarts, r.Handoff)
+				}
+				if !c.restarts { // it still comes when the notes change
+					fx.writeNotes("architect", "hand-off, looked at again\n")
+					if r := fx.answer("architect"); r.Handoff["architect"] != a.want {
+						t.Fatalf("after a change: %+v", r.Handoff)
+					}
+				}
+			})
+		}
+	}
+}
+
+// H9 (T-45): notes from just before this session began are the last one's, however fresh they are.
+func TestHandoffWrittenByLastSession(t *testing.T) {
+	fx, turns := handoffFixture(t)
+	fx.clk.Add(10 * time.Minute)
+	fx.writeNotes("architect", "hand-off\n")
+	fx.clk.Add(10 * time.Second)
+	if err := fx.m.Restart("architect"); err != nil {
+		t.Fatal(err)
+	}
+	fx.status("architect", "idle")
+	fx.tick() // the session's first line
+	fx.clk.Add(time.Minute)
+	fx.turn(turns, "architect", 0, 85_000)
+	fx.status("architect", "idle")
+	if r := fx.tick(); r.Handoff["architect"] != "asked 85%" {
+		t.Fatalf("report %+v", r.Handoff)
+	}
+	before := fx.session("architect")
+	if fx.answer("architect"); fx.session("architect") != before {
+		t.Fatal("restarted on the last session's notes")
+	}
+}
+
+// H11 (T-45): with nudge = "always" a busy agent is asked too. The end of the turn it was in isn't an
+// answer, so only notes written after the request count.
+func TestHandoffAskedWhileBusy(t *testing.T) {
+	fx, turns := handoffFixture(t)
+	fx.w.Nudge = "always"
+	fx.clk.Add(10 * time.Minute)
+	fx.turn(turns, "architect", 0, 85_000)
+	fx.writeNotes("architect", "hand-off\n")
+	fx.status("architect", "busy")
+	if r := fx.tick(); r.Handoff["architect"] != "asked 85%" {
+		t.Fatalf("report %+v", r.Handoff)
+	}
+	before := fx.session("architect")
+	fx.clk.Add(10 * time.Second)
+	fx.status("architect", "idle")
+	if fx.tick(); fx.session("architect") != before {
+		t.Fatal("restarted at the end of the turn it was asked in")
+	}
+	fx.writeNotes("architect", "hand-off, looked at again\n")
+	if r := fx.answer("architect"); r.Handoff["architect"] != "restarted" {
+		t.Fatalf("after a change: %+v", r.Handoff)
+	}
+}
+
+// H10 (T-45): the turn before the request can end during the pass that asks. Its idle report isn't
+// an answer.
+func TestHandoffOldTurnIsNoAnswer(t *testing.T) {
+	fx, turns := handoffFixture(t)
+	fx.clk.Add(10 * time.Minute)
+	fx.turn(turns, "architect", 0, 85_000)
+	fx.writeNotes("architect", "hand-off\n")
+	fx.status("architect", "busy")
+	fx.w.ContextWindow = func(string) int64 { // asked for in the pass, after it has looked at the status
+		fx.status("architect", "idle")
+		return 100_000
+	}
+	if r := fx.tick(); r.Handoff["architect"] != "asked 85%" {
+		t.Fatalf("report %+v", r.Handoff)
+	}
+	fx.w.ContextWindow = func(string) int64 { return 100_000 }
+	before := fx.session("architect")
+	fx.clk.Add(10 * time.Second)
+	if fx.tick(); fx.session("architect") != before {
+		t.Fatal("restarted before it answered")
+	}
+	if r := fx.answer("architect"); r.Handoff["architect"] != "restarted" {
+		t.Fatalf("answered: %+v", r.Handoff)
 	}
 }
