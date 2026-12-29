@@ -100,6 +100,11 @@ aw usage             # tokens, cost, tool calls and errors per agent (--by model
                      #   No hand-off within handoff_wait (15m) mails you.
                      #   Last line: "Wakes saved: n (... mail not woken for: cc 1, status 2; ... by batching)"
 aw merge T-1         # devops: merge an approved task (conflicts go back to the builder)
+                     #   [settings] merged_after_push = true (off by default): qa is told, and the task
+                     #   moves to in-qa, only once the integration branch's remote-tracking ref has the
+                     #   merge. Until then it shows as "merged, not pushed". The watcher, or the next aw
+                     #   task, mail, merge, queue or review, notices the push; restart the watcher
+                     #   after changing it. A merge reverted or dropped before the push is never told
 aw check             # files agents changed outside their persona's writes
 aw watch --once       # one watcher pass: restart crashed agents, start new sessions with a kickoff line,
                       #   nudge idle agents about mail and about tasks waiting on them, mail you when one

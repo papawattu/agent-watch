@@ -532,6 +532,13 @@ func TestAutoOn(t *testing.T) {
 	}
 }
 
+// D233: merged_after_push is off unless aw.toml sets it.
+func TestMergedAfterPushSetting(t *testing.T) {
+	if parse(t, "").Settings.MergedAfterPush || !parse(t, "[settings]\nmerged_after_push = true\n").Settings.MergedAfterPush {
+		t.Fatal("merged_after_push isn't off by default, or can't be set")
+	}
+}
+
 // D204: nudge_skip (default status and done) and nudge_delay (default 20s); a kind that moves a
 // task, or an unknown one, is refused.
 func TestNudgeSettings(t *testing.T) {

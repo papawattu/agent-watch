@@ -58,11 +58,12 @@ type Deps struct {
 // NewRoot builds the aw command tree.
 func NewRoot(d Deps) *cobra.Command {
 	root := &cobra.Command{
-		Use:           "aw",
-		Short:         "agent-watch: run a team of coding agents in tmux, talking by mail",
-		SilenceUsage:  true,
-		SilenceErrors: true,
-		Version:       version.Get().String(), // aw --version
+		Use:              "aw",
+		Short:            "agent-watch: run a team of coding agents in tmux, talking by mail",
+		SilenceUsage:     true,
+		SilenceErrors:    true,
+		Version:          version.Get().String(),                                     // aw --version
+		PersistentPreRun: func(cmd *cobra.Command, _ []string) { d.noticePush(cmd) }, // D233
 	}
 	root.SetVersionTemplate("{{.Version}}\n")
 	root.SetIn(d.Stdin)
@@ -171,7 +172,8 @@ func (d Deps) loadHome(home string) (*project, error) {
 		stateDir: d.stateDir(),
 		Personas: ps,
 	}
-	store.Route = p.route // D232
+	store.Route = p.route             // D232
+	tasks.MayAnnounce = p.mayAnnounce // D233
 	// D137: harness switches to and from coxswain are part of the config every command reads. An
 	// unreadable override is reported where it's used (aw harness, starting the agent).
 	_ = p.Manager.ApplyOverrides()

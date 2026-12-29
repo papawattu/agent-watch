@@ -118,6 +118,8 @@ Why: pixme's T-226 and T-229 merged with tests that a run on the cluster had alr
 
 **Hook:** `[auto] after_accept` runs a command after acceptance, such as `make install`. It's off by default. aw never restarts teams from a hook while a Loop of the same project is running.
 
+**Waiting for the push (D233):** with `[settings] merged_after_push`, a merge by rules is recorded once its check passed, and `aw queue` shows it as `merged as …, not pushed`. The `merged` mail, and with no qa agent `qa-passed` and `accepted`, follow once the push is seen. A merge that somebody reverts or drops before the push blocks the task and tells the human, or the rules would merge it straight back.
+
 **Not automatic:** pushing the integration branch, and closing PRs on the forge, stay outside aw as today. GitHub marks the PRs merged when the branch is pushed.
 
 ### A6. Failures with no one watching

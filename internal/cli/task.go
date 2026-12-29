@@ -340,6 +340,8 @@ type taskRow struct {
 	Priority string    `json:"priority,omitempty"`
 	Parent   string    `json:"parent,omitempty"`
 	Bugs     []string  `json:"bugs,omitempty"`
+	Unpushed string    `json:"unpushed,omitempty"` // the merge that waits for the push (D233)
+	word     string    // the state as the table has it
 	Updated  time.Time `json:"updated"`
 }
 
@@ -347,7 +349,10 @@ func printTasks(w io.Writer, d Deps, p *project, ts []*task.Task, asJSON bool) e
 	rows := []taskRow{}
 	for _, t := range ts {
 		rows = append(rows, taskRow{ID: t.ID, Title: t.Title, Type: t.Type, State: t.State, Owner: t.Owner,
-			Reviewer: t.Reviewer, Priority: t.Priority, Parent: t.Parent, Bugs: t.Bugs, Updated: t.Updated})
+			Reviewer: t.Reviewer, Priority: t.Priority, Parent: t.Parent, Bugs: t.Bugs, Updated: t.Updated, word: t.StateWord()})
+		if m := t.NotPushed(); m != nil {
+			rows[len(rows)-1].Unpushed = m.Head
+		}
 	}
 	if asJSON {
 		return json.NewEncoder(w).Encode(rows)
@@ -359,7 +364,7 @@ func printTasks(w io.Writer, d Deps, p *project, ts []*task.Task, asJSON bool) e
 	tw := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
 	fmt.Fprintln(tw, "ID\tTITLE\tTYPE\tSTATE\tOWNER\tREVIEWER\tAGE")
 	for _, r := range rows {
-		fmt.Fprintf(tw, "%s%s\t%s\t%s\t%s\t%s\t%s\t%s\n", r.ID, priorityMark[r.Priority], r.Title, r.Type, r.State,
+		fmt.Fprintf(tw, "%s%s\t%s\t%s\t%s\t%s\t%s\t%s\n", r.ID, priorityMark[r.Priority], r.Title, r.Type, r.word,
 			who(p, r.Owner), who(p, r.Reviewer), age(d.Now(), r.Updated))
 	}
 	return tw.Flush()
@@ -482,7 +487,10 @@ func taskShowCmd(d Deps) *cobra.Command {
 // showTask prints a task with its history (aw task show, and describe in the TUI).
 func showTask(w io.Writer, p *project, t *task.Task) {
 	fmt.Fprintf(w, "ID: %s\nTitle: %s\nType: %s\nState: %s\nOwner: %s\nReviewer: %s\n",
-		t.ID, t.Title, t.Type, t.State, who(p, t.Owner), who(p, t.Reviewer))
+		t.ID, t.Title, t.Type, t.StateWord(), who(p, t.Owner), who(p, t.Reviewer))
+	if m := t.NotPushed(); m != nil { // D233
+		fmt.Fprintf(w, "Merged: %.10s by %s, %s\n", m.Head, m.By, p.pushHint())
+	}
 	if t.Priority != "" {
 		fmt.Fprintf(w, "Priority: %s\n", t.Priority)
 	}

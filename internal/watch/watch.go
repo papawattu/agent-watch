@@ -109,6 +109,10 @@ type Watcher struct {
 	loopsBusy int // Loops using the model at the last poll
 	ownLoops  int // this project's Loops still running at the last poll (D176)
 
+	// Pushed announces the merges that have been pushed, and forgets those undone before that, with
+	// a line for each (D233); nil = off.
+	Pushed func() ([]string, error)
+
 	// SyncQA fast-forwards qa worktrees (D90); nil = off.
 	SyncQA func() ([]agent.Sync, error)
 
@@ -254,6 +258,8 @@ type Report struct {
 	Retried         []string            // "T-n loop-name reason" per remote Loop aw re-ran after an infrastructure failure (D150)
 	Waiting         map[string]string   // task -> why its Loop waits for a cluster slot, when that's new or changed (D159)
 	LoopsDown       string              // a new coxswain outage, reported once (D103)
+	Pushed          []string            // merges announced once pushed, or undone before that (D233)
+	PushErr         string              // looking for pushed merges failed; the rest of the pass went ahead (D233)
 	Synced          map[string]string   // qa worktrees moved (the commit) or newly skipped ("skipped: why") (D90)
 	Scheduled       []string            // crashed, restart scheduled
 	Restarted       []string            // restarted this pass
@@ -422,6 +428,12 @@ func (w *Watcher) Tick() (Report, error) {
 	w.turns, w.turnsErr = nil, nil
 	if w.Usage != nil && (w.DailyBudget > 0 || w.BurnAlert > 0 || w.ContextHandoff > 0) {
 		w.turns, w.turnsErr = w.Usage()
+	}
+	if w.Pushed != nil {
+		var err error
+		if r.Pushed, err = w.Pushed(); err != nil {
+			r.PushErr = err.Error()
+		}
 	}
 	if err := w.syncQA(st, &r); err != nil {
 		return r, err

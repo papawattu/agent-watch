@@ -524,10 +524,10 @@ func (b *tuiBackend) describeAgent(name string) (string, error) {
 			continue
 		}
 		if t.Owner == name {
-			owned = append(owned, t.ID+" ("+t.State+")")
+			owned = append(owned, t.ID+" ("+t.StateWord()+")")
 		}
 		if t.Reviewer == name {
-			reviewing = append(reviewing, t.ID+" ("+t.State+")")
+			reviewing = append(reviewing, t.ID+" ("+t.StateWord()+")")
 		}
 	}
 	fmt.Fprintf(&w, "Tasks: %s\nReviewing: %s\n", dash(strings.Join(owned, ", ")), dash(strings.Join(reviewing, ", ")))

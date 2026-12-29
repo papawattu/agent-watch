@@ -45,6 +45,7 @@ func (p *project) watcher(d Deps) *watch.Watcher {
 		NudgeDelay:   s.NudgeDelay.D,
 		WakeLog:      p.wakeLog(),
 		SyncQA:       p.Manager.SyncQA,
+		Pushed:       p.settlePushed,
 		Usage:        p.usageFeed(d),
 		DailyBudget:  s.DailyBudget,
 		BurnAlert:    s.BurnAlert,
@@ -228,6 +229,12 @@ func printReport(w io.Writer, r watch.Report) {
 	}
 	if r.AfterAccept != "" {
 		fmt.Fprintln(w, r.AfterAccept)
+	}
+	for _, x := range r.Pushed {
+		fmt.Fprintln(w, x)
+	}
+	if r.PushErr != "" {
+		fmt.Fprintf(w, "looking for pushed merges: %s\n", r.PushErr)
 	}
 	for _, a := range sortedKeys(r.Synced) {
 		if v := r.Synced[a]; strings.HasPrefix(v, "skipped: ") {
