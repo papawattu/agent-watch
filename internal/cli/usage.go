@@ -77,6 +77,7 @@ func taskWindows(tasks []*task.Task) []usage.Window {
 
 // turns reads the team's transcripts with r and attributes each turn to a wake and a task.
 func (p *project) turns(claudeHome string, r *usage.Reader) ([]usage.Turn, error) {
+	r.Lives = p.Config.CacheLives()
 	return p.readTurns(claudeHome, p.agentNames(), r,
 		turnFiles{p.Manager.Sessions, func() ([]usage.Wake, error) { return usage.ReadWakes(p.wakeLog()) }, p.Tasks.List})
 }

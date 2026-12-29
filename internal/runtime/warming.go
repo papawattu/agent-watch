@@ -28,7 +28,9 @@ func (claudeCode) Warming() (Warming, error) {
 }
 
 func (pi) Warming() (Warming, error) {
-	return Warming{}, errors.New("aw can't send runtime pi a heartbeat yet")
+	// pi compacts by the size of the context only, never because time has passed
+	// (docs/compaction.md of pi 1.12.0, read 2026-12-29).
+	return Warming{Line: heartbeatLine, CompactsAt: func(time.Duration) int64 { return 0 }}, nil
 }
 
 func (shell) Warming() (Warming, error) {

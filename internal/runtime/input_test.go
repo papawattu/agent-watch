@@ -50,6 +50,16 @@ func TestPiInput(t *testing.T) {
 		"empty":   {" 📬 New mail\n\n" + rule + "\x1b[7m\x1b[39m \x1b[0m\n" + foot, "", true},
 		"wrapped": {rule + "\x1b[39m📬 New mail: 7 new\nmessages \x1b[7m \x1b[0m\n" + foot, "📬 New mail: 7 new messages", true},
 		"no box":  {"starting\n", "", false},
+		// T-46
+		"a rule in the chat": {rule + " some answer\n" + rule + "\x1b[7m\x1b[39m \x1b[0m\n" + foot, "", true},
+		"cursor on text":     {rule + "\x1b[1;7mh\x1b[0mello\n" + foot, "hello", true},
+		"scrolled down":      {"─────── ↑ 3 more ───────\n\x1b[7m \x1b[0m\n" + foot, "↑ 3 more", true},
+		"scrolled up":        {rule + "\x1b[7m \x1b[0m\n─────── ↓ 12 more ───────\n~/p\n", "↓ 12 more", true},
+		"narrow, scrolled":   {"─── ↑ 3 more\nand\x1b[7m \x1b[0m\n" + foot, "↑ 3 more and", true},
+		"model selector":     {rule + "> \x1b[7m \x1b[0m\n→ qwen\n" + foot, "> → qwen", true},
+		"no cursor":          {rule + "\n" + foot, "", false},
+		"question":           {rule + "\x1b[38;5;7mProceed?\n→ Yes\n" + foot, "", false},
+		"one rule":           {"\x1b[7m \x1b[0m\n" + foot, "", false},
 	})
 }
 

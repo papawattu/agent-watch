@@ -130,3 +130,15 @@ func TestClusterRefusesCacheKeys(t *testing.T) {
 		}
 	}
 }
+
+// D252: what the usage judges cold starts by.
+func TestCacheLives(t *testing.T) {
+	c, err := Parse([]byte("[endpoints.openai]\ncache_life = \"30m\"\n[endpoints.vllm]\nslots = 2\n[[agent]]\nname = \"qa\"\npersona = \"qa\"\ncache_life = \"10m\"\n[[agent]]\nname = \"dev\"\npersona = \"qa\"\n"), personas(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	l := c.CacheLives()
+	if len(l.Endpoints) != 1 || l.Endpoints["openai"] != 30*time.Minute || len(l.Agents) != 1 || l.Agents["qa"] != 10*time.Minute {
+		t.Errorf("lives = %+v", l)
+	}
+}

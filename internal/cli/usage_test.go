@@ -132,6 +132,56 @@ func TestUsageColdStarts(t *testing.T) {
 	}
 }
 
+// T-46 (D252): cold starts by a lifetime from aw.toml, and a pi agent's heartbeat in --by wake.
+func TestUsagePiCache(t *testing.T) {
+	t.Parallel()
+	e := usageEnv(t)
+	turn := func(at string, in, read int) string {
+		return `{"type":"message","timestamp":"2026-12-05T` + at + `:02.000Z","message":{"role":"assistant","provider":"llama","model":"m","content":[],` +
+			fmt.Sprintf(`"usage":{"input":%d,"output":3,"cacheRead":%d,"cacheWrite":0}}}`, in, read) + "\n"
+	}
+	state := filepath.Join(e.root, ".aw", "state")
+	os.WriteFile(filepath.Join(state, "qa.sessions", "s.jsonl"), []byte(turn("08:00", 40_000, 0)+turn("08:25", 100, 40_000)+turn("09:10", 40_200, 0)), 0o644)
+	for _, w := range []usage.Wake{
+		{At: time.Date(2026, 12, 5, 7, 59, 0, 0, time.UTC), Agent: "qa", Kind: "kickoff"},
+		{At: time.Date(2026, 12, 5, 8, 25, 0, 0, time.UTC), Agent: "qa", Kind: usage.Heartbeat, Detail: "1"},
+		{At: time.Date(2026, 12, 5, 9, 10, 0, 0, time.UTC), Agent: "qa", Kind: "prompt"},
+	} {
+		if err := usage.LogWake(filepath.Join(state, "typed.jsonl"), w); err != nil {
+			t.Fatal(err)
+		}
+	}
+	line := func(first string, args ...string) string {
+		t.Helper()
+		out := ""
+		for _, l := range strings.Split(e.run("", append([]string{"usage"}, args...)...), "\n") {
+			if f := strings.Fields(l); len(f) > 0 && f[0] == first {
+				out = strings.Join(f[1:], " ") // the last table's
+			}
+		}
+		return out
+	}
+	if got := line("heartbeat", "--by", "wake"); !strings.HasPrefix(got, "1 100 3 40.0k") {
+		t.Errorf("heartbeat: %q", got)
+	}
+	if got := line("qa"); got != "unknown - - 1 unknown" {
+		t.Errorf("without a lifetime: %q", got)
+	}
+	toml := filepath.Join(e.root, ".aw", "aw.toml")
+	os.WriteFile(toml, append(mustRead(t, toml), []byte("\n[endpoints.llama]\ncache_life = \"30m\"\n")...), 0o644)
+	if got := line("qa"); got != "30m 1 40.1k -" {
+		t.Errorf("with one: %q", got)
+	}
+	b, err := newTUIBackend(e.deps("", &bytes.Buffer{}, &bytes.Buffer{}, ""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	turns, err := b.Turns()
+	if err != nil || turns[len(turns)-1].Rebuild != usage.Expired {
+		t.Errorf("the TUI's: %+v, %v", turns, err)
+	}
+}
+
 func mustRead(t *testing.T, p string) []byte {
 	t.Helper()
 	b, err := os.ReadFile(p)

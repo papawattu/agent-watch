@@ -22,14 +22,23 @@ func TestClaudeCodeWarming(t *testing.T) {
 	}
 }
 
-func TestOthersSayTheyCantWarm(t *testing.T) {
-	for _, name := range []string{"pi", "shell"} {
-		a, err := For(name)
-		if err != nil {
-			t.Fatal(err)
+func TestPiWarming(t *testing.T) {
+	w, err := pi{}.Warming()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w.Line != heartbeatLine {
+		t.Errorf("line = %q", w.Line)
+	}
+	for _, life := range []time.Duration{5 * time.Minute, time.Hour} { // it compacts by size only
+		if n := w.CompactsAt(life); n != 0 {
+			t.Errorf("on %s it compacts at %d", life, n)
 		}
-		if _, err := a.Warming(); err == nil || !strings.Contains(err.Error(), name) {
-			t.Errorf("%s: err = %v", name, err)
-		}
+	}
+}
+
+func TestShellSaysItCantWarm(t *testing.T) {
+	if _, err := (shell{}).Warming(); err == nil || !strings.Contains(err.Error(), "shell") {
+		t.Errorf("err = %v", err)
 	}
 }

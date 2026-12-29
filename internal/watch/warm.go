@@ -83,7 +83,11 @@ func (w *Watcher) warm(name string, as *agentState, tasks []*task.Task, now time
 		life = last.CacheLife
 	}
 	if life == 0 {
-		w.cantWarm(name, as, "no cache lifetime is known: its transcript doesn't say one, and no cache_life is set for "+orAgent(w.eps[name].Name), r)
+		why := "no cache lifetime is known: its transcript doesn't say one, and no cache_life is set for " + orAgent(w.eps[name].Name)
+		if w.eps[name].Local { // D252
+			why += ". That is a local server, and those mostly drop a prompt when they need its room, not after a time: then a heartbeat is of no use, and on = false there is right"
+		}
+		w.cantWarm(name, as, why, r)
 		return nil
 	}
 	margin := s.Margin(life)
@@ -103,16 +107,13 @@ func (w *Watcher) warm(name string, as *agentState, tasks []*task.Task, now time
 		w.cantWarm(name, as, fmt.Sprintf("its min_context (%d) isn't below its largest context (%d), which is where its harness summarizes an idle conversation unless max_context is set", s.MinContext, most), r)
 		return nil
 	}
-	began := last.Began
-	if began.IsZero() {
-		began = last.Time
-	}
-	left, size := began.Add(life).Sub(now), last.Tokens()
+	left, size := last.CacheUsed().Add(life).Sub(now), last.Tokens()
 	switch {
 	case left > margin || left <= 0: // too early; or too late, when it would only pay for the context
 	case size < s.MinContext || most > 0 && size >= most:
 	case as.Beats >= s.Beats(life):
 	case !as.BeatAt.Before(last.Time): // one was typed since; it is on its way, or was lost
+	case !as.Woken.Before(last.Time): // so is mail or a reminder, and its turn will use the cache
 	case w.Nudge == "off" || w.Manager.HookStatus(name) != "idle" || as.Typed != "" || as.HandoffAsked != "" || w.attached[name]:
 	case cfg.Schedule.InQuiet(now) || !w.willWork(name, tasks):
 	default:

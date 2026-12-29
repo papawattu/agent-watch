@@ -208,6 +208,7 @@ func (b *tuiBackend) OlderMail(box string) error {
 func (b *tuiBackend) Turns() ([]usage.Turn, error) {
 	b.mu.Lock()
 	p, c, claudeHome, agents := b.p, b.projectCaches, b.d.claudeHome(), b.p.agentNames()
+	lives := p.Config.CacheLives() // here: Load changes the agents (T-46)
 	b.mu.Unlock()
 	r := c.usage
 	alone := r.calls.Add(1) == 1
@@ -225,7 +226,7 @@ func (b *tuiBackend) Turns() ([]usage.Turn, error) {
 		r.Restore(r.path)
 		r.restored = true
 	}
-	r.Prices = p.Config.Prices // aw.toml may have been reloaded
+	r.Prices, r.Lives = p.Config.Prices, lives // aw.toml may have been reloaded
 	turns, err := p.readTurns(claudeHome, agents, &r.Reader,
 		turnFiles{
 			sessions: func(name string) ([]agent.SessionRecord, error) { return c.sessionsOf(p, name) },

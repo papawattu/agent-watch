@@ -43,7 +43,7 @@ The data exists, but outside aw:
 ### 4. CLI
 `aw usage [--since 24h] [--by agent|wake|model|task] [--json]` gives the same numbers, for scripts, the lessons digest and the orchestrator.
 
-By agent it also shows the prompt cache (D245): its lifetime, the cold starts (turns after it had expired), the tokens they wrote again, and the rebuilds with another cause.
+By agent it also shows the prompt cache (D245): its lifetime, as `cache_life` in aw.toml or else the transcript says (D252), the cold starts (turns after it had expired), the tokens they wrote again, and the rebuilds with another cause.
 
 ### 5. Budgets (optional)
 - `[settings] daily_budget = 20.0` (USD) and `burn_alert = 50000` (tokens per minute).

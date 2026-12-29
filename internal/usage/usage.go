@@ -45,6 +45,9 @@ type Turn struct {
 	Wake       string    `json:"wake,omitempty"` // set by Attribute (D76)
 	Task       string    `json:"task,omitempty"`
 
+	Endpoint string        `json:"endpoint,omitempty"`  // the provider asked: pi's name for it, or anthropic
+	CacheSet time.Duration `json:"cache_set,omitempty"` // the lifetime set in aw.toml (D252): wins over CacheLife
+
 	// The prompt cache (D245): how long what the turn left in it lives (0 = unknown), and why the
 	// turn wrote again what the one before it had there ("" = it didn't), with how many tokens.
 	CacheLife time.Duration `json:"cache_life,omitempty"`
@@ -53,8 +56,47 @@ type Turn struct {
 	// For the cache warmer (D249). Began is when the turn's request went out, as near as the transcript
 	// says: the cache's lifetime counts from there. Zero = not known, so go by Time.
 	Began     time.Time `json:"began,omitzero"`
+	Warmed    time.Time `json:"warmed,omitzero"`     // when the harness itself last used the cache again after it (pi, D252)
 	Side      bool      `json:"side,omitempty"`      // a sub-agent's: not the main conversation's cache
 	Compacted bool      `json:"compacted,omitempty"` // the context was summarized after it
+}
+
+// Life is how long what the turn left in the prompt cache lives: as set in aw.toml, else as the
+// transcript says; 0 = unknown.
+func (t Turn) Life() time.Duration {
+	if t.CacheSet > 0 {
+		return t.CacheSet
+	}
+	return t.CacheLife
+}
+
+// CacheUsed is when the cache's lifetime last began, as near as the transcript says.
+func (t Turn) CacheUsed() time.Time {
+	at := t.Began
+	if at.IsZero() {
+		at = t.Time
+	}
+	if t.Warmed.After(at) {
+		return t.Warmed
+	}
+	return at
+}
+
+// Lives are the cache lifetimes set in aw.toml (D252). An agent's wins over its endpoint's.
+type Lives struct {
+	Agents    map[string]time.Duration `json:"agents,omitempty"`
+	Endpoints map[string]time.Duration `json:"endpoints,omitempty"`
+}
+
+func (l Lives) of(agent, endpoint string) time.Duration {
+	if d := l.Agents[agent]; d > 0 {
+		return d
+	}
+	return l.Endpoints[endpoint]
+}
+
+func (l Lives) equal(o Lives) bool {
+	return maps.Equal(l.Agents, o.Agents) && maps.Equal(l.Endpoints, o.Endpoints)
 }
 
 // Tokens is every token the turn moved: in, out, cache write and cache read (D70).
@@ -163,12 +205,14 @@ func (f *Finder) transcripts(id string) []string {
 // Reader reads transcripts incrementally (D72). It isn't safe for concurrent use.
 type Reader struct {
 	Prices    map[string]Price // applied on every Read, to old turns too
+	Lives     Lives            // on a change every transcript is read again: which turns were cold starts goes by them
 	Since     time.Time        // a transcript last written before this isn't opened (zero = read all)
 	BytesRead int64            // bytes read from disk, over the reader's life
 	Skipped   int              // lines that didn't parse
 	Redone    int              // turns Attributed sorted and attributed, over the reader's life
 
 	files   map[string]*file
+	lives   Lives // what files were read with
 	unsaved int64 // bytes taken in since the last Save
 	merged  merged
 	dirs    fsutil.Cache[[]string] // the transcripts in each of pi's directories
@@ -204,8 +248,9 @@ func (r *Reader) Read(srcs []Source) ([]Turn, error) {
 // readAll takes in what was added to the sources, and returns the transcript behind each path of
 // theirs, nil for one that has none or isn't opened.
 func (r *Reader) readAll(srcs []Source) ([]*file, error) {
-	if r.files == nil {
+	if r.files == nil || !r.lives.equal(r.Lives) {
 		r.files = map[string]*file{}
+		r.lives = Lives{maps.Clone(r.Lives.Agents), maps.Clone(r.Lives.Endpoints)}
 	}
 	var out []*file
 	seen := map[string]bool{}
@@ -354,7 +399,7 @@ func (r *Reader) claudeLine(f *file, s Source, line []byte) bool {
 		i, seen := f.byMsg[l.Message.ID]
 		if !seen || l.Message.ID == "" {
 			u := l.Message.Usage
-			t := Turn{Agent: s.Agent, Runtime: s.Runtime, Model: l.Message.Model, Time: l.Timestamp,
+			t := Turn{Agent: s.Agent, Runtime: s.Runtime, Model: l.Message.Model, Time: l.Timestamp, Endpoint: "anthropic",
 				In: u.In, Out: u.Out, CacheWrite: u.CacheWrite, CacheRead: u.CacheRead, Side: l.Sidechain}
 			if !l.Sidechain {
 				t.Began = before
@@ -370,7 +415,7 @@ func (r *Reader) claudeLine(f *file, s Source, line []byte) bool {
 				case u.Creation.FiveMinutes > 0:
 					life = 5 * time.Minute
 				}
-				f.cache(life)
+				f.cache(life, r.lives.of(s.Agent, t.Endpoint))
 			}
 		}
 		for _, b := range blocks(l.Message.Content) {
@@ -403,9 +448,13 @@ func (f *file) toolError(id string) {
 
 type piLine struct {
 	Type      string    `json:"type"`
+	Kind      string    `json:"kind"`     // of type usage
+	Provider  string    `json:"provider"` // of type usage
 	Timestamp time.Time `json:"timestamp"`
 	Message   *struct {
 		Role       string          `json:"role"`
+		Provider   string          `json:"provider"`
+		Began      int64           `json:"timestamp"` // ms; the line's own is when the answer was done
 		Model      string          `json:"model"`
 		Content    json.RawMessage `json:"content"`
 		ToolCallID string          `json:"toolCallId"`
@@ -431,6 +480,9 @@ func (r *Reader) piLine(f *file, s Source, line []byte) bool {
 	if l.Type == "compaction" {
 		f.compacted()
 	}
+	if l.Type == "usage" && l.Kind == "cache_warm" {
+		f.warmed(l.Provider, l.Timestamp)
+	}
 	if l.Type != "message" || l.Message == nil {
 		return true
 	}
@@ -441,8 +493,11 @@ func (r *Reader) piLine(f *file, s Source, line []byte) bool {
 			return true
 		}
 		u := m.Usage
-		t := Turn{Agent: s.Agent, Runtime: s.Runtime, Model: m.Model, Time: l.Timestamp,
+		t := Turn{Agent: s.Agent, Runtime: s.Runtime, Model: m.Model, Time: l.Timestamp, Endpoint: m.Provider,
 			In: u.In, Out: u.Out, CacheWrite: u.CacheWrite, CacheRead: u.CacheRead}
+		if m.Began > 0 {
+			t.Began = time.UnixMilli(m.Began).UTC()
+		}
 		if u.Cost != nil {
 			t.Cost, t.CostKnown = u.Cost.Total, true
 		}
@@ -452,7 +507,7 @@ func (r *Reader) piLine(f *file, s Source, line []byte) bool {
 		if u.Hour > 0 {
 			life = time.Hour
 		}
-		f.cache(life)
+		f.cache(life, r.lives.of(s.Agent, t.Endpoint))
 		for _, b := range blocks(m.Content) {
 			if b.Type == "toolCall" {
 				f.turns[i].Tools = append(f.turns[i].Tools, b.Name)
