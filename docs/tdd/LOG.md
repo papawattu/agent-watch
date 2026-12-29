@@ -4379,6 +4379,22 @@ The gap: when a remote task's Loop fails, D118 blocks the task. When the human u
 - **Tests:** TestMergedWaitsForPush, TestPushNoticedByNextCommand, TestPushSeveralMerges, TestPushAfterRevertOrDrop, TestDropBrokenMerge, TestPushAfterRevertedRevert, TestPushRevertedOnRemote, TestMergeAfterRevertedReapply, TestMergedByHandBeforePush, TestPushWhileElsewhere, TestPushNoUpstream, TestMergedAfterPushOff, TestAutoMergeWaitsForPush, TestPushMergerGone (throwaway repos with a local bare remote), TestHold, TestUnpushedShown, TestMergedAfterPushSetting, TestCurrent.
 - **Mutants caught:** 20, in when it is announced, by whom and how often, in what counts as undone, and in who looks.
 
+## Cycle 135: progress on a task is a note, not mail (D234, T-26)
+
+- **Why.** Agents sent about 2,300 copies of `status` mail in pixme, mostly to say something about a task that nobody had to act on (the human's request 0896767e24, item 3).
+- **D234.**
+  - **`aw task note T-n -m "…"`** puts a line on an open task. No mail, no wake. For its owner, its reviewer, the holders of task.manage, merge, qa and accept, and the human.
+  - **It is a list of its own in the task's file** (`notes`), not events in `history`. A lot of code asks for the last event or `updated`: what a task waits for, ⏰ and stale tasks, grooming, cleanup, remote retries. None of it sees a note, so a builder that writes notes and doesn't move is still found, and a wait goes on.
+  - **Where it shows:** whole and in its place in the history in `aw task show` and the TUI's describe. Cut to a line in `aw task list --changed`, where the manager follows the board, and in a NOTE column with the last one on `:tasks`, which goes first when the table is narrow.
+  - **The text** may have several lines. Escapes and other control characters are taken out, as a terminal would obey them. An empty one is refused.
+  - **`status` mail between agents about a task** is delivered, and its sender told that a note would do. Not when only the human gets it, when the task is finished, or when the sender may not write a note.
+  - The protocol, the builder and orchestrator personas and the skill say it: progress is a note; a question, a request and status for the human are mail.
+- **`aw task list --changed` after a first look with a filter** (T-24's review): the tasks the filter hid came with their whole history the next time, finished ones too. They have their first look then: where each open one stands. A task made since then is news as before.
+- **Also:** the builder persona and tasks.md said that `aw task mine` shows where an accepted task is. It lists open tasks only: they name `aw task show T-n`.
+- **Limits.** An aw from before this version that moves a task drops its notes, as it doesn't know the field: restart the watcher after updating. Projects with their own copies of the personas keep the old text until they are edited.
+- **Tests:** TestNote, TestNoteText, TestNotePermissions, TestConcurrentNotes, TestSince, TestNotesNotShared, TestTaskNote, TestTaskNoteChanged, TestTaskListChangedFirstFiltered, TestStatusHint, TestNotesDontHideStale (the watcher, with and without notes), TestTasksNoteColumn.
+- **Mutants caught:** 23, in who may write one, the clocks, the text, the order, what `--changed` has shown, the hint and the column.
+
 ## Cycle 136: fewer reminders, and only to someone who can act (D235, T-27)
 
 - **Why.** The human asked for less mail per task (0896767e24); reminders were about 450 copies in pixme (lesson L-8). New tasks were reminded of while every builder was busy, each kind of reminder came on top of the last, and on 2026-12-28 a team without a qa agent got 15 "has been in-qa for 1h00m" within 7 seconds.

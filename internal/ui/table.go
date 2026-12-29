@@ -851,9 +851,9 @@ func init() {
 	}
 	tasksRes = &resource{
 		name: "Tasks", crumb: "tasks",
-		cols:     []string{"ID", "TITLE", "STATE", "OWNER", "REVIEWER", "BRANCH", "AGE", "TOKENS"},
+		cols:     []string{"ID", "TITLE", "STATE", "OWNER", "REVIEWER", "BRANCH", "AGE", "TOKENS", "NOTE"},
 		wide:     1,
-		optional: []int{7},
+		optional: []int{8, 7},
 		scope:    filterScope(false),
 		empty:    func(agent string) string { return agent + " has no tasks (esc goes back)" },
 		rows: func(a *App, agent string) []row {
@@ -869,7 +869,7 @@ func init() {
 				}
 				out = append(out, row{key: t.ID, style: taskStyle(t.State), data: t, cells: []string{
 					t.ID, t.Title, t.StateWord(), dash(t.Owner), dash(t.Reviewer), dash(t.Branch), age(a.now(), t.Created),
-					used}})
+					used, lastNote(t)}})
 			}
 			return out
 		},

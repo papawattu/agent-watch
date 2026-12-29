@@ -10,9 +10,10 @@
 ```sh
 aw mail send <to>[,<to>...] -s "subject" --kind <kind> [--task T-n] [--cc a,b] [--priority urgent] -m "body"
 aw mail send orchestrator -s "Question on T-3" --kind question --task T-3 -m "Should the limit be per user?"
-printf 'line one\nline two\n' | aw mail send reviewer -s "Notes" --kind status   # body from stdin
+printf 'line one\nline two\n' | aw mail send orchestrator -s "Two questions" --kind question   # body from stdin
 ```
-- **A kind that moves a task goes to whoever acts next**, and aw picks them (the table in SKILL.md): leave `<to>` out. Other agents you name, in `<to>` or `--cc`, don't get it; the output says who did. The human gets it when named. Only `review-request` needs an address. To tell someone else something, send them a `status` or a `question`.
+- **A kind that moves a task goes to whoever acts next**, and aw picks them (the table in SKILL.md): leave `<to>` out. Other agents you name, in `<to>` or `--cc`, don't get it; the output says who did. The human gets it when named. Only `review-request` needs an address. If someone else has to act, send them a `question` or a `request`.
+- **Progress on a task is a note, not `status` mail:** `aw task note T-n -m "…"` wakes nobody and stays with the task. `status` about a task is still delivered to an agent, but `aw` says that a note would do. Status for the human stays mail.
 - `aw mail reply <id|latest> --kind <kind> -m "body"` answers the sender, keeps the thread, and is **always allowed**, even to someone you can't otherwise mail.
 
 ## Addresses
