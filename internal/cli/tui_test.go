@@ -81,6 +81,7 @@ func mailIn(t *testing.T, s ui.Snapshot, box string) []ui.MailRow {
 
 // C1
 func TestTUIBackendLoad(t *testing.T) {
+	t.Parallel()
 	e := initialised(t)
 	e.tmux.Sessions[tmux.SessionName("reviewer")] = &tmux.Session{Name: tmux.SessionName("reviewer")}
 	e.tmux.Sessions[tmux.SessionName("builder-2")] = &tmux.Session{Name: tmux.SessionName("builder-2"), Dead: true, ExitStatus: 1}
@@ -123,6 +124,7 @@ func TestTUIBackendLoad(t *testing.T) {
 
 // C2: actions on a main-checkout agent (no git needed, rule 23).
 func TestTUIBackendActions(t *testing.T) {
+	t.Parallel()
 	e := initialised(t)
 	b := e.backend("")
 	if err := b.Prompt("devops", "hi"); err == nil || !strings.Contains(err.Error(), "not running") {
@@ -179,6 +181,7 @@ func TestTUIBackendActions(t *testing.T) {
 
 // C2: D26 and describe.
 func TestTUIBackendOpenAndDescribe(t *testing.T) {
+	t.Parallel()
 	e := initialised(t)
 	e.run("", "task", "new", "-s", "Login")
 	e.run("", "task", "assign", "T-1", "builder-1")
@@ -225,6 +228,7 @@ func TestTUIBackendOpenAndDescribe(t *testing.T) {
 }
 
 // C3
+// Not parallel: aw tui sets the skin and the colours, which the whole package shares.
 func TestTUICommand(t *testing.T) {
 	e := newEnv(t)
 	e.fails("", "aw init", "tui")
@@ -242,6 +246,7 @@ func TestTUICommand(t *testing.T) {
 }
 
 // D220: aw tui draws with [ui] color_profile, or with what the environment says, while it runs.
+// Not parallel: aw tui sets the skin and the colours, which the whole package shares.
 func TestTUIColorProfile(t *testing.T) {
 	e := newEnv(t)
 	e.run("", "init")
@@ -290,6 +295,7 @@ func TestTUIColorProfile(t *testing.T) {
 
 // D222: the ACTIVITY settings reach the TUI.
 func TestUIOptionsActivity(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		window, scale string
 		want          time.Duration
@@ -304,6 +310,7 @@ func TestUIOptionsActivity(t *testing.T) {
 
 // D237: task_list reaches the TUI.
 func TestUIOptionsTaskList(t *testing.T) {
+	t.Parallel()
 	if o, err := uiOptions(config.UI{ActivityWindow: "1h", TaskList: "off"}); err != nil || o.TaskList != "off" {
 		t.Errorf("%q %v", o.TaskList, err)
 	}
@@ -311,6 +318,7 @@ func TestUIOptionsTaskList(t *testing.T) {
 
 // C1 (cycle 18): personas, nudges, restarts and age reach the TUI.
 func TestTUIBackendTeamData(t *testing.T) {
+	t.Parallel()
 	e := mainTeam(t)
 	e.run("", "up")
 	state := filepath.Join(e.root, ".aw", "state")
@@ -378,6 +386,7 @@ func mailIDs(t *testing.T, e *env, box string) []string {
 
 // C2 (cycle 19, D88): Edit copies a built-in persona once and picks the editor.
 func TestTUIBackendEdit(t *testing.T) {
+	t.Parallel()
 	e := initialised(t)
 	b, err := newTUIBackend(e.deps("", &bytes.Buffer{}, &bytes.Buffer{}, ""))
 	if err != nil {
@@ -422,6 +431,7 @@ func TestTUIBackendEdit(t *testing.T) {
 }
 
 // C3 (cycle 19, D85/D86): aw tui reads the skin and [ui].
+// Not parallel: aw tui sets the skin and the colours, which the whole package shares.
 func TestTUISkinAndUI(t *testing.T) {
 	e := initialised(t)
 	cfg := filepath.Join(e.root, ".aw", "aw.toml")
@@ -445,6 +455,7 @@ func TestTUISkinAndUI(t *testing.T) {
 // D152: the snapshot's endpoints: each running agent under its endpoint, who is busy, and the
 // nudges the watcher is holding back.
 func TestEndpointRows(t *testing.T) {
+	t.Parallel()
 	pi := "harnesses:\n  - runtime: pi\n    model: vllm-pi6/m\n"
 	e := harnessProject(t, map[string]string{"lp": pi, "lq": pi, "cc": "harnesses:\n  - runtime: claude-code\n    model: claude-opus-5-5\n", "off": pi})
 	dir := filepath.Join(e.root, "pi")
@@ -478,6 +489,7 @@ func TestEndpointRows(t *testing.T) {
 
 // D224: the panel's context goes by the window and the threshold the watcher uses.
 func TestTUIBackendContext(t *testing.T) {
+	t.Parallel()
 	e := mainTeam(t)
 	toml := filepath.Join(e.root, ".aw", "aw.toml")
 	os.WriteFile(toml, append(mustRead(t, toml), []byte("\n[context_windows]\n\"claude-opus-5-5\" = 123456\n")...), 0o644)

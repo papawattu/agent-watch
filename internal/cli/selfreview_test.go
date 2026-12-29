@@ -41,6 +41,7 @@ func (e *env) writeFile(name, text string) {
 // task.manage holders to review their process, with the week's process sections; with nothing in
 // those it asks nobody. aw lessons self-review asks now (the human only).
 func TestSelfReviewJob(t *testing.T) {
+	t.Parallel()
 	e := initialised(t)
 	if out := e.run("", "schedule"); strings.Contains(out, "review") {
 		t.Fatalf("listed while off:\n%s", out)
@@ -110,6 +111,7 @@ func TestSelfReviewJob(t *testing.T) {
 // repeats a rejected one or groom's finding is dropped; they are one decision, and one line in the
 // summary; the human rules each, and adopting one patches the persona.
 func TestSelfReviewProposals(t *testing.T) {
+	t.Parallel()
 	e := initialised(t)
 	persona := filepath.Join(e.root, ".aw", "personas", "builder.md")
 	before := string(mustRead(t, persona))

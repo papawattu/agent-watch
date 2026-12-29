@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"agent-watch/internal/mail"
 	"agent-watch/internal/task"
@@ -79,6 +80,7 @@ func (e *env) wantState(id, state string, mails int) {
 // D233: aw merge records the merge; the merged mail and in-qa wait for the push. A failed push
 // changes nothing, and the watcher announces it once.
 func TestMergedWaitsForPush(t *testing.T) {
+	t.Parallel()
 	e, remote := pushProject(t, "", "")
 	e.approvedTask("T-1", "builder-1", "one.go")
 	out := e.run("devops", "merge", "T-1")
@@ -134,6 +136,7 @@ func TestMergedWaitsForPush(t *testing.T) {
 
 // D233: with no watcher running, the next aw command notices the push.
 func TestPushNoticedByNextCommand(t *testing.T) {
+	t.Parallel()
 	for _, args := range [][]string{{"mail", "inbox"}, {"task", "mine"}, {"queue"}, {"merge", "T-9"}} {
 		e, _ := pushProject(t, "", "")
 		e.approvedTask("T-1", "builder-1", "one.go")
@@ -150,6 +153,7 @@ func TestPushNoticedByNextCommand(t *testing.T) {
 
 // D233: one mail per task when several merges go out in one push, and only for what was pushed.
 func TestPushSeveralMerges(t *testing.T) {
+	t.Parallel()
 	e, _ := pushProject(t, "", "")
 	e.approvedTask("T-1", "builder-1", "one.go")
 	e.approvedTask("T-2", "builder-2", "two.go")
@@ -177,6 +181,7 @@ func TestPushSeveralMerges(t *testing.T) {
 
 // D233: a merge that is gone before the push never announces, and can be merged again.
 func TestPushAfterRevertOrDrop(t *testing.T) {
+	t.Parallel()
 	for name, undo := range map[string]func(*env){
 		"reverted": func(e *env) { e.git(e.root, "revert", "-m", "1", "--no-edit", "HEAD") },
 		"dropped":  func(e *env) { e.git(e.root, "reset", "-q", "--hard", "HEAD~1") },
@@ -221,6 +226,7 @@ func TestPushAfterRevertOrDrop(t *testing.T) {
 // top: send the task back, drop the merge, merge the later task again. The fix then brings all the
 // work in, and each task is announced once.
 func TestDropBrokenMerge(t *testing.T) {
+	t.Parallel()
 	e, _ := pushProject(t, "", "")
 	e.approvedTask("T-1", "builder-1", "one.go")
 	e.approvedTask("T-2", "builder-2", "two.go")
@@ -253,6 +259,7 @@ func TestDropBrokenMerge(t *testing.T) {
 
 // D233: a revert that was itself reverted leaves the merge in place.
 func TestPushAfterRevertedRevert(t *testing.T) {
+	t.Parallel()
 	e, _ := pushProject(t, "", "")
 	e.approvedTask("T-1", "builder-1", "one.go")
 	e.run("devops", "merge", "T-1")
@@ -265,6 +272,7 @@ func TestPushAfterRevertedRevert(t *testing.T) {
 
 // D233: pushed, then reverted on the remote by somebody else, all before aw looked.
 func TestPushRevertedOnRemote(t *testing.T) {
+	t.Parallel()
 	e, remote := pushProject(t, "", "")
 	e.approvedTask("T-1", "builder-1", "one.go")
 	e.run("devops", "merge", "T-1")
@@ -280,6 +288,7 @@ func TestPushRevertedOnRemote(t *testing.T) {
 
 // D233: re-applied after a revert, reverted again: the next aw merge re-applies it once more.
 func TestMergeAfterRevertedReapply(t *testing.T) {
+	t.Parallel()
 	e, _ := pushProject(t, "", "")
 	e.approvedTask("T-1", "builder-1", "one.go")
 	for range 3 {
@@ -299,6 +308,7 @@ func TestMergeAfterRevertedReapply(t *testing.T) {
 
 // D233: nobody sends merged by hand before the push; the human may.
 func TestMergedByHandBeforePush(t *testing.T) {
+	t.Parallel()
 	e, _ := pushProject(t, "", "")
 	e.approvedTask("T-1", "builder-1", "one.go")
 	e.run("devops", "merge", "T-1")
@@ -313,6 +323,7 @@ func TestMergedByHandBeforePush(t *testing.T) {
 
 // D233: a blocked task's push waits for it; a task sent back forgets its merge.
 func TestPushWhileElsewhere(t *testing.T) {
+	t.Parallel()
 	e, _ := pushProject(t, "", "")
 	e.approvedTask("T-1", "builder-1", "one.go")
 	e.run("devops", "merge", "T-1")
@@ -339,6 +350,7 @@ func TestPushWhileElsewhere(t *testing.T) {
 
 // D233: main without an upstream is looked for on the only remote, and its first push counts.
 func TestPushNoUpstream(t *testing.T) {
+	t.Parallel()
 	e := gitProject(t)
 	e.team("[settings]\nmerged_after_push = true\n[team]\norchestrator = 1\nbuilder = 2\nreviewer = 1\nqa = 1\ndevops = 1\n")
 	e.approvedTask("T-1", "builder-1", "one.go")
@@ -357,6 +369,7 @@ func TestPushNoUpstream(t *testing.T) {
 
 // D233: off, a merge is announced at once, pushed or not; and turning it off lets go of what waits.
 func TestMergedAfterPushOff(t *testing.T) {
+	t.Parallel()
 	e, _ := pushProject(t, "", "")
 	e.approvedTask("T-1", "builder-1", "one.go")
 	e.approvedTask("T-2", "builder-2", "two.go")
@@ -374,6 +387,7 @@ func TestMergedAfterPushOff(t *testing.T) {
 // passes QA with no qa agent. A failed check is reverted as before. One reverted by hand is blocked,
 // or the rules would merge it straight back.
 func TestAutoMergeWaitsForPush(t *testing.T) {
+	t.Parallel()
 	const noQA = "[team]\norchestrator = 1\nbuilder = 2\nreviewer = 1\ndevops = 1\n"
 	rules := func(check string) string { return "[auto]\nmerge = \"rules\"\nafter_merge_check = \"" + check + "\"\n" }
 	for _, tc := range []struct{ name, team, check string }{
@@ -382,7 +396,9 @@ func TestAutoMergeWaitsForPush(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			e, _ := pushProject(t, tc.team, rules(tc.check))
 			e.approvedTask("T-1", "builder-1", "one.go")
-			m := e.project().autoMerge(e.onFile("T-1"))
+			p := e.project()
+			p.checkGrace = time.Minute // the check is quick, but not always on a loaded machine
+			m := p.autoMerge(e.onFile("T-1"))
 			if tc.name == "fails" {
 				if k := e.onFile("T-1"); m.Reverted == "" || k.State != task.Blocked || k.Unpushed != nil {
 					t.Fatalf("%+v %+v", m, k)
@@ -427,6 +443,7 @@ func TestAutoMergeWaitsForPush(t *testing.T) {
 
 // D233: devops left the team between the merge and the push: the watcher sends the mail.
 func TestPushMergerGone(t *testing.T) {
+	t.Parallel()
 	e, _ := pushProject(t, "", "")
 	e.approvedTask("T-1", "builder-1", "one.go")
 	e.run("devops", "merge", "T-1")

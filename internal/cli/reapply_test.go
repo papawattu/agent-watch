@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"agent-watch/internal/task"
 )
@@ -92,6 +93,7 @@ func reapplyProject(t *testing.T, auto string) *env {
 // D239: a reverted merge that got a fix on the same branch comes back whole, in one commit, and as
 // often as it is reverted.
 func TestMergeFixAfterRevert(t *testing.T) {
+	t.Parallel()
 	e := reapplyProject(t, "")
 	e.approvedTask("T-1", "builder-1", "one.go")
 	e.run("devops", "merge", "T-1")
@@ -133,6 +135,7 @@ func TestMergeFixAfterRevert(t *testing.T) {
 
 // D239: where the work is on main or in the branch already, nothing is put back.
 func TestMergeFixNothingToPutBack(t *testing.T) {
+	t.Parallel()
 	for name, tc := range map[string]struct {
 		main   func(*env)               // after the revert
 		branch func(e *env, dir string) // before the fix
@@ -188,6 +191,7 @@ func TestMergeFixNothingToPutBack(t *testing.T) {
 
 // D239: a branch that took main in, and the revert with it, gets the work back too.
 func TestMergeFixAfterTakingMainIn(t *testing.T) {
+	t.Parallel()
 	e := reapplyProject(t, "")
 	e.approvedTask("T-1", "builder-1", "one.go")
 	e.run("devops", "merge", "T-1")
@@ -199,6 +203,7 @@ func TestMergeFixAfterTakingMainIn(t *testing.T) {
 
 // D239: a merge from before the fix, which left the first work out, is made good by the next one.
 func TestMergeFixAfterPlainMerge(t *testing.T) {
+	t.Parallel()
 	e := reapplyProject(t, "")
 	e.approvedTask("T-1", "builder-1", "one.go")
 	e.run("devops", "merge", "T-1")
@@ -215,6 +220,7 @@ func TestMergeFixAfterPlainMerge(t *testing.T) {
 // D239: a conflict, in putting back or in the merge after it, leaves main alone and sends the task
 // back. What the mail says to do works.
 func TestMergeFixConflict(t *testing.T) {
+	t.Parallel()
 	for name, tc := range map[string]struct {
 		main   func(*env)
 		file   string
@@ -270,6 +276,7 @@ func TestMergeFixConflict(t *testing.T) {
 // D239: merges by rules put the work back too, and their checks judge all of it; a failed one leaves
 // main as it was.
 func TestAutoMergeFixAfterRevert(t *testing.T) {
+	t.Parallel()
 	for _, when := range []string{"before", "after"} {
 		t.Run(when, func(t *testing.T) {
 			dir := t.TempDir()
@@ -284,6 +291,7 @@ func TestAutoMergeFixAfterRevert(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			p.checkGrace = time.Minute // the check is quick, but not always on a loaded machine
 			tk, _ := p.Tasks.Get("T-1")
 			m := p.autoMerge(tk)
 			if when == "after" && m.Reverted == "" || when == "before" && m.Checked == "" {
@@ -310,6 +318,7 @@ func TestAutoMergeFixAfterRevert(t *testing.T) {
 
 // D239: what is put back counts for the protected paths too.
 func TestAutoMergeFixProtected(t *testing.T) {
+	t.Parallel()
 	e := reapplyProject(t, "[auto]\nmerge = \"rules\"\nprotect = [\"one.go\"]\n")
 	e.approvedTask("T-1", "builder-1", "one.go")
 	e.run("devops", "merge", "T-1")
@@ -327,6 +336,7 @@ func TestAutoMergeFixProtected(t *testing.T) {
 // D239: reverts whose message was rewritten, and re-applies from before D239, which name the revert
 // only in their subject, are read too.
 func TestMergeFixOldMessages(t *testing.T) {
+	t.Parallel()
 	e := reapplyProject(t, "")
 	e.approvedTask("T-1", "builder-1", "one.go")
 	e.run("devops", "merge", "T-1")
@@ -350,6 +360,7 @@ func TestMergeFixOldMessages(t *testing.T) {
 
 // D239: with the work back by hand and nothing new on the branch, there's nothing to merge.
 func TestMergeNothingNewPutBackByHand(t *testing.T) {
+	t.Parallel()
 	e := reapplyProject(t, "")
 	e.approvedTask("T-1", "builder-1", "one.go")
 	e.run("devops", "merge", "T-1")
@@ -363,6 +374,7 @@ func TestMergeNothingNewPutBackByHand(t *testing.T) {
 
 // D239: a file in the way in the main checkout stops the merge, and nothing is lost or half done.
 func TestMergeFixFileInTheWay(t *testing.T) {
+	t.Parallel()
 	e := reapplyProject(t, "")
 	e.approvedTask("T-1", "builder-1", "one.go")
 	e.run("devops", "merge", "T-1")
@@ -380,6 +392,7 @@ func TestMergeFixFileInTheWay(t *testing.T) {
 
 // D239 with D233: the merge that puts work back is announced once it is pushed, like any other.
 func TestMergeFixPushed(t *testing.T) {
+	t.Parallel()
 	e, _ := pushProject(t, "", "")
 	e.approvedTask("T-1", "builder-1", "one.go")
 	e.run("devops", "merge", "T-1")
@@ -394,6 +407,7 @@ func TestMergeFixPushed(t *testing.T) {
 
 // D239: a file that the work moved into a protected path, or out of one, is seen under both names.
 func TestAutoMergeFixProtectedRename(t *testing.T) {
+	t.Parallel()
 	for name, back := range map[string]bool{"put back": true, "new on the branch": false} {
 		t.Run(name, func(t *testing.T) {
 			from, to := "deploy.yml", "guarded.yml"
@@ -427,6 +441,7 @@ func TestAutoMergeFixProtectedRename(t *testing.T) {
 // D239: work that the builder took out on the branch is not work that main lost: it stays out, also
 // at the merge after that, and the commit doesn't say it came back.
 func TestMergeBackedOutOnBranch(t *testing.T) {
+	t.Parallel()
 	e := reapplyProject(t, "")
 	e.approvedTask("T-1", "builder-1", "one.go")
 	e.run("devops", "merge", "T-1")

@@ -14,6 +14,7 @@ import (
 // neither a deleted inbox copy nor a cap on listing an inbox changes a count), and [review]
 // sections = [] turns them off. Mail volume alone doesn't get a digest mailed.
 func TestLessonsProcess(t *testing.T) {
+	t.Parallel()
 	e := initialised(t)
 	digest := func() lessons.Digest {
 		t.Helper()

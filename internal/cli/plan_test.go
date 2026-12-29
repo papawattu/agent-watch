@@ -40,6 +40,7 @@ func planEnv(t *testing.T) *env {
 
 // C1
 func TestPlanListAndShow(t *testing.T) {
+	t.Parallel()
 	e := planEnv(t)
 	out := e.run("", "plan", "list")
 	for _, want := range []string{"NAME", "PLAN-BETA", "plan", "accepted", "0/2", "docs/PLAN-BETA.md"} {
@@ -69,6 +70,7 @@ func TestPlanListAndShow(t *testing.T) {
 
 // C2
 func TestBacklogCLI(t *testing.T) {
+	t.Parallel()
 	e := planEnv(t)
 	out := e.run("", "backlog")
 	if !strings.Contains(out, "deferred") || !strings.Contains(out, "Phase 5: shared memory") || !strings.Contains(out, "D61") {
@@ -87,6 +89,7 @@ func TestBacklogCLI(t *testing.T) {
 
 // C3: the human and task.manage holders turn a slice into a task, once.
 func TestPlanTask(t *testing.T) {
+	t.Parallel()
 	e := planEnv(t)
 	tasks := filepath.Join(e.root, ".aw", "tasks")
 	before := countFiles(tasks)

@@ -35,6 +35,7 @@ func getTask(t *testing.T, e *env, id string) *task.Task {
 
 // T-38 (D244): the state after each thing the human can do with a blocked task, and who is told.
 func TestTUIFromBlocked(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		x           ui.BlockedAction
 		says, state string
@@ -54,6 +55,7 @@ func TestTUIFromBlocked(t *testing.T) {
 		{ui.BlockedAction{Do: ui.CloseTask, Text: "not needed"}, "T-1 is closed", task.Closed, []string{"close not needed"}, "", nil},
 	} {
 		t.Run(c.x.Do, func(t *testing.T) {
+			t.Parallel()
 			e, b, events := blockedTask(t)
 			before := map[string]int{}
 			for _, box := range []string{"builder-1", "builder-2", "reviewer", mail.Human} {
@@ -93,6 +95,7 @@ func TestTUIFromBlocked(t *testing.T) {
 
 // T-38 (D244): a task that changed since the dialog read it is left alone, whatever was chosen.
 func TestTUIFromBlockedChanged(t *testing.T) {
+	t.Parallel()
 	all := []ui.BlockedAction{{Do: ui.Unblock}, {Do: ui.Answer, Text: "x"}, {Do: ui.Reassign, Owner: "builder-2"}, {Do: ui.WaitFor, Text: "x"}, {Do: ui.CloseTask, Text: "x"}}
 	for _, c := range []struct {
 		name, want string
@@ -105,6 +108,7 @@ func TestTUIFromBlockedChanged(t *testing.T) {
 		}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
 			e, b, events := blockedTask(t)
 			c.change(e)
 			was, mails := getTask(t, e, "T-1"), e.mailFiles()
@@ -126,6 +130,7 @@ func TestTUIFromBlockedChanged(t *testing.T) {
 
 // T-38 (D244): an answer that fails leaves the task blocked, also when only the mail to the owner fails.
 func TestTUIAnswerFails(t *testing.T) {
+	t.Parallel()
 	e, b, events := blockedTask(t)
 	if _, err := b.FromBlocked(ui.BlockedAction{ID: "T-1", Do: ui.Answer, Events: events, Text: " "}); err == nil || !strings.Contains(err.Error(), "nothing to amend with") {
 		t.Fatalf("empty: %v", err)
@@ -151,6 +156,7 @@ const errTest = testError("disk full")
 // T-38 (D188, D244): a task that waited for its bugs goes to in-qa once they are resolved, and the dialog
 // gets the same answer from the snapshot.
 func TestTUIFromBlockedBugs(t *testing.T) {
+	t.Parallel()
 	for _, resolved := range []bool{false, true} {
 		e := initialised(t)
 		b := e.backend("")
@@ -186,6 +192,7 @@ func TestTUIFromBlockedBugs(t *testing.T) {
 
 // T-38 (D244): the whole reason is in the mail that blocked the task; the history has its subject.
 func TestTUIBlockReason(t *testing.T) {
+	t.Parallel()
 	e, b, _ := blockedTask(t)
 	reason := func(id, want string) {
 		t.Helper()
@@ -233,6 +240,7 @@ func (e *env) boxEntries(t *testing.T, box string) []mail.Entry {
 
 // T-38 (D244): what aw does next is known only from a list of Loops that worked, and only for blocked tasks.
 func TestTUIAfterUnblock(t *testing.T) {
+	t.Parallel()
 	e := remoteEnv(t)
 	key := "kubectl --context kc get loops.coxswain.wattu.com -n samples -o json"
 	e.cluster[key] = []byte(`{"items":[{"metadata":{"name":"cox-builder-1-t-1-1","namespace":"samples",

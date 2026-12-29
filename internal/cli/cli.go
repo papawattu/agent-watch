@@ -99,6 +99,9 @@ type project struct {
 	checkMu    sync.Mutex
 	checks     map[string]*mergeCheck // after_merge_checks running in the background, by task (D183)
 	pres       map[string]*preCheck   // before_merge_checks, by task (D199)
+	// The limits of those checks, the defaults outside tests: each project has its own, so that tests
+	// with different ones can run at the same time (D243).
+	checkTimeout, checkGrace time.Duration
 }
 
 // findHome returns $AW_HOME, or the nearest .aw/ with an aw.toml walking up from cwd.
@@ -171,6 +174,8 @@ func (d Deps) loadHome(home string) (*project, error) {
 		others:   d.otherBusy(home),
 		stateDir: d.stateDir(),
 		Personas: ps,
+
+		checkTimeout: defaultCheckTimeout, checkGrace: defaultCheckGrace,
 	}
 	store.Route = func(m *mail.Message) (bool, error) {
 		p.flagNoTest(m)   // D236

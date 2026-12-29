@@ -13,6 +13,7 @@ import (
 // D218: the snapshot has the newest [settings] mail_list_cap of each mailbox and says how many
 // are older; counts of unread mail still take all of it, and OlderMail lists more.
 func TestTUIBackendMailCap(t *testing.T) {
+	t.Parallel()
 	e := initialised(t)
 	cfg := filepath.Join(e.root, ".aw", "aw.toml")
 	raw, err := os.ReadFile(cfg)

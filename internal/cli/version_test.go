@@ -9,6 +9,7 @@ import (
 
 // D230: aw --version works outside a project, and the header shows the same version.
 func TestVersion(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	if got, want := e.run("", "--version"), version.Get().String()+"\n"; got != want || got == "\n" {
 		t.Errorf("aw --version: %q, want %q", got, want)

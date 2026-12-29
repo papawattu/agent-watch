@@ -104,7 +104,7 @@ func (p *project) watcher(d Deps) *watch.Watcher {
 		w.Schedule = p.jobs(d)
 	}
 	if line := p.Config.Auto.AfterAccept; line != "" { // D176
-		w.AfterAccept = func() (string, error) { return runHook(p.Root, line) }
+		w.AfterAccept = func() (string, error) { return p.runHook(p.Root, line) }
 	}
 	if cx, err := d.cox(p); err == nil { // D101
 		w.Loops, w.LoopAlerts, w.LoopPoll = cx.List, p.Config.Coxswain.Alert, p.Config.Coxswain.Poll.D

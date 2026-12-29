@@ -159,13 +159,13 @@ func (p *project) startPre(t *task.Task, tip, line string) (*preCheck, remote.Me
 	p.pres[t.ID] = c
 	p.checkMu.Unlock()
 	go func() {
-		c.err = afterMergeCheck(dir, line, "AW_TASK="+t.ID, "AW_MERGE_HEAD="+head, "AW_HOME="+p.Home)
+		c.err = p.afterMergeCheck(dir, line, "AW_TASK="+t.ID, "AW_MERGE_HEAD="+head, "AW_HOME="+p.Home)
 		cleanup()
 		close(c.done)
 	}()
 	select {
 	case <-c.done:
-	case <-time.After(checkGrace):
+	case <-time.After(p.checkGrace):
 	}
 	return c, remote.MergeResult{}, false
 }
