@@ -96,6 +96,16 @@ type Agent struct {
 // Remote reports whether the agent runs on coxswain rather than in tmux.
 func (a Agent) Remote() bool { return a.Runtime == "coxswain" }
 
+// Themes are the names of the TUI's built-in themes, for [ui] theme and a skin file's extends (D260).
+// internal/ui has their colours.
+var Themes = []string{"dark", "light", "high-contrast"}
+
+// ThemeNames is Themes in words: dark, light or high-contrast.
+func ThemeNames() string {
+	last := len(Themes) - 1
+	return strings.Join(Themes[:last], ", ") + " or " + Themes[last]
+}
+
 // UI is [ui] in aw.toml: how aw tui looks and starts (D86).
 type UI struct {
 	RefreshMS   int      `toml:"refresh_ms"`   // default 1000, at least 100
@@ -104,6 +114,8 @@ type UI struct {
 	Headless    bool     `toml:"headless"`
 	Logoless    bool     `toml:"logoless"`
 	Crumbsless  bool     `toml:"crumbsless"`
+	// The built-in theme, one of Themes (D260); default dark. A skin file's extends wins over it.
+	Theme string `toml:"theme"`
 	// The colours the terminal can show (D220); default auto: from NO_COLOR, COLORTERM and TERM.
 	ColorProfile ColorProfile `toml:"color_profile"`
 	// The ACTIVITY meters on :agents (D222): how far back they go, 15m, 1h (default), 6h or 24h, and
@@ -467,6 +479,10 @@ func Parse(data []byte, personas map[string]*persona.Persona) (*Config, error) {
 	f.Auto.Protect = append(slices.Clone(DefaultProtect), f.Auto.Protect...)
 	if f.UI.RefreshMS == 0 {
 		f.UI.RefreshMS = 1000
+	}
+	f.UI.Theme = cmp.Or(f.UI.Theme, "dark")
+	if !slices.Contains(Themes, f.UI.Theme) {
+		return nil, fmt.Errorf("ui: theme: %q is not %s", f.UI.Theme, ThemeNames())
 	}
 	if f.UI.ColorProfile == "" {
 		f.UI.ColorProfile = "auto"

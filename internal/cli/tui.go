@@ -759,7 +759,7 @@ func tuiCmd(d Deps) *cobra.Command {
 			if userConfig == "" && d.Getenv("HOME") != "" {
 				userConfig = filepath.Join(d.Getenv("HOME"), ".config")
 			}
-			skin, err := ui.LoadSkin(b.p.Home, userConfig)
+			skin, err := ui.LoadSkin(b.p.Home, userConfig, u.Theme)
 			if err != nil {
 				return err
 			}

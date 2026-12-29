@@ -293,6 +293,51 @@ func TestTUIColorProfile(t *testing.T) {
 	}
 }
 
+// D260: aw tui draws in [ui] theme while it runs, under the keys of a skin file.
+// Not parallel, as TestTUIColorProfile.
+func TestTUITheme(t *testing.T) {
+	e := newEnv(t)
+	e.run("", "init")
+	home := filepath.Join(e.root, ".aw")
+	base, err := os.ReadFile(filepath.Join(home, "aw.toml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const darkFrame, lightFrame, ownFrame, darkLabel, lightLabel = "38;2;0;175;255m", "38;2;0;95;175m", "38;2;1;2;3m", "38;2;255;135;0m", "38;2;175;95;0m"
+	for _, c := range []struct{ conf, skin, frame, label string }{
+		{"", "", darkFrame, darkLabel},
+		{"\n[ui]\ntheme = \"light\"\n", "", lightFrame, lightLabel},
+		{"\n[ui]\ntheme = \"light\"\n", "frame.border: \"#010203\"\n", ownFrame, lightLabel},
+		{"\n[ui]\ntheme = \"light\"\n", "extends: dark\n", darkFrame, darkLabel},
+	} {
+		if err := os.WriteFile(filepath.Join(home, "aw.toml"), append(slices.Clone(base), c.conf...), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if c.skin != "" {
+			if err := os.WriteFile(filepath.Join(home, "skin.yaml"), []byte(c.skin), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		var out, errb bytes.Buffer
+		d := e.deps("", &out, &errb, "")
+		d.Getenv = func(k string) string { return map[string]string{"TERM": "xterm-256color", "COLORTERM": "truecolor"}[k] }
+		ran := false
+		d.RunTUI = func(m tea.Model) error {
+			ran = true
+			m, _ = m.Update(tea.WindowSizeMsg{Width: 120, Height: 30})
+			if v := m.View(); !strings.Contains(v, c.frame) || !strings.Contains(v, c.label) {
+				t.Errorf("%q with skin %q: want %s and %s in %q", c.conf, c.skin, c.frame, c.label, v)
+			}
+			return nil
+		}
+		root := NewRoot(d)
+		root.SetArgs([]string{"tui"})
+		if err := root.Execute(); err != nil || !ran {
+			t.Fatalf("%q: ran %v: %v %s", c.conf, ran, err, errb.String())
+		}
+	}
+}
+
 // D222: the ACTIVITY settings reach the TUI.
 func TestUIOptionsActivity(t *testing.T) {
 	t.Parallel()
