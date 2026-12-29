@@ -34,6 +34,7 @@ type Tmux interface {
 	agent.Tmux
 	SendText(name, text string) error
 	Capture(name string, lines int, ansi bool) (string, error)
+	PanePIDs(name string) ([]int, error)
 }
 
 // Deps are the outside-world dependencies, injected so the CLI can run in tests.

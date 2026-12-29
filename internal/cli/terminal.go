@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 
+	"agent-watch/internal/agent"
 	"agent-watch/internal/tmux"
 )
 
@@ -44,7 +45,7 @@ func (b *tuiBackend) Terminal() (*exec.Cmd, error) {
 	if err := p.Manager.EnsureTerminal(p.Socket, shell); err != nil {
 		return nil, fmt.Errorf("terminal: %w", err)
 	}
-	argv := nested(b.d, tmux.TerminalArgs(p.Socket))
+	argv := nested(b.d, tmux.TerminalArgs(p.Socket, agent.EnvKeys))
 	return exec.Command(argv[0], argv[1:]...), nil
 }
 
@@ -54,13 +55,12 @@ var shells = []string{"sh", "bash", "zsh", "fish", "dash", "ash", "ksh", "mksh",
 // closeTerminal ends the human's shell for aw down and says so. With something running in it, in the
 // background too, it stays open: aw down stops the team, not the human's work.
 func closeTerminal(d Deps, p *project) (string, error) {
-	ss, err := p.Tmux.ListSessions()
+	if !p.Tmux.HasSession(tmux.TerminalSession) {
+		return "", nil
+	}
+	panes, err := p.Tmux.PanePIDs(tmux.TerminalSession) // the human may have opened windows in it
 	if err != nil {
 		return "", err
-	}
-	i := slices.IndexFunc(ss, func(s tmux.Session) bool { return s.Name == tmux.TerminalSession })
-	if i < 0 {
-		return "", nil
 	}
 	const how = "; to close it, press ! in aw tui and exit the shell"
 	if d.Procs == nil {
@@ -77,11 +77,11 @@ func closeTerminal(d Deps, p *project) (string, error) {
 		}
 		name := strings.TrimPrefix(filepath.Base(x.Args[0]), "-") // -bash: a login shell
 		switch {
-		case x.PID == ss[i].PID:
+		case slices.Contains(panes, x.PID):
 			if slices.Contains(shells, name) || name == filepath.Base(cmp.Or(d.Getenv("SHELL"), "sh")) {
 				continue // the shell itself; anything else was started with exec
 			}
-		case x.PPID != ss[i].PID:
+		case !slices.Contains(panes, x.PPID):
 			continue
 		case x.PID == os.Getpid():
 			name = "this aw down"

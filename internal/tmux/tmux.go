@@ -130,9 +130,14 @@ func AttachArgs(socket, agent string) []string {
 }
 
 // TerminalArgs are AttachArgs for the human's shell (D247). Its status line is always on: it is
-// where DetachKey is named, and ~/.tmux.conf may have turned it off.
-func TerminalArgs(socket string) []string {
-	return attachArgs(socket, TerminalSession, "set-option", "-t", "="+TerminalSession+":", "status", "on", ";")
+// where DetachKey is named, and ~/.tmux.conf may have turned it off. unset are variables of the
+// server's that no window the human opens in it later may get.
+func TerminalArgs(socket string, unset []string) []string {
+	more := []string{"set-option", "-t", "=" + TerminalSession + ":", "status", "on", ";"}
+	for _, k := range unset {
+		more = append(more, "set-environment", "-t", "="+TerminalSession, "-r", k, ";")
+	}
+	return attachArgs(socket, TerminalSession, more...)
 }
 
 func attachArgs(socket, session string, more ...string) []string {
@@ -179,6 +184,27 @@ func (c *Client) ListSessions() ([]Session, error) {
 		ss = append(ss, s)
 	}
 	return ss, nil
+}
+
+// PanePIDs are the processes tmux started in the session's panes, in all its windows; Session has
+// only the active pane's.
+func (c *Client) PanePIDs(name string) ([]int, error) {
+	if err := checkSession(name); err != nil {
+		return nil, err
+	}
+	out, err := c.run("list-panes", "-s", "-t", "="+name, "-F", "#{pane_pid}")
+	if err != nil {
+		return nil, err
+	}
+	var pids []int
+	for _, f := range strings.Fields(out) {
+		pid, err := strconv.Atoi(f)
+		if err != nil {
+			return nil, fmt.Errorf("tmux list-panes: pid %q", f)
+		}
+		pids = append(pids, pid)
+	}
+	return pids, nil
 }
 
 // enterPause is the wait between typing a line and pressing Enter (D141).

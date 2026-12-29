@@ -25,6 +25,7 @@ type Fake struct {
 	Sent     map[string][]string // session -> texts sent
 	Screens  map[string]string   // session -> what Capture returns
 	Captures map[string]int      // session -> number of Capture calls
+	Panes    map[string][]int    // session -> PanePIDs' answer; none = the session's PID
 	Server   int                 // ServerPID's answer (D132)
 }
 
@@ -62,6 +63,19 @@ func (f *Fake) Kill(name string) error {
 	delete(f.Sessions, name)
 	f.Killed = append(f.Killed, name)
 	return nil
+}
+
+func (f *Fake) PanePIDs(name string) ([]int, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	s, ok := f.Sessions[name]
+	if !ok {
+		return nil, errors.New("no session")
+	}
+	if ps := f.Panes[name]; len(ps) > 0 {
+		return ps, nil
+	}
+	return []int{s.PID}, nil
 }
 
 func (f *Fake) ListSessions() ([]tmux.Session, error) {

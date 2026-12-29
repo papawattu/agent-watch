@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"agent-watch/internal/agent"
 	"agent-watch/internal/procs"
 	"agent-watch/internal/tmux"
 )
@@ -21,7 +22,7 @@ func TestTUITerminal(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got, want := strings.Join(cmd.Args, " "), "tmux "+strings.Join(tmux.TerminalArgs(b.p.Socket), " "); got != want {
+		if got, want := strings.Join(cmd.Args, " "), "tmux "+strings.Join(tmux.TerminalArgs(b.p.Socket, agent.EnvKeys), " "); got != want {
 			t.Fatalf("argv\n got %s\nwant %s", got, want)
 		}
 	}
@@ -29,7 +30,7 @@ func TestTUITerminal(t *testing.T) {
 		t.Fatalf("created %d shells, want 1", len(e.tmux.Created)-n)
 	}
 	c := e.tmux.Created[n]
-	if c.Name != tmux.TerminalSession || c.Dir != e.root || len(c.Env) != 0 {
+	if c.Name != tmux.TerminalSession || c.Dir != e.root || len(c.Env) != 1 || c.Env[tmux.TerminalEnv] != b.p.Socket {
 		t.Fatalf("%+v", c)
 	}
 	for _, want := range []string{"exec env ", " -u AW_AGENT ", " -u AW_PERSONA ", " -u AW_HOME ", "/bin/sh"} {
@@ -93,7 +94,7 @@ func TestTerminalIsNoAgent(t *testing.T) {
 // D247: aw down closes the terminal, unless something runs in it.
 func TestDownTerminal(t *testing.T) {
 	t.Parallel()
-	const pane = 100 // the fake's
+	const pane, other = 100, 200 // the active pane and one in another window
 	shell := procs.Proc{PID: pane, Args: []string{"/bin/zsh"}}
 	child := func(pid int, args ...string) procs.Proc { return procs.Proc{PID: pid, PPID: pane, Args: args} }
 	for _, tc := range []struct {
@@ -105,6 +106,7 @@ func TestDownTerminal(t *testing.T) {
 		{"login shell", []procs.Proc{{PID: pane, Args: []string{"-bash"}}}, ""},
 		{"ended child", []procs.Proc{shell, child(7, "")}, ""},
 		{"running", []procs.Proc{shell, child(7, "/usr/bin/make", "test"), child(8, "sleep", "9"), child(9, "sleep", "8")}, "make, sleep"},
+		{"other window", []procs.Proc{shell, {PID: other, Args: []string{"-bash"}}, {PID: 9, PPID: other, Args: []string{"make"}}}, "make"},
 		{"exec", []procs.Proc{{PID: pane, Args: []string{"vim"}}}, "vim"},
 		{"down itself", []procs.Proc{shell, child(os.Getpid(), "aw", "down")}, "this aw down"},
 	} {
@@ -115,6 +117,7 @@ func TestDownTerminal(t *testing.T) {
 			if _, err := e.backend("").Terminal(); err != nil {
 				t.Fatal(err)
 			}
+			e.tmux.Panes = map[string][]int{tmux.TerminalSession: {pane, other}}
 			e.procs = tc.procs
 			out := e.run("", "down")
 			open := e.tmux.HasSession(tmux.TerminalSession)

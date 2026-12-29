@@ -61,6 +61,25 @@ func TestE2ETUITerminal(t *testing.T) {
 		t.Errorf("doctor:\n%s", out)
 	}
 
+	// A second window, opened with tmux's own keys: still the human's shell, and what runs in the window
+	// that isn't shown counts for aw down as well. On the first server, the one with an agent's environment.
+	line("clear")
+	line("sleep 4321")
+	s.shows("sleep 4321")
+	s.send("C-b", "c")
+	s.shows("1:")
+	line("env | grep ^AW_ | cut -d= -f1 | tr '\\n' ' '; echo window-vars-end")
+	s.shows("AW_TERMINAL window-vars-end")
+	if scr := s.screen(); strings.Contains(scr, "AW_AGENT") || strings.Contains(scr, "AW_HOME") {
+		t.Fatalf("a second window has an agent's variables:\n%s", scr)
+	}
+	if out := p.must("down"); !strings.Contains(out, "still running in it: sleep;") || !running() {
+		t.Fatalf("down with a command in a window that isn't shown:\n%s", out)
+	}
+	line("tmux set remain-on-exit off; exit") // ~/.tmux.conf holds for windows the human opens
+	s.shows("sleep 4321")
+	s.send("C-c")
+
 	// ctrl-q: the shell and its command go on, and the next ! shows them.
 	line("clear")
 	line("X=kept; sleep 3210")

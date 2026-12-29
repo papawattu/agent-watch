@@ -847,6 +847,7 @@ var EnvKeys = []string{"AW_AGENT", "AW_PERSONA", "AW_HOME", "AW_PERSONA_PROMPT",
 // EnsureTerminal starts the human's shell in the project's root unless it runs already (D247).
 // The tmux server may have been started from an agent's session and then passes that environment on
 // to everything in it, so the variables of agents are taken out: aw must see the human in there.
+// For windows opened in it later, tmux.TerminalArgs does the same.
 func (m *Manager) EnsureTerminal(socket, shell string) error {
 	if m.Tmux.HasSession(tmux.TerminalSession) {
 		return nil
@@ -857,8 +858,8 @@ func (m *Manager) EnsureTerminal(socket, shell string) error {
 	}
 	q := runtime.ShellQuote(shell)
 	// tmux sets SHELL to its own default-shell, so it's set here and not in the session's environment.
-	cmd += " " + tmux.TerminalEnv + "=" + runtime.ShellQuote(socket) + " SHELL=" + q + " " + q
-	return m.Tmux.NewSession(tmux.TerminalSession, m.Root, nil, cmd)
+	cmd += " SHELL=" + q + " " + q
+	return m.Tmux.NewSession(tmux.TerminalSession, m.Root, map[string]string{tmux.TerminalEnv: socket}, cmd)
 }
 
 // StopWatcher kills the watcher session if there is one, reporting whether it did.
