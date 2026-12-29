@@ -86,8 +86,8 @@ const (
 // showing it, and pi scrolls it.
 var hidden = regexp.MustCompile(`\[Pastedtext#\d|[↑↓]\d+more`)
 
-// Confirm waits until the line was taken: a report came, or it left the input. An agent in a turn
-// queues it, which empties the input too. A line that stays gets Enter again, up to lineEnters times
+// Confirm waits until the line was taken, which empties the input: an agent in a turn queues it, and
+// shows it elsewhere. A line that stays gets Enter again, up to lineEnters times
 // and only when nothing else stands there; then, or beside other text, Confirm says that it wasn't
 // sent. Where aw finds no input line, nothing is known, and it says nothing.
 func (l Line) Confirm(sleep func(time.Duration)) error {
@@ -122,16 +122,15 @@ func (l Line) Confirm(sleep func(time.Duration)) error {
 // await looks at the line for confirmWait, or until it was taken. drawn: it was seen in the input before.
 func (l Line) await(sleep func(time.Duration), drawn bool) (in inputLook, taken bool, err error) {
 	for waited := time.Duration(0); ; waited += confirmPoll {
-		if _, taken = l.reported(); taken {
-			return in, true, nil
-		}
+		_, reported := l.reported() // before looking: a report that comes in between says nothing of the screen
 		if in, err = l.look(); err != nil {
 			return in, false, err
 		}
 		drawn = drawn || in.there
 		gone := !in.there && !hidden.MatchString(in.text)
-		// Not there may also mean not drawn yet, so only a line that was seen is known to have left.
-		if gone && (drawn && in.seen || waited >= confirmWait) {
+		// A line that stands there wasn't taken, whatever the report: pi's can come 25 s late, and be an
+		// earlier line's. Not there may mean not drawn yet, unless it was seen before or a report came.
+		if gone && (reported || drawn && in.seen || waited >= confirmWait) {
 			return in, true, nil
 		}
 		if waited >= confirmWait {

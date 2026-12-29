@@ -122,16 +122,28 @@ func TestPromptTaken(t *testing.T) {
 	})
 }
 
-// A turn's report ends the check at once.
+// A report beside an empty input ends the check at once.
 func TestPromptReported(t *testing.T) {
 	eachPrompt(t, 0, func(t *testing.T, e *env, b *promptPane, send func(string) error) {
 		b.onEnter = func() { e.run("devops", "status", "busy") }
-		b.draw = func(string) string { return "run the tests" } // the screen lags behind
 		if err := send("run the tests"); err != nil {
 			t.Fatal(err)
 		}
 		if b.enters != 0 || len(e.slept) != 0 {
 			t.Errorf("%d Enters, slept %v", b.enters, e.slept)
+		}
+	})
+}
+
+// pi reports a turn many seconds after its line: the report of the line before isn't this one's.
+func TestPromptReportOfTheLineBefore(t *testing.T) {
+	eachPrompt(t, 1, func(t *testing.T, e *env, b *promptPane, send func(string) error) {
+		b.onEnter = func() { e.run("devops", "status", "busy") }
+		if err := send("run the tests"); err != nil {
+			t.Fatal(err)
+		}
+		if b.enters != 1 || len(b.submitted) != 1 {
+			t.Errorf("%d Enters, submitted %q, input %q", b.enters, b.submitted, b.text)
 		}
 	})
 }
