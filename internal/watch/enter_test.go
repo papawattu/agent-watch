@@ -386,3 +386,26 @@ func (fx *enterFixture) restarted() *Watcher {
 	w.Tmux, w.ReportTo, w.WakeLog = fx.w.Tmux, fx.w.ReportTo, fx.w.WakeLog
 	return w
 }
+
+// A slow harness draws the line late: it isn't given up before lineWait. After that a line that isn't
+// there is done with, and the same text later isn't the watcher's.
+func TestLineNotInTheInput(t *testing.T) {
+	for _, x := range []struct {
+		name  string
+		gone  time.Duration
+		enter int
+	}{{"drawn late", lineWait - time.Second, 1}, {"gone", lineWait, 0}} {
+		t.Run(x.name, func(t *testing.T) {
+			fx := enterSetup(t, "claude-code", false, 1)
+			typing["mail"].do(t, fx)
+			line := fx.box.text
+			fx.box.text = ""
+			fx.pass(x.gone)
+			fx.box.text = line
+			fx.pass(lineWait)
+			if fx.box.enters != x.enter {
+				t.Errorf("%d Enters, want %d", fx.box.enters, x.enter)
+			}
+		})
+	}
+}
