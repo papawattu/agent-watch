@@ -212,21 +212,8 @@ func TestTUIBackendRemote(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s, err := b.Load()
-	if err != nil {
-		t.Fatal(err)
-	}
-	var found bool
-	for _, a := range s.Agents {
-		if a.Name == "cox-builder-1" {
-			found = true
-			if a.State != "remote" || a.Status != "idle" || a.Runtime != "coxswain" {
-				t.Fatalf("row: %+v", a)
-			}
-		}
-	}
-	if !found {
-		t.Fatal("no row for the remote agent")
+	if a := agentRow(t, load(t, b), "cox-builder-1"); a.State != "remote" || a.Status != "idle" || a.Runtime != "coxswain" {
+		t.Fatalf("row: %+v", a)
 	}
 	if _, err := b.Capture("cox-builder-1", 10); err == nil || !strings.Contains(err.Error(), "runs on coxswain") {
 		t.Fatalf("capture: %v", err)
