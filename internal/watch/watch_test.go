@@ -405,6 +405,12 @@ func TestWriteViolationsReportedOnce(t *testing.T) {
 	}
 	last := func() *mail.Message { es := inbox(); return es[len(es)-1].Message }
 
+	if fx.tick(); len(inbox()) != 0 { // D240: one look may have met a git checkout
+		t.Fatal("reported at the first look")
+	}
+	fx.w = fx.newWatcher() // the second look may be a restarted watcher's
+	fx.w.Violations = func() (map[string][]string, error) { return v, nil }
+	fx.w.ReportTo = []string{"orchestrator"}
 	r := fx.tick()
 	if len(inbox()) != 1 || r.Violations["qa"] == nil {
 		t.Fatalf("want one report, got %d mails, report %v", len(inbox()), r.Violations)
@@ -426,18 +432,48 @@ func TestWriteViolationsReportedOnce(t *testing.T) {
 	v = map[string][]string{"qa": {"src/x.go", "src/y.go"}}
 	fx.clk.Add(time.Second)
 	fx.tick()
+	fx.tick()
 	if len(inbox()) != 2 || !strings.Contains(last().Body, "src/y.go") || strings.Contains(last().Body, "src/x.go") {
 		t.Fatalf("only the new file should be reported: %d mails, last %q", len(inbox()), last().Body)
+	}
+
+	both := v
+	v = map[string][]string{} // gone for one look, as while git writes them again: not news when they are back
+	fx.tick()
+	v = both
+	fx.tick()
+	fx.tick()
+	if len(inbox()) != 2 {
+		t.Fatalf("gone for one look, and reported again: %d mails", len(inbox()))
 	}
 
 	v = map[string][]string{}
 	fx.clk.Add(time.Second)
 	fx.tick()
+	fx.tick()
 	v = map[string][]string{"qa": {"src/x.go"}}
 	fx.clk.Add(time.Second)
 	fx.tick()
+	fx.tick()
 	if len(inbox()) != 3 || !strings.Contains(last().Body, "src/x.go") {
 		t.Fatalf("a violation that comes back should be reported again: %d mails", len(inbox()))
+	}
+}
+
+// D240: two checkouts that each show the same file for one look are not two looks in a row.
+func TestWriteViolationsLooksInARow(t *testing.T) {
+	fx := setup(t, "[team]\norchestrator = 1\nqa = 1\n")
+	var v map[string][]string
+	fx.w.Violations = func() (map[string][]string, error) { return v, nil }
+	fx.w.ReportTo = []string{"orchestrator"}
+	for i, files := range [][]string{{"src/x.go"}, nil, {"src/x.go"}, nil, {"src/x.go"}, {"src/x.go"}} {
+		v = map[string][]string{}
+		if files != nil {
+			v["qa"] = files
+		}
+		if r, last := fx.tick(), i == 5; (len(r.Violations["qa"]) > 0) != last {
+			t.Fatalf("look %d: reported %v", i+1, r.Violations)
+		}
 	}
 }
 
