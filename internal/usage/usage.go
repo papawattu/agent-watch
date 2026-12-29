@@ -102,9 +102,11 @@ type Reader struct {
 	Since     time.Time        // a transcript last written before this isn't opened (zero = read all)
 	BytesRead int64            // bytes read from disk, over the reader's life
 	Skipped   int              // lines that didn't parse
+	Redone    int              // turns Attributed sorted and attributed, over the reader's life
 
 	files   map[string]*file
 	unsaved int64 // bytes taken in since the last Save
+	merged  merged
 }
 
 type file struct {
@@ -112,15 +114,32 @@ type file struct {
 	turns  []Turn         // with the cost the harness reported, before Prices
 	byMsg  map[string]int // claude message id -> turn
 	byTool map[string]int // tool call id -> turn
+
+	dirty bool      // some turns changed since the last merge, the first of them at from
+	from  time.Time // see dirty
 }
 
 // Read returns every turn of the sources, reading only what was added since the last call. It
 // forgets transcripts that are no longer among them.
 func (r *Reader) Read(srcs []Source) ([]Turn, error) {
+	files, err := r.readAll(srcs)
+	if err != nil {
+		return nil, err
+	}
+	out := appendFrom(nil, files, time.Time{})
+	for i := range out {
+		r.price(&out[i])
+	}
+	return out, nil
+}
+
+// readAll takes in what was added to the sources, and returns the transcript behind each path of
+// theirs, nil for one that has none or isn't opened.
+func (r *Reader) readAll(srcs []Source) ([]*file, error) {
 	if r.files == nil {
 		r.files = map[string]*file{}
 	}
-	var out []Turn
+	var out []*file
 	seen := map[string]bool{}
 	for _, s := range srcs {
 		paths := []string{s.Path}
@@ -129,58 +148,54 @@ func (r *Reader) Read(srcs []Source) ([]Turn, error) {
 			sort.Strings(paths)
 		}
 		for _, p := range paths {
-			f, err := r.read(s, p)
-			if err != nil {
+			if err := r.read(s, p); err != nil {
 				return nil, err
 			}
-			out = append(out, f.turns...)
+			out = append(out, r.files[p])
 			seen[p] = true
 		}
 	}
 	maps.DeleteFunc(r.files, func(p string, _ *file) bool { return !seen[p] })
-	for i := range out {
-		r.price(&out[i])
-	}
-	sort.SliceStable(out, func(i, j int) bool { return out[i].Time.Before(out[j].Time) })
 	return out, nil
 }
 
-func (r *Reader) read(s Source, path string) (*file, error) {
+// read takes in what was added to the transcript at path.
+func (r *Reader) read(s Source, path string) error {
 	f := r.files[path]
 	st, err := os.Stat(path)
 	if err != nil {
 		if os.IsNotExist(err) {
 			delete(r.files, path)
-			return &file{}, nil
+			return nil
 		}
-		return nil, err
+		return err
 	}
 	if f == nil && st.ModTime().Before(r.Since) {
-		return &file{}, nil // a turn is never newer than its file
+		return nil // a turn is never newer than its file
 	}
 	if f == nil || st.Size() < f.offset {
 		f = &file{byMsg: map[string]int{}, byTool: map[string]int{}}
 		r.files[path] = f
 	}
 	if st.Size() == f.offset {
-		return f, nil
+		return nil
 	}
 	h, err := os.Open(path)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	defer h.Close()
 	if _, err := h.Seek(f.offset, io.SeekStart); err != nil {
-		return nil, err
+		return err
 	}
 	raw, err := io.ReadAll(h)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	r.BytesRead += int64(len(raw))
 	end := bytes.LastIndexByte(raw, '\n')
 	if end < 0 {
-		return f, nil // only a partial line so far
+		return nil // only a partial line so far
 	}
 	for _, line := range bytes.Split(raw[:end], []byte("\n")) {
 		if len(bytes.TrimSpace(line)) == 0 {
@@ -198,7 +213,7 @@ func (r *Reader) read(s Source, path string) (*file, error) {
 	}
 	f.offset += int64(end + 1)
 	r.unsaved += int64(end + 1)
-	return f, nil
+	return nil
 }
 
 type claudeLine struct {
@@ -264,6 +279,7 @@ func (r *Reader) claudeLine(f *file, s Source, line []byte) bool {
 				f.byTool[b.ID] = i
 			}
 		}
+		f.touch(i)
 	case "user":
 		for _, b := range blocks(l.Message.Content) {
 			if b.Type == "tool_result" && b.IsError {
@@ -275,10 +291,13 @@ func (r *Reader) claudeLine(f *file, s Source, line []byte) bool {
 }
 
 func (f *file) toolError(id string) {
-	if i, ok := f.byTool[id]; ok {
+	i, ok := f.byTool[id]
+	if !ok {
+		i = len(f.turns) - 1
+	}
+	if i >= 0 {
 		f.turns[i].ToolErrors++
-	} else if len(f.turns) > 0 {
-		f.turns[len(f.turns)-1].ToolErrors++
+		f.touch(i)
 	}
 }
 
@@ -331,6 +350,7 @@ func (r *Reader) piLine(f *file, s Source, line []byte) bool {
 				f.byTool[b.ID] = i
 			}
 		}
+		f.touch(i)
 	case "toolResult":
 		if m.IsError {
 			f.toolError(m.ToolCallID)

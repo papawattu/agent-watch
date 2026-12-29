@@ -72,7 +72,8 @@ func taskWindows(tasks []*task.Task) []usage.Window {
 
 // turns reads the team's transcripts with r and attributes each turn to a wake and a task.
 func (p *project) turns(claudeHome string, r *usage.Reader) ([]usage.Turn, error) {
-	return p.readTurns(claudeHome, p.agentNames(), r)
+	return p.readTurns(claudeHome, p.agentNames(), r,
+		func() ([]usage.Wake, error) { return usage.ReadWakes(p.wakeLog()) }, p.Tasks.List)
 }
 
 func (p *project) agentNames() []string {
@@ -85,26 +86,23 @@ func (p *project) agentNames() []string {
 
 // readTurns is turns for the named agents. It reads nothing of p that changes after it was
 // loaded, so the TUI runs it without its lock (T-4): finding the transcripts is a glob over every
-// Claude Code project, and parsing them takes longer still.
-func (p *project) readTurns(claudeHome string, agents []string, r *usage.Reader) ([]usage.Turn, error) {
+// Claude Code project, and parsing them takes longer still. The next call may return the same turns
+// again, so callers mustn't change them (T-44).
+func (p *project) readTurns(claudeHome string, agents []string, r *usage.Reader,
+	readWakes func() ([]usage.Wake, error), listTasks func() ([]*task.Task, error)) ([]usage.Turn, error) {
 	srcs, err := p.usageSources(claudeHome, agents)
 	if err != nil {
 		return nil, err
 	}
-	turns, err := r.Read(srcs)
+	wakes, err := readWakes()
 	if err != nil {
 		return nil, err
 	}
-	wakes, err := usage.ReadWakes(p.wakeLog())
+	tasks, err := listTasks()
 	if err != nil {
 		return nil, err
 	}
-	tasks, err := p.Tasks.List()
-	if err != nil {
-		return nil, err
-	}
-	usage.Attribute(turns, wakes, taskWindows(tasks))
-	return turns, nil
+	return r.Attributed(srcs, wakes, taskWindows(tasks))
 }
 
 // usageRow is a usage.Row with its total, for --json.

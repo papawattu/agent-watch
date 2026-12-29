@@ -16,7 +16,7 @@ var usageRes, usageModelRes, usageWakeRes, turnsRes *resource
 func (a *App) usageToday() map[string]usage.Row {
 	since, _ := usage.Since("today", a.now())
 	out := map[string]usage.Row{}
-	for _, r := range usage.Sum(a.snap.Turns, since, usage.ByAgent) {
+	for _, r := range usage.Sum(usage.From(a.snap.Turns, since), since, usage.ByAgent) {
 		out[r.Key] = r
 	}
 	return out
@@ -37,7 +37,7 @@ func (a *App) tokenLine() string {
 		return waitingTurns
 	}
 	since, _ := usage.Since("today", a.now())
-	rows := usage.Sum(a.snap.Turns, since, func(usage.Turn) string { return "" })
+	rows := usage.Sum(usage.From(a.snap.Turns, since), since, func(usage.Turn) string { return "" })
 	if len(rows) == 0 {
 		if len(a.snap.Turns) == 0 {
 			return "" // no harness transcripts yet: say nothing
@@ -46,7 +46,7 @@ func (a *App) tokenLine() string {
 	}
 	r := rows[0]
 	return fmt.Sprintf("%s today · %s · %s/min", usage.Human(r.Tokens()), usage.Money(r.Cost, r.CostKnown),
-		usage.Human(int64(usage.Rate(a.snap.Turns, a.now()))))
+		usage.Human(int64(usage.Rate(usage.From(a.snap.Turns, a.now().Add(-usage.RateWindow)), a.now()))))
 }
 
 // A usage scope is "<period>" or "<period>, by model|wake"; a turns scope is "<agent>, <period>",
@@ -183,15 +183,7 @@ func init() {
 
 // rates is each agent's usage.Rate: tokens per minute now.
 func (a *App) rates() map[string]float64 {
-	byAgent := map[string][]usage.Turn{}
-	for _, t := range a.snap.Turns {
-		byAgent[t.Agent] = append(byAgent[t.Agent], t)
-	}
-	out := map[string]float64{}
-	for name, ts := range byAgent {
-		out[name] = usage.Rate(ts, a.now())
-	}
-	return out
+	return usage.Rates(a.snap.Turns, a.now())
 }
 
 // burning is the agents whose rate is above the snapshot's BurnAlert (D78).

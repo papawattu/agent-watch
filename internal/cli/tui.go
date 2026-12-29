@@ -53,10 +53,15 @@ type tuiBackend struct {
 
 // projectCaches is what the TUI keeps of one project between loads.
 type projectCaches struct {
-	plans  *plan.Scanner // its mtime cache spans refreshes (D64)
-	usage  *turnReader   // transcripts are read incrementally (D72)
-	loops  loopCache     // listed at most once per [coxswain] poll (D98)
-	cfgMod time.Time     // aw.toml's mtime when the project was loaded (D114)
+	plans *plan.Scanner // its mtime cache spans refreshes (D64)
+	usage *turnReader   // transcripts are read incrementally (D72)
+	loops loopCache     // listed at most once per [coxswain] poll (D98)
+	// Read again only when their files change (T-44). What they return is shared: Load, Turns and the
+	// snapshots only read it.
+	mail   mail.Lister
+	tasks  task.Lister
+	wakes  usage.WakeLog
+	cfgMod time.Time // aw.toml's mtime when the project was loaded (D114)
 	// The doctor's findings, re-checked at most every doctorEvery (D132).
 	problems   []string
 	problemsAt time.Time
@@ -188,8 +193,9 @@ func (b *tuiBackend) OlderMail(box string) error {
 // Turns reads the team's transcripts (T-4). It holds b.mu only to see whose: Load needs it.
 func (b *tuiBackend) Turns() ([]usage.Turn, error) {
 	b.mu.Lock()
-	p, r, claudeHome, agents := b.p, b.usage, b.d.claudeHome(), b.p.agentNames()
+	p, c, claudeHome, agents := b.p, b.projectCaches, b.d.claudeHome(), b.p.agentNames()
 	b.mu.Unlock()
+	r := c.usage
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if !r.restored {
@@ -197,11 +203,32 @@ func (b *tuiBackend) Turns() ([]usage.Turn, error) {
 		r.restored = true
 	}
 	r.Prices = p.Config.Prices // aw.toml may have been reloaded
-	turns, err := p.readTurns(claudeHome, agents, &r.Reader)
+	turns, err := p.readTurns(claudeHome, agents, &r.Reader,
+		func() ([]usage.Wake, error) { return c.wakes.Read(p.wakeLog()) },
+		func() ([]*task.Task, error) { return c.tasks.List(p.Tasks) })
 	if err == nil {
 		_ = r.Save(r.path, saveEvery) // a cache: the turns are good without it
 	}
 	return turns, err
+}
+
+// sessionList is tmux as it was when it was asked: which sessions there are is answered from one list.
+type sessionList struct {
+	agent.Tmux
+	list []tmux.Session
+	err  error
+}
+
+func listSessions(t agent.Tmux) *sessionList {
+	l := &sessionList{Tmux: t}
+	l.list, l.err = t.ListSessions()
+	return l
+}
+
+func (l *sessionList) ListSessions() ([]tmux.Session, error) { return l.list, l.err }
+
+func (l *sessionList) HasSession(name string) bool {
+	return slices.ContainsFunc(l.list, func(s tmux.Session) bool { return s.Name == name })
 }
 
 // parallel runs every f at once and returns when all have ended.
@@ -224,7 +251,10 @@ func (b *tuiBackend) Load() (ui.Snapshot, error) {
 	b.reload()
 	p := b.p
 	_ = p.Manager.ApplyOverrides() // D137: a switch made by another process
-	s := ui.Snapshot{Project: p.Config.Settings.Project, WatcherUp: p.Tmux.HasSession(tmux.WatcherSession), ConfigErr: b.cfgErr}
+	team := *p.Manager             // with tmux asked once per Load, not two or three times per agent (T-44)
+	sessions := listSessions(p.Tmux)
+	team.Tmux = sessions
+	s := ui.Snapshot{Project: p.Config.Settings.Project, WatcherUp: sessions.HasSession(tmux.WatcherSession), ConfigErr: b.cfgErr}
 	if s.Project == "" {
 		s.Project = filepath.Base(p.Root)
 	}
@@ -241,7 +271,7 @@ func (b *tuiBackend) Load() (ui.Snapshot, error) {
 		b.loops.refresh(cx, p.Config.Coxswain, b.d.Now)
 	}
 	reads := []func(){
-		func() { tasks, tasksErr = p.Tasks.List() },
+		func() { tasks, tasksErr = b.tasks.List(p.Tasks) },
 		func() { s.Plans, plansErr = b.plans.Scan() },
 		func() {
 			if b.problemsAt.IsZero() || now.Sub(b.problemsAt) >= doctorEvery {
@@ -253,12 +283,12 @@ func (b *tuiBackend) Load() (ui.Snapshot, error) {
 				b.projects, b.projectsAt = b.d.projectRows(p.Home), now
 			}
 		},
-		func() { s.Endpoints, endpointsErr = endpointRows(p) },
-		func() { sts, statusErr = p.Manager.Status() },
+		func() { s.Endpoints, endpointsErr = endpointRows(p, &team) },
+		func() { sts, statusErr = team.Status() },
 	}
 	for i, box := range boxes {
 		limit := b.mailLimit(box)
-		reads = append(reads, func() { entries[i], olders[i], boxErrs[i] = p.Store.Recent(box, limit) })
+		reads = append(reads, func() { entries[i], olders[i], boxErrs[i] = b.mail.Recent(p.Store, box, limit) })
 	}
 	parallel(reads...)
 	if coxErr == nil { // after the other reads: a quick list is in already
@@ -282,7 +312,14 @@ func (b *tuiBackend) Load() (ui.Snapshot, error) {
 	s.Projects = b.projects
 	var err error
 	// D132: a damaged watcher state costs the nudge and alert columns, not the agent list.
-	if s.Nudges, err = b.nudgeRows(); err != nil {
+	unreadMail := func(box string) ([]mail.Entry, error) {
+		i := slices.Index(boxes, box)
+		if boxErrs[i] != nil || olders[i].Unread > 0 { // some of it isn't among the entries
+			return p.Store.List(box, true)
+		}
+		return slices.DeleteFunc(slices.Clone(entries[i]), func(e mail.Entry) bool { return e.Seen }), nil
+	}
+	if s.Nudges, err = b.nudgeRows(unreadMail); err != nil {
 		s.Problems = append(s.Problems, "nudges not shown: "+err.Error())
 	}
 	if endpointsErr != nil {
@@ -318,7 +355,7 @@ func (b *tuiBackend) Load() (ui.Snapshot, error) {
 		if st.State == agent.Running {
 			r.Alert = p.alertText(alerts, st.Agent, now)
 		}
-		if e, err := p.Manager.Effective(st.Agent); err == nil && st.State != agent.Orphan {
+		if e, err := team.Effective(st.Agent); err == nil && st.State != agent.Orphan {
 			r.Runtime, r.Model = runtimeText(e), e.Model
 			if st.State == agent.Running {
 				r.ContextWindow = contextWindow(e, p.Config.ContextWindows, p.Manager.PiHome)
@@ -725,14 +762,14 @@ func sortedPersonaNames(p *project) []string {
 }
 
 // nudgeRows are each agent's unread mail split by whether the watcher has told it (D82),
-// and the last line aw typed into it.
-func (b *tuiBackend) nudgeRows() ([]ui.NudgeRow, error) {
+// and the last line aw typed into it. unreadMail lists a mailbox's unread mail.
+func (b *tuiBackend) nudgeRows(unreadMail func(box string) ([]mail.Entry, error)) ([]ui.NudgeRow, error) {
 	p := b.p
 	told, err := watch.Nudged(p.watcherState())
 	if err != nil {
 		return nil, err
 	}
-	wakes, err := usage.ReadWakes(p.wakeLog())
+	wakes, err := b.wakes.Read(p.wakeLog())
 	if err != nil {
 		return nil, err
 	}
@@ -742,7 +779,7 @@ func (b *tuiBackend) nudgeRows() ([]ui.NudgeRow, error) {
 	}
 	var out []ui.NudgeRow
 	for _, a := range p.Config.Agents {
-		unread, err := p.Store.List(a.Name, true)
+		unread, err := unreadMail(a.Name)
 		if err != nil {
 			return nil, err
 		}
@@ -844,8 +881,8 @@ func (b *tuiBackend) Loop(ns, name string, args ...string) (string, error) {
 
 // endpointRows groups the running agents by endpoint (D152), with who is busy and whose nudge
 // the watcher is holding back.
-func endpointRows(p *project) ([]ui.EndpointRow, error) {
-	eps, err := p.Manager.Endpoints()
+func endpointRows(p *project, team *agent.Manager) ([]ui.EndpointRow, error) {
+	eps, err := team.Endpoints()
 	if err != nil {
 		return nil, err
 	}
