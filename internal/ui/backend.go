@@ -158,7 +158,8 @@ type NudgeRow struct {
 type Backend interface {
 	// Load returns the snapshot without its Turns. It must be quick: the first view waits for it.
 	Load() (Snapshot, error)
-	// Turns reads the harness transcripts; the first read of a big project takes many seconds.
+	// Turns reads the harness transcripts, in time order; the first read of a big project takes many
+	// seconds. A later call may return the same turns again, so the UI doesn't change them (T-44).
 	// It must not hold up Load, which runs beside it (T-4).
 	Turns() ([]usage.Turn, error)
 	Capture(agent string, lines int) (string, error)

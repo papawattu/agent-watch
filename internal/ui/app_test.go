@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -83,7 +84,8 @@ func (f *fake) Load() (Snapshot, error) {
 
 // Turns is what Load used to carry; like the real backend, Load itself returns none.
 func (f *fake) Turns() ([]usage.Turn, error) {
-	turns, err, gate := f.snap.Turns, f.turnsErr, f.turnsGate
+	turns, err, gate := slices.Clone(f.snap.Turns), f.turnsErr, f.turnsGate
+	slices.SortStableFunc(turns, func(a, b usage.Turn) int { return a.Time.Compare(b.Time) })
 	f.turnsCalls.Add(1) // after the reads: a test that saw the call may change them
 	if gate != nil {
 		<-gate

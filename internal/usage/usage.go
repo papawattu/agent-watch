@@ -16,6 +16,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"agent-watch/internal/fsutil"
 )
 
 // Price is USD per million tokens.
@@ -62,6 +64,27 @@ type Session struct{ ID, Runtime string }
 // Sources are the transcripts of an agent's sessions that exist (D69): for claude-code
 // <claudeHome>/projects/*/<id>.jsonl, for pi the agent's sessions dir.
 func Sources(claudeHome, agent string, sessions []Session, piDir string) []Source {
+	return NewFinder(claudeHome).Sources(agent, sessions, piDir)
+}
+
+// Finder is Sources for several agents at one moment: it looks at Claude Code's directories once.
+type Finder struct {
+	claudeHome string
+	projects   func() []projectDir
+}
+
+// projectDir is one of Claude Code's project directories, with the names in it.
+type projectDir struct {
+	path  string
+	names map[string]bool
+}
+
+func NewFinder(claudeHome string) *Finder {
+	return &Finder{claudeHome, sync.OnceValue(func() []projectDir { return listProjects(filepath.Join(claudeHome, "projects")) })}
+}
+
+// Sources is Sources of the package, for f's claudeHome.
+func (f *Finder) Sources(agent string, sessions []Session, piDir string) []Source {
 	var out []Source
 	pi := false
 	for _, s := range sessions {
@@ -70,7 +93,7 @@ func Sources(claudeHome, agent string, sessions []Session, piDir string) []Sourc
 			if s.ID == "" || strings.ContainsAny(s.ID, `/\*?[`) {
 				continue
 			}
-			for _, m := range transcripts(claudeHome, s.ID) {
+			for _, m := range f.transcripts(s.ID) {
 				out = append(out, Source{Agent: agent, Runtime: s.Runtime, Path: m})
 			}
 		case "pi":
@@ -86,16 +109,46 @@ func Sources(claudeHome, agent string, sessions []Session, piDir string) []Sourc
 }
 
 // transcriptPaths remembers where each Claude Code session's transcript was found: it never
-// moves, and finding it is a glob over every project directory. Sessions with no transcript
-// yet aren't remembered, so they are looked for again.
+// moves. Sessions with no transcript yet aren't remembered, so they are looked for again.
 var transcriptPaths sync.Map
 
-func transcripts(claudeHome, id string) []string {
-	key := claudeHome + "\x00" + id
+// listings are the names in Claude Code's directories: many old sessions have no transcript any
+// more, and each refresh looks for them all (T-44).
+var listings fsutil.Cache[map[string]bool]
+
+// names lists dir, nothing when it can't be read.
+func names(dir string) map[string]bool {
+	out, _ := listings.Get(dir, func() (map[string]bool, error) {
+		ents, err := os.ReadDir(dir)
+		out := make(map[string]bool, len(ents))
+		for _, e := range ents {
+			out[e.Name()] = true
+		}
+		return out, err
+	})
+	return out
+}
+
+func listProjects(root string) []projectDir {
+	var out []projectDir
+	for _, n := range slices.Sorted(maps.Keys(names(root))) {
+		p := filepath.Join(root, n)
+		out = append(out, projectDir{p, names(p)})
+	}
+	return out
+}
+
+func (f *Finder) transcripts(id string) []string {
+	key := f.claudeHome + "\x00" + id
 	if v, ok := transcriptPaths.Load(key); ok {
 		return v.([]string)
 	}
-	ms, _ := filepath.Glob(filepath.Join(claudeHome, "projects", "*", id+".jsonl"))
+	var ms []string
+	for _, d := range f.projects() {
+		if d.names[id+".jsonl"] {
+			ms = append(ms, filepath.Join(d.path, id+".jsonl"))
+		}
+	}
 	if len(ms) > 0 {
 		transcriptPaths.Store(key, ms)
 	}
@@ -108,9 +161,12 @@ type Reader struct {
 	Since     time.Time        // a transcript last written before this isn't opened (zero = read all)
 	BytesRead int64            // bytes read from disk, over the reader's life
 	Skipped   int              // lines that didn't parse
+	Redone    int              // turns Attributed sorted and attributed, over the reader's life
 
 	files   map[string]*file
 	unsaved int64 // bytes taken in since the last Save
+	merged  merged
+	dirs    fsutil.Cache[[]string] // the transcripts in each of pi's directories
 }
 
 type file struct {
@@ -119,75 +175,96 @@ type file struct {
 	byMsg  map[string]int // claude message id -> turn
 	byTool map[string]int // tool call id -> turn
 	state  cacheState
+
+	dirty bool      // some turns changed since the last merge, the first of them at from
+	from  time.Time // see dirty
+
+	latest time.Time // the last turn's time at the last merge
 }
 
 // Read returns every turn of the sources, reading only what was added since the last call. It
 // forgets transcripts that are no longer among them.
 func (r *Reader) Read(srcs []Source) ([]Turn, error) {
+	files, err := r.readAll(srcs)
+	if err != nil {
+		return nil, err
+	}
+	out := appendFrom(nil, files, time.Time{})
+	for i := range out {
+		r.price(&out[i])
+	}
+	return out, nil
+}
+
+// readAll takes in what was added to the sources, and returns the transcript behind each path of
+// theirs, nil for one that has none or isn't opened.
+func (r *Reader) readAll(srcs []Source) ([]*file, error) {
 	if r.files == nil {
 		r.files = map[string]*file{}
 	}
-	var out []Turn
+	var out []*file
 	seen := map[string]bool{}
 	for _, s := range srcs {
 		paths := []string{s.Path}
-		if st, err := os.Stat(s.Path); err == nil && st.IsDir() {
-			paths, _ = filepath.Glob(filepath.Join(s.Path, "*.jsonl"))
-			sort.Strings(paths)
+		if s.Runtime == "pi" { // a directory of them
+			paths, _ = r.dirs.Get(s.Path, func() ([]string, error) {
+				if st, err := os.Stat(s.Path); err != nil || !st.IsDir() {
+					return []string{s.Path}, nil
+				}
+				ps, err := filepath.Glob(filepath.Join(s.Path, "*.jsonl"))
+				sort.Strings(ps)
+				return ps, err
+			})
 		}
 		for _, p := range paths {
-			f, err := r.read(s, p)
-			if err != nil {
+			if err := r.read(s, p); err != nil {
 				return nil, err
 			}
-			out = append(out, f.turns...)
+			out = append(out, r.files[p])
 			seen[p] = true
 		}
 	}
 	maps.DeleteFunc(r.files, func(p string, _ *file) bool { return !seen[p] })
-	for i := range out {
-		r.price(&out[i])
-	}
-	sort.SliceStable(out, func(i, j int) bool { return out[i].Time.Before(out[j].Time) })
 	return out, nil
 }
 
-func (r *Reader) read(s Source, path string) (*file, error) {
+// read takes in what was added to the transcript at path.
+func (r *Reader) read(s Source, path string) error {
 	f := r.files[path]
 	st, err := os.Stat(path)
 	if err != nil {
 		if os.IsNotExist(err) {
 			delete(r.files, path)
-			return &file{}, nil
+			return nil
 		}
-		return nil, err
+		return err
 	}
 	if f == nil && st.ModTime().Before(r.Since) {
-		return &file{}, nil // a turn is never newer than its file
+		return nil // a turn is never newer than its file
 	}
 	if f == nil || st.Size() < f.offset {
 		f = &file{byMsg: map[string]int{}, byTool: map[string]int{}}
 		r.files[path] = f
 	}
 	if st.Size() == f.offset {
-		return f, nil
+		return nil
 	}
 	h, err := os.Open(path)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	defer h.Close()
 	if _, err := h.Seek(f.offset, io.SeekStart); err != nil {
-		return nil, err
+		return err
 	}
 	raw, err := io.ReadAll(h)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	r.BytesRead += int64(len(raw))
 	end := bytes.LastIndexByte(raw, '\n')
 	if end < 0 {
-		return f, nil // only a partial line so far
+		return nil // only a partial line so far
 	}
 	for _, line := range bytes.Split(raw[:end], []byte("\n")) {
 		if len(bytes.TrimSpace(line)) == 0 {
@@ -205,7 +282,7 @@ func (r *Reader) read(s Source, path string) (*file, error) {
 	}
 	f.offset += int64(end + 1)
 	r.unsaved += int64(end + 1)
-	return f, nil
+	return nil
 }
 
 type claudeLine struct {
@@ -290,6 +367,7 @@ func (r *Reader) claudeLine(f *file, s Source, line []byte) bool {
 				f.byTool[b.ID] = i
 			}
 		}
+		f.touch(i)
 	case "user":
 		for _, b := range blocks(l.Message.Content) {
 			if b.Type == "tool_result" && b.IsError {
@@ -301,10 +379,13 @@ func (r *Reader) claudeLine(f *file, s Source, line []byte) bool {
 }
 
 func (f *file) toolError(id string) {
-	if i, ok := f.byTool[id]; ok {
+	i, ok := f.byTool[id]
+	if !ok {
+		i = len(f.turns) - 1
+	}
+	if i >= 0 {
 		f.turns[i].ToolErrors++
-	} else if len(f.turns) > 0 {
-		f.turns[len(f.turns)-1].ToolErrors++
+		f.touch(i)
 	}
 }
 
@@ -366,6 +447,7 @@ func (r *Reader) piLine(f *file, s Source, line []byte) bool {
 				f.byTool[b.ID] = i
 			}
 		}
+		f.touch(i)
 	case "toolResult":
 		if m.IsError {
 			f.toolError(m.ToolCallID)

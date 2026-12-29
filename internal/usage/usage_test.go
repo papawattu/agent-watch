@@ -159,6 +159,38 @@ func TestSources(t *testing.T) {
 	}
 }
 
+// T-44: the directories are listed only when they change, and a transcript that appears is found at once.
+func TestSourcesAppear(t *testing.T) {
+	home := t.TempDir()
+	proj, id := filepath.Join(home, "projects", "-w"), "55555555-5555-4555-8555-555555555555"
+	find := func() int { return len(Sources(home, "qa", []Session{{ID: id, Runtime: "claude-code"}}, "/nowhere")) }
+	settled := func() {
+		old := time.Now().Add(-time.Hour)
+		for _, d := range []string{filepath.Dir(proj), proj} {
+			os.Chtimes(d, old, old)
+		}
+	}
+	if n := find(); n != 0 {
+		t.Fatalf("%d with no projects directory", n)
+	}
+	copyFixture(t, "claude.jsonl", filepath.Join(proj, "other.jsonl"))
+	settled()
+	if find()+find() != 0 {
+		t.Fatal("found one that isn't there")
+	}
+	copyFixture(t, "claude.jsonl", filepath.Join(proj, id+".jsonl"))
+	if n := find(); n != 1 {
+		t.Fatalf("%d in a known directory", n)
+	}
+	id = "66666666-6666-4666-8666-666666666666"
+	settled()
+	find()
+	copyFixture(t, "claude.jsonl", filepath.Join(home, "projects", "-new", id+".jsonl"))
+	if n := find(); n != 1 {
+		t.Fatalf("%d in a new directory", n)
+	}
+}
+
 // U6 (D73): sums, periods and the rate.
 func TestSumAndPeriods(t *testing.T) {
 	at := func(m int) time.Time { return time.Date(2026, 12, 5, 12, m, 0, 0, time.Local) }

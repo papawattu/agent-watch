@@ -714,7 +714,7 @@ type SessionRecord struct {
 
 // Sessions lists every start of the agent, oldest first.
 func (m *Manager) Sessions(name string) ([]SessionRecord, error) {
-	raw, err := os.ReadFile(m.sessionsLog(name))
+	raw, err := os.ReadFile(m.SessionsLog(name))
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
 	}
@@ -734,7 +734,8 @@ func (m *Manager) Sessions(name string) ([]SessionRecord, error) {
 	return out, nil
 }
 
-func (m *Manager) sessionsLog(name string) string {
+// SessionsLog is the file that Sessions reads.
+func (m *Manager) SessionsLog(name string) string {
 	return filepath.Join(m.Home, "state", name+".sessions.jsonl")
 }
 
@@ -748,7 +749,7 @@ func (m *Manager) logSession(name string, r SessionRecord) error {
 	if err != nil {
 		return err
 	}
-	f, err := os.OpenFile(m.sessionsLog(name), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+	f, err := os.OpenFile(m.SessionsLog(name), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
 	if err != nil {
 		return err
 	}
