@@ -168,6 +168,8 @@ type Backend interface {
 	Start(agent string) error
 	Restart(agent string) error
 	Attach(agent string) (*exec.Cmd, error)
+	// Terminal is the command that shows the human's shell, starting it if none runs (D247).
+	Terminal() (*exec.Cmd, error)
 	// Describe returns a kubectl-describe style text. kind is agent, task or mail;
 	// for mail the id is "<box>/<message id>".
 	Describe(kind, id string) (string, error)

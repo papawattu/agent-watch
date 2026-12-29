@@ -9,6 +9,8 @@ cd your-project
 aw init               # .aw/aw.toml + .aw/personas/*.md
 aw up                 # start the team + watcher (builder/reviewer/qa need a git repo with a commit)
 aw tui                # k9s-style UI: :agents :tasks :mail :inbox :threads :log (tab completes), / filter, enter pane (a remote agent's: its Loop),
+                      #   ! (or :terminal, :sh) your shell in the project's root, in place of the TUI: ctrl-q comes back and
+                      #   leaves it running, exit or ctrl-d ends it; aw down closes it unless something runs in it,
                       #   a attach, s start, p prompt, r restart, h harness, ctrl-d kill, d describe, ? help, :q quit,
                       #   m compose (ctrl-s send), R reply, tasks: a assign, b block (on a blocked task: why, and what
                       #   to do: unblock, answer, give away, wait, close; also on its own page), D diff,
@@ -323,7 +325,7 @@ aw lesson reject L-3 -m "why"   # (human only). Proposed lessons are decisions (
 aw task close T-4 --duplicate-of T-3   # close a task as a duplicate of an open one (task.manage).
                       #   An agent may close a task it or another agent created; only you close a
                       #   task you created: an agent is refused and told to propose it to you
-aw down               # stop the team and the watcher
+aw down               # stop the team and the watcher, and close the TUI's terminal if nothing runs in it
 aw restart [agent...] # stop and start the team or named agents; the watcher (and a TUI in its session) keeps running
 ```
 
