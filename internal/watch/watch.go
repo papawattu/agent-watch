@@ -290,6 +290,7 @@ type Report struct {
 type agentState struct {
 	Crashes   []time.Time `json:"crashes,omitempty"`
 	Reported  []string    `json:"reported_writes,omitempty"` // writes violations already mailed (D18)
+	Looked    []string    `json:"looked_writes,omitempty"`   // writes violations at the last look, mailed or not (D240)
 	RestartAt time.Time   `json:"restart_at,omitempty"`
 	SyncSkip  string      `json:"sync_skip,omitempty"` // the last qa sync skip reason reported (D90)
 	Failed    bool        `json:"failed,omitempty"`
@@ -810,7 +811,9 @@ func sortedKeysF(m map[string]float64) []string {
 }
 
 // checkWrites mails each new writes violation once; files that are no longer changed are
-// forgotten, so they are reported again if they come back (D18).
+// forgotten, so they are reported again if they come back (D18). An agent's files count once two
+// looks in a row find the same ones: while a git checkout runs, those it has written look changed,
+// and there are more of them at each look (D240).
 func (w *Watcher) checkWrites(st *state, r *Report) error {
 	if w.Violations == nil {
 		return nil
@@ -831,7 +834,7 @@ func (w *Watcher) checkWrites(st *state, r *Report) error {
 		add(a)
 	}
 	for a, as := range st.Agents {
-		if len(as.Reported) > 0 {
+		if len(as.Reported) > 0 || len(as.Looked) > 0 {
 			add(a)
 		}
 	}
@@ -841,6 +844,11 @@ func (w *Watcher) checkWrites(st *state, r *Report) error {
 		if as == nil {
 			as = &agentState{}
 			st.Agents[a] = as
+		}
+		same := slices.Equal(as.Looked, v[a])
+		as.Looked = slices.Clone(v[a])
+		if !same {
+			continue
 		}
 		was := map[string]bool{}
 		for _, f := range as.Reported {
