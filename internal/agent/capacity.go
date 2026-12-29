@@ -133,6 +133,16 @@ func (m *Manager) Input(name, screen string) (text string, seen bool) {
 	return a.Input(screen)
 }
 
+// ShowsInput is whether aw knows the input line of what an agent runs on (D256).
+func (m *Manager) ShowsInput(name string) bool {
+	e, ok := m.record(name)
+	if !ok {
+		return false
+	}
+	a, err := runtime.For(e.Runtime)
+	return err == nil && a.ShowsInput()
+}
+
 // piURLs is each pi provider's baseUrl, from the models.json pi reads. No file: none.
 func (m *Manager) piURLs() (map[string]string, error) {
 	out := map[string]string{}

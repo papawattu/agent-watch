@@ -29,6 +29,7 @@ func TestClaudeCodeInput(t *testing.T) {
 		"empty":             {"❯ an earlier prompt\n● done\n" + rule + "\x1b[38;5;248m" + arrow + "\x1b[39m\n" + foot, "", true},
 		"suggestion":        {rule + "\x1b[39m" + arrow + "\x1b[2mcheck if T-44 has been approved\x1b[0m\n" + foot, "", true},
 		"suggestion cursor": {rule + "\x1b[39m" + arrow + "\x1b[7mc\x1b[0m\x1b[2mheck if T-44\x1b[0m\n" + foot, "", true},
+		"queued hint":       {rule + "\x1b[38;5;248m" + arrow + "\x1b[2m\x1b[39mPress up to edit queued messages\x1b[0m\n" + foot, "", true},
 		"cursor":            {rule + arrow + "\x1b[7m \x1b[0m\n" + foot, "", true},
 		"text":              {rule + "\x1b[39m" + arrow + "please look\n" + foot, "please look", true},
 		"one letter":        {rule + "\x1b[39m" + arrow + "p\x1b[7m \x1b[0m\n" + foot, "p", true},

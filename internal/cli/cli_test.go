@@ -25,6 +25,7 @@ type env struct {
 	root  string
 	vars  map[string]string
 	tmux  *tmuxtest.Fake
+	pane  Tmux // stands in for tmux, if set (T-54)
 	execd [][]string
 	tuis  []tea.Model // models passed to Deps.RunTUI
 	clk   time.Time   // shared across invocations, +1s per Now() call
@@ -71,8 +72,13 @@ func (e *env) deps(as string, out, errb *bytes.Buffer, stdin string) Deps {
 		Stdout: out, Stderr: errb, Stdin: strings.NewReader(stdin),
 		Getenv: func(k string) string { return vars[k] },
 		Getwd:  func() (string, error) { return e.root, nil },
-		Tmux:   func(string) Tmux { return e.tmux },
-		Exec:   func(argv []string) error { e.execd = append(e.execd, argv); return nil },
+		Tmux: func(string) Tmux {
+			if e.pane != nil {
+				return e.pane
+			}
+			return e.tmux
+		},
+		Exec: func(argv []string) error { e.execd = append(e.execd, argv); return nil },
 		Now: func() time.Time {
 			e.clkMu.Lock()
 			defer e.clkMu.Unlock()

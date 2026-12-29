@@ -50,6 +50,8 @@ type Adapter interface {
 	// Input finds the input line on a screen captured with its colours, and what stands in it (D251).
 	// seen: there is one; without, the screen shows something else, such as a dialog.
 	Input(screen string) (text string, seen bool)
+	// ShowsInput is whether Input knows this CLI's input line at all.
+	ShowsInput() bool
 }
 
 // ToolNames are the harness-neutral tool names, in canonical order (D32).

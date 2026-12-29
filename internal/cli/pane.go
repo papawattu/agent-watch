@@ -3,11 +3,13 @@ package cli
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 
 	"agent-watch/internal/agent"
 	"agent-watch/internal/tmux"
+	"agent-watch/internal/watch"
 )
 
 // runningSession returns the tmux session of a configured, running agent.
@@ -39,6 +41,24 @@ func hasPane(p *project, name string) error {
 	return nil
 }
 
+// prompt types a line that a person sends into an agent's session, and fails if it stays unsent in the
+// input (D256).
+func (p *project) prompt(d Deps, name, text string) error {
+	if _, err := runningSession(p, name); err != nil {
+		return err
+	}
+	l, err := watch.TypeLine(p.Manager, p.Tmux, name, text)
+	if err != nil {
+		return err
+	}
+	p.logPrompt(d, name, text) // now: the turn it brings must come after it
+	sleep := d.Sleep
+	if sleep == nil {
+		sleep = time.Sleep
+	}
+	return l.Confirm(sleep)
+}
+
 func promptCmd(d Deps) *cobra.Command {
 	c := &cobra.Command{
 		Use:   "prompt <agent> <text...>",
@@ -49,16 +69,7 @@ func promptCmd(d Deps) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			session, err := runningSession(p, args[0])
-			if err != nil {
-				return err
-			}
-			text := strings.Join(args[1:], " ")
-			if err := p.Tmux.SendText(session, text); err != nil {
-				return err
-			}
-			p.logPrompt(d, args[0], text)
-			return nil
+			return p.prompt(d, args[0], strings.Join(args[1:], " "))
 		},
 	}
 	c.Flags().SetInterspersed(false) // everything after <agent> is text, even "-la" or "--help"

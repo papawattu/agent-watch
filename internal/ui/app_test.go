@@ -654,6 +654,23 @@ func TestPrompt(t *testing.T) {
 	h.has("agent builder-1 is not running")
 }
 
+// The line is looked at until the agent took it: the UI says so, and goes on meanwhile (D256).
+func TestPromptWaits(t *testing.T) {
+	h := newH(t, 100, 20)
+	h.keys("p")
+	h.keys("make test")
+	_, cmd := h.a.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	if n := h.f.count("prompt "); n != 0 || cmd == nil {
+		t.Fatalf("%d prompts sent on the UI's own goroutine, cmd %v", n, cmd != nil)
+	}
+	h.has("sending to builder-1…")
+	h.keys("?")
+	h.keys("?")
+	h.a.Update(actionMsg{done: "sent to builder-1", err: errors.New("not sent to builder-1: it stays")})
+	h.has("not sent to builder-1: it stays")
+	h.lacks("sending to builder-1…")
+}
+
 // V12 + D23
 func TestKillAndRestartAskFirst(t *testing.T) {
 	h := newH(t, 100, 20)

@@ -2,11 +2,9 @@ package watch
 
 import (
 	"fmt"
-	"strings"
 	"time"
 
 	"agent-watch/internal/mail"
-	"agent-watch/internal/tmux"
 	"agent-watch/internal/usage"
 )
 
@@ -21,17 +19,12 @@ const (
 
 // typeLine types a line into an agent's pane, and keeps it for confirmLine.
 func (w *Watcher) typeLine(name string, as *agentState, line string, now time.Time) error {
-	// Read here, not at the start of the pass: a turn that ends in between brings a report that isn't
-	// this line's. Nor is the end of the turn that a busy agent is in.
-	status, stamp := w.Manager.HookStatusStamp(name)
-	if status != "idle" {
-		stamp = ""
-	}
-	if err := w.Tmux.SendText(tmux.SessionName(name), line); err != nil {
+	l, err := TypeLine(w.Manager, w.Tmux, name, line)
+	if err != nil {
 		return err
 	}
 	as.taken()
-	as.Typed, as.TypedStamp, as.TypedAt = line, stamp, now
+	as.Typed, as.TypedStamp, as.TypedAt = l.text, l.stamp, now
 	return nil
 }
 
@@ -43,12 +36,7 @@ func (as *agentState) taken() {
 // input is what stands in the agent's input line, without its white space; seen is false when the
 // screen shows none.
 func (w *Watcher) input(name string) (text string, seen bool, err error) {
-	screen, err := w.Tmux.Capture(tmux.SessionName(name), 0, true)
-	if err != nil {
-		return "", false, err
-	}
-	text, seen = w.Manager.Input(name, screen)
-	return squash(text), seen, nil
+	return inputOf(w.Manager, w.Tmux, name)
 }
 
 // confirmLine makes sure the line typed last was taken. A submitted line always brings a new hook
@@ -60,42 +48,42 @@ func (w *Watcher) confirmLine(name string, as *agentState, now time.Time, r *Rep
 	if as.Typed == "" {
 		return false, nil
 	}
-	status, stamp := w.Manager.HookStatusStamp(name)
-	if as.TypedStamp != "" && (status != "idle" || stamp != as.TypedStamp) {
+	l := Line{w.Manager, w.Tmux, name, as.Typed, as.TypedStamp}
+	status, reported := l.reported()
+	if reported {
 		as.taken()
 		return false, nil
 	}
 	if status != "idle" { // still in the turn it was typed in
 		return false, nil
 	}
-	text, seen, err := w.input(name)
+	in, err := l.look()
 	if err != nil {
 		return false, err
 	}
-	due, line := now.Sub(as.TypedAt) >= lineWait, squash(as.Typed)
-	if !seen || !strings.Contains(text, line) {
+	due := now.Sub(as.TypedAt) >= lineWait
+	if !in.there {
 		if due {
 			as.taken()
 			return false, nil
 		}
 		// It may not be drawn yet, and a line typed after it would stand behind it. With no input line
 		// to look at, nothing is known, and nothing held.
-		return seen, nil
+		return in.seen, nil
 	}
-	alone := text == line
-	if !due || as.TypedTold || !alone && w.attached[name] { // attached: they are at it
+	if !due || as.TypedTold || !in.alone && w.attached[name] { // attached: they are at it
 		return true, nil
 	}
 	if as.TypedTries >= lineEnters {
-		if err := w.tellUnsent(name, as.Typed, alone); err != nil {
+		if err := w.tellUnsent(name, as.Typed, in.alone); err != nil {
 			return true, err
 		}
 		as.TypedTold = true
 		r.Unsent[name] = as.Typed
 		return true, nil
 	}
-	if alone {
-		if err := w.Tmux.SendText(tmux.SessionName(name), ""); err != nil { // Enter alone
+	if in.alone {
+		if err := l.enter(); err != nil {
 			return true, err
 		}
 		w.logWake(r, name, usage.Enter, fmt.Sprint(as.TypedTries+1), "")
@@ -119,9 +107,4 @@ func (w *Watcher) tellUnsent(name, line string, alone bool) error {
 			"Look with: aw peek %s. To send or clear it: aw attach %s. To start it afresh: aw restart %s. This is said once.\n",
 			name, line, why, name, name, name, name)})
 	return err
-}
-
-// squash drops all white space, so a line that the pane wrapped still matches.
-func squash(s string) string {
-	return strings.Join(strings.Fields(s), "")
 }
