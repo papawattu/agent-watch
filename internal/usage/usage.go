@@ -44,6 +44,12 @@ type Turn struct {
 	ToolErrors int       `json:"tool_errors"`
 	Wake       string    `json:"wake,omitempty"` // set by Attribute (D76)
 	Task       string    `json:"task,omitempty"`
+
+	// The prompt cache (D245): how long what the turn left in it lives (0 = unknown), and why the
+	// turn wrote again what the one before it had there ("" = it didn't), with how many tokens.
+	CacheLife time.Duration `json:"cache_life,omitempty"`
+	Rebuild   string        `json:"rebuild,omitempty"`
+	Rewritten int64         `json:"rewritten,omitempty"`
 }
 
 // Tokens is every token the turn moved: in, out, cache write and cache read (D70).
@@ -168,6 +174,7 @@ type file struct {
 	turns  []Turn         // with the cost the harness reported, before Prices
 	byMsg  map[string]int // claude message id -> turn
 	byTool map[string]int // tool call id -> turn
+	state  cacheState
 
 	dirty bool      // some turns changed since the last merge, the first of them at from
 	from  time.Time // see dirty
@@ -280,6 +287,8 @@ func (r *Reader) read(s Source, path string) error {
 
 type claudeLine struct {
 	Type      string    `json:"type"`
+	Subtype   string    `json:"subtype"`
+	Sidechain bool      `json:"isSidechain"` // a sub-agent's, with a context and a cache of its own
 	Timestamp time.Time `json:"timestamp"`
 	Message   *struct {
 		ID      string          `json:"id"`
@@ -290,6 +299,10 @@ type claudeLine struct {
 			Out        int64 `json:"output_tokens"`
 			CacheWrite int64 `json:"cache_creation_input_tokens"`
 			CacheRead  int64 `json:"cache_read_input_tokens"`
+			Creation   struct {
+				Hour        int64 `json:"ephemeral_1h_input_tokens"`
+				FiveMinutes int64 `json:"ephemeral_5m_input_tokens"`
+			} `json:"cache_creation"`
 		} `json:"usage"`
 	} `json:"message"`
 }
@@ -318,6 +331,9 @@ func (r *Reader) claudeLine(f *file, s Source, line []byte) bool {
 	if err := json.Unmarshal(line, &l); err != nil {
 		return false
 	}
+	if l.Type == "system" && l.Subtype == "compact_boundary" && !l.Sidechain {
+		f.state.Compacted = true
+	}
 	if l.Message == nil {
 		return true
 	}
@@ -334,6 +350,16 @@ func (r *Reader) claudeLine(f *file, s Source, line []byte) bool {
 			f.turns = append(f.turns, t)
 			i = len(f.turns) - 1
 			f.byMsg[l.Message.ID] = i
+			if !l.Sidechain {
+				var life time.Duration
+				switch { // with some of each, the longer: until then a loss may have another cause
+				case u.Creation.Hour > 0:
+					life = time.Hour
+				case u.Creation.FiveMinutes > 0:
+					life = 5 * time.Minute
+				}
+				f.cache(life)
+			}
 		}
 		for _, b := range blocks(l.Message.Content) {
 			if b.Type == "tool_use" {
@@ -377,6 +403,7 @@ type piLine struct {
 			Out        int64 `json:"output"`
 			CacheRead  int64 `json:"cacheRead"`
 			CacheWrite int64 `json:"cacheWrite"`
+			Hour       int64 `json:"cacheWrite1h"` // of CacheWrite; the rest's lifetime isn't said
 			Cost       *struct {
 				Total float64 `json:"total"`
 			} `json:"cost"`
@@ -388,6 +415,9 @@ func (r *Reader) piLine(f *file, s Source, line []byte) bool {
 	var l piLine
 	if err := json.Unmarshal(line, &l); err != nil {
 		return false
+	}
+	if l.Type == "compaction" {
+		f.state.Compacted = true
 	}
 	if l.Type != "message" || l.Message == nil {
 		return true
@@ -406,6 +436,11 @@ func (r *Reader) piLine(f *file, s Source, line []byte) bool {
 		}
 		f.turns = append(f.turns, t)
 		i := len(f.turns) - 1
+		var life time.Duration
+		if u.Hour > 0 {
+			life = time.Hour
+		}
+		f.cache(life)
 		for _, b := range blocks(m.Content) {
 			if b.Type == "toolCall" {
 				f.turns[i].Tools = append(f.turns[i].Tools, b.Name)

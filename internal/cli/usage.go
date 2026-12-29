@@ -2,7 +2,10 @@ package cli
 
 import (
 	"fmt"
+	"io"
+	"maps"
 	"path/filepath"
+	"slices"
 	"strings"
 	"text/tabwriter"
 
@@ -114,10 +117,30 @@ func (p *project) readTurns(claudeHome string, agents []string, r *usage.Reader,
 	return r.Attributed(srcs, wakes, taskWindows(tasks))
 }
 
-// usageRow is a usage.Row with its total, for --json.
+// usageRow is a usage.Row with its total and its prompt cache, for --json.
 type usageRow struct {
 	usage.Row
 	Tokens int64 `json:"tokens"`
+	usage.CacheRow
+}
+
+// cacheTable is aw usage's second table (D245): each agent's cold starts, what they wrote again,
+// and the times the cache was written again for another reason.
+func cacheTable(w io.Writer, rows []usageRow) error {
+	tw := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
+	fmt.Fprintln(tw, "AGENT\tCACHE\tCOLD\tREWRITTEN\tOTHER REBUILDS")
+	for _, x := range rows {
+		cold, again := "-", "-"
+		if x.ColdStarts != nil {
+			cold, again = fmt.Sprint(*x.ColdStarts), usage.Human(x.ColdTokens)
+		}
+		var other []string
+		for _, c := range slices.Sorted(maps.Keys(x.Rebuilds)) {
+			other = append(other, fmt.Sprintf("%d %s", x.Rebuilds[c], c))
+		}
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", dash(x.Key), dash(strings.Join(x.Lifetimes, ",")), cold, again, dash(strings.Join(other, ", ")))
+	}
+	return tw.Flush()
 }
 
 func usageCmd(d Deps) *cobra.Command {
@@ -145,8 +168,9 @@ func usageCmd(d Deps) *cobra.Command {
 				return err
 			}
 			var rows []usageRow
+			cache := usage.SumCache(turns, from, group)
 			for _, row := range usage.Sum(turns, from, group) {
-				rows = append(rows, usageRow{row, row.Tokens()})
+				rows = append(rows, usageRow{row, row.Tokens(), cache[row.Key]})
 			}
 			w := cmd.OutOrStdout()
 			if asJSON {
@@ -167,6 +191,12 @@ func usageCmd(d Deps) *cobra.Command {
 			}
 			if err := tw.Flush(); err != nil {
 				return err
+			}
+			if by == "agent" && len(rows) > 0 {
+				fmt.Fprintln(w)
+				if err := cacheTable(w, rows); err != nil {
+					return err
+				}
 			}
 			// D204: the wakes the watcher saved (mail not woken for, batches), from the wake log.
 			if wakes, err := usage.ReadWakes(p.wakeLog()); err == nil {

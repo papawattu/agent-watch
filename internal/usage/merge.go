@@ -31,7 +31,8 @@ func (f *file) touch(i int) {
 // Attributed is Read followed by Attribute, for a caller that asks again and again (T-44). Only the
 // turns from the first one that can have changed on are sorted, priced and attributed again, and with
 // nothing new the result is the last one. So callers mustn't change it, and it is good only until the
-// second call after the one that returned it (see Forget). The turns are in time order. wakes are in time order too, as ReadWakes has them, and like windows are kept.
+// second call after the one that returned it (see Forget). The turns are in time order. wakes are in
+// time order too, as ReadWakes has them, and like windows are kept.
 func (r *Reader) Attributed(srcs []Source, wakes []Wake, windows []Window) ([]Turn, error) {
 	files, err := r.readAll(srcs)
 	if err != nil {

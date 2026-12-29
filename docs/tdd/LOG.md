@@ -4527,3 +4527,23 @@ The gap: when a remote task's Loop fails, D118 blocks the task. When the human u
 - **Tests:** TestBlockedDialog (goldens at 80 and 160 columns), TestBlockedDialogSays, TestBlockedDialogLongReason (60 to 160 columns, 16 to 40 lines), TestBlockedDialogLowWait, TestBlockedDialogOptions, TestBlockedDialogOnPage, TestTUIFromBlocked, TestTUIFromBlockedChanged, TestTUIAnswerFails, TestTUIFromBlockedBugs, TestTUIBlockReason, TestTUIAfterUnblock, TestAfterUnblock, TestAfterUnblockRounds, TestAfterUnblockReview, TestUnblocksTo, TestBlockedBy, TestIf.
 - **Mutants caught:** 25, in the checks for a changed task, where unblock goes, the rounds, which mail is the reason, the room and the scrolling, and the page's keys. Nine only after tests were added or the mutant was made to compile.
 - **Seen live** in a scratch project at 80 and 160 columns: a reason of several paragraphs, an answer from the task's page, and a second TUI whose dialog was older than that answer, which changed nothing.
+
+## Cycle 147: aw usage shows cold starts (D245, T-39)
+
+- **Why.** A provider drops a cached prompt after a time without use, and the next turn writes it again at a higher price. The human asked for a cache warmer; this is the measure for before and after it.
+- **D245.**
+  - **The lifetime comes from the transcript,** per turn: Claude Code says how much it wrote for 1 hour and for 5 minutes, pi only how much for 1 hour. Nothing said is `unknown`, never a default. A turn with some of each counts as the longer. A turn that wrote nothing keeps the lifetime of the one before it, if the model is the same.
+  - **A rebuild** is a turn that found less than half of what the turn before it had in the cache, and for which less than half of its own prompt came from the cache. The start of the prompt is often still there, as other sessions share it (about 11k tokens here).
+  - **A cold start** is a rebuild that came later than the lifetime after the turn before it, and wrote at least half of the earlier context again. Any other rebuild has the cause `compaction` (the transcript records it), `model` (switched), or `unknown`: too early, a lifetime that isn't known, or a much smaller context with no compaction recorded. Compaction and a switched model come first, also after the lifetime: the context would have been written again anyway.
+  - **Written again** are the tokens that were cached and had to be written once more, not what was new in that turn.
+  - **Turns that don't count:** Claude Code's `<synthetic>` messages, which no model wrote and which are most of the messages in some transcripts, and sub-agents' turns in the same file. The first turn of a session has nothing to compare with.
+  - **Shown** in a second table of `aw usage`, by agent, as the first one is nearly 80 columns wide already. `--json` has `cache_lifetimes`, `cold_starts` (null when no lifetime is known), `cold_tokens` and `rebuilds` with every `--by`. A cold start counts in the period of its own turn.
+  - `usage-offsets.json` has a new version, so the TUI reads the transcripts once in full after the update.
+- **Limits.** The time is that of the first line of each reply, not of the request, so a cold start within a minute or so of the lifetime can come out as `unknown`. The TUI doesn't show any of this.
+- **Tests:** TestColdStarts (24 transcripts), TestColdStartsPerSession, TestPiCacheLife, TestColdStartsAfterRestore (stopped after every line), TestSumCache, TestUsageColdStarts.
+- **Mutants caught:** 22, three of them only after tests were added.
+
+## Cycle 148: TestHealthCommand on a full disk (D246, T-42)
+
+- **Why.** The test ran `aw health` with the default `disk_min` (5GB) against the real disk, so `make test` was red on any branch while the temp dir had less than that free.
+- **D246.** Only the test was wrong. It sets `disk_min = "1B"`, so the free space is still read and shown, but doesn't decide the result. The levels themselves are tested in TestChecks with a free space of its own, and the default in internal/config. No other test runs the health checks on the real disk.

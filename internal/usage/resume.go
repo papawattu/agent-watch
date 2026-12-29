@@ -8,7 +8,7 @@ import (
 )
 
 // savedVersion changes when the saved form, or what a turn is made of, does.
-const savedVersion = 1
+const savedVersion = 2
 
 // saved is a Reader's state on disk (D217). An offset is only of use with the turns before it, so
 // both are kept.
@@ -22,6 +22,7 @@ type savedFile struct {
 	Turns  []Turn         `json:"turns,omitempty"`
 	Msgs   map[string]int `json:"msgs,omitempty"`
 	Tools  map[string]int `json:"tools,omitempty"`
+	Cache  cacheState     `json:"cache"`
 }
 
 // openTurns is how many of a transcript's last turns can still get lines after a restart: the
@@ -38,7 +39,7 @@ func (r *Reader) Save(path string, min int64) error {
 	s := saved{Version: savedVersion, Files: map[string]*savedFile{}}
 	for p, f := range r.files {
 		from := len(f.turns) - openTurns
-		s.Files[p] = &savedFile{Offset: f.offset, Turns: f.turns, Msgs: idsFrom(f.byMsg, from), Tools: idsFrom(f.byTool, from)}
+		s.Files[p] = &savedFile{Offset: f.offset, Turns: f.turns, Msgs: idsFrom(f.byMsg, from), Tools: idsFrom(f.byTool, from), Cache: f.state}
 	}
 	b, err := json.Marshal(s)
 	if err != nil {
@@ -74,10 +75,11 @@ func (r *Reader) Restore(path string) {
 	}
 	r.files = map[string]*file{}
 	for p, f := range s.Files {
-		if f == nil || f.Offset < 0 || !within(f.Msgs, len(f.Turns)) || !within(f.Tools, len(f.Turns)) {
+		if f == nil || f.Offset < 0 || !within(f.Msgs, len(f.Turns)) || !within(f.Tools, len(f.Turns)) ||
+			f.Cache.Last < 0 || f.Cache.Last > len(f.Turns) {
 			continue
 		}
-		r.files[p] = &file{offset: f.Offset, turns: f.Turns, byMsg: orEmpty(f.Msgs), byTool: orEmpty(f.Tools)}
+		r.files[p] = &file{offset: f.Offset, turns: f.Turns, byMsg: orEmpty(f.Msgs), byTool: orEmpty(f.Tools), state: f.Cache}
 	}
 }
 
