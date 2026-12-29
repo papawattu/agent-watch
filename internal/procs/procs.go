@@ -12,7 +12,7 @@ import (
 )
 
 // EnvKeys are the only environment variables List keeps.
-var EnvKeys = []string{"AW_HOME", "AW_AGENT", "TMUX"}
+var EnvKeys = []string{"AW_HOME", "AW_AGENT", "AW_TERMINAL", "TMUX"}
 
 // Proc is one process.
 type Proc struct {
