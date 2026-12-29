@@ -1,27 +1,24 @@
 package e2e
 
 import (
-	"fmt"
 	"strings"
 	"testing"
+	"time"
 )
 
-// blockedProject has T-1 to T-n of architect, each blocked by it with a mail, and a TUI on :tasks.
-func blockedProject(t *testing.T, n int, reason string) (*project, *tuiServer) {
+// blockedProject has T-1 of architect, blocked by it with a mail, and a TUI on :tasks.
+func blockedProject(t *testing.T, reason string) (*project, *tuiServer) {
 	t.Helper()
 	p := newProject(t, "orchestrator", "architect")
-	for i := 1; i <= n; i++ {
-		id := fmt.Sprintf("T-%d", i)
-		p.must("task", "new", "-s", fmt.Sprintf("Login %d", i))
-		p.must("task", "assign", id, "architect")
-		p.mustAs("architect", "mail", "send", "-s", "No key", "--kind", "blocked", "--task", id, "-m", reason)
-	}
+	p.must("task", "new", "-s", "Login 1")
+	p.must("task", "assign", "T-1", "architect")
+	p.mustAs("architect", "mail", "send", "-s", "No key", "--kind", "blocked", "--task", "T-1", "-m", reason)
 	s := p.startTUI()
 	s.shows("Agents(all)[2]")
 	s.send(":")
 	s.typeText("tasks")
 	s.send("Enter")
-	s.shows(fmt.Sprintf("Tasks(all)[%d]", n))
+	s.shows("Tasks(all)[1]")
 	return p, s
 }
 
@@ -30,21 +27,24 @@ func (s *tuiServer) gone(text string) {
 	s.waitFor("a screen without "+text, func(scr string) bool { return !strings.Contains(scr, text) })
 }
 
-// openBlocked opens the dialog on the row under the cursor once the list has caught up: the dialog shows
-// the task as the list last read it, so until then it lacks want.
+// openBlocked opens the dialog on the row under the cursor once the list has caught up: b goes by the task
+// as the list last read it. Until then the dialog lacks want, or b asks for a reason to block the task. It
+// presses a key only after the last one has shown, or the next one goes to another view or into the prompt.
 func (s *tuiServer) openBlocked(want string) {
 	s.t.Helper()
-	s.waitFor("a dialog with "+want, func(scr string) bool {
-		if strings.Contains(scr, "> 1 Unblock") {
-			if strings.Contains(scr, want) {
-				return true
-			}
-			s.send("Escape")
-			return false
-		}
+	const dialog, prompt = "> 1 Unblock", "because>"
+	open := func(scr string) bool { return strings.Contains(scr, dialog) || strings.Contains(scr, prompt) }
+	var scr string
+	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(100 * time.Millisecond) {
 		s.send("b")
-		return false
-	})
+		s.waitFor("what b opens", func(now string) bool { scr = now; return open(now) })
+		if strings.Contains(scr, dialog) && strings.Contains(scr, want) {
+			return
+		}
+		s.send("Escape")
+		s.waitFor("the list again", func(now string) bool { return !open(now) })
+	}
+	s.t.Fatalf("no dialog with %q; the last thing b opened:\n%s", want, scr)
 }
 
 func (p *project) taskHas(id string, want ...string) {
@@ -60,7 +60,7 @@ func (p *project) taskHas(id string, want ...string) {
 // T-38 (D244): b on a blocked task shows the whole reason, esc changes nothing, and b then enter unblocks.
 func TestE2EBlockedUnblock(t *testing.T) {
 	e2e(t)
-	p, s := blockedProject(t, 1, "I need the \x1b[31mAPI\x1b[2J key.\n\nWho has it?")
+	p, s := blockedProject(t, "I need the \x1b[31mAPI\x1b[2J key.\n\nWho has it?")
 	before := p.must("task", "show", "T-1")
 	s.send("b")
 	s.shows("Blocked by architect")
@@ -98,7 +98,7 @@ func TestE2EBlockedUnblock(t *testing.T) {
 // T-38 (D244): the options that keep the task blocked, and closing it.
 func TestE2EBlockedOtherOptions(t *testing.T) {
 	e2e(t)
-	p, s := blockedProject(t, 1, "I need the API key.")
+	p, s := blockedProject(t, "I need the API key.")
 	s.send("b")
 	s.shows("> 1 Unblock")
 	s.send("3")
@@ -151,7 +151,7 @@ func TestE2EBlockedOtherOptions(t *testing.T) {
 // T-38 (D244): an answer given on the task's own page is added and mailed, and the unblock comes last.
 func TestE2EBlockedAnswerOnPage(t *testing.T) {
 	e2e(t)
-	p, s := blockedProject(t, 1, "I need the API key.")
+	p, s := blockedProject(t, "I need the API key.")
 	s.send("Enter")
 	s.shows("<b>")
 	s.shows("State: blocked")
@@ -181,7 +181,7 @@ func TestE2EBlockedAnswerOnPage(t *testing.T) {
 // T-38 (D244): what is chosen in a dialog older than the task's last change does nothing.
 func TestE2EBlockedChangedMeanwhile(t *testing.T) {
 	e2e(t)
-	p, s := blockedProject(t, 1, "I need the API key.")
+	p, s := blockedProject(t, "I need the API key.")
 	s.send("b")
 	s.shows("> 1 Unblock")
 	p.must("task", "unblock", "T-1")
