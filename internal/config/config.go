@@ -3,6 +3,7 @@ package config
 
 import (
 	"bytes"
+	"cmp"
 	"fmt"
 	"os"
 	"slices"
@@ -103,8 +104,10 @@ type UI struct {
 	Activity       string `toml:"activity"` // where: auto (default), column, panel or off (D224)
 	ActivityWindow string `toml:"activity_window"`
 	ActivityScale  string `toml:"activity_scale"`
-	// The timeline under :agents (D226): auto (default) or off, and the time it shows, 12h, 24h (default),
-	// 48h or 7d.
+	// The list of open tasks under :agents (D237): auto (default) or off.
+	TaskList string `toml:"task_list"`
+	// Of the timeline that was there before (D226): timeline is task_list's old name, and
+	// timeline_window does nothing. A view named timeline is :agents now.
 	Timeline       string `toml:"timeline"`
 	TimelineWindow string `toml:"timeline_window"`
 }
@@ -462,17 +465,15 @@ func Parse(data []byte, personas map[string]*persona.Persona) (*Config, error) {
 	if s := f.UI.ActivityScale; s != "peak" && s != "burn" {
 		return nil, fmt.Errorf("ui: activity_scale: %q is not peak or burn", s)
 	}
-	if f.UI.Timeline == "" {
-		f.UI.Timeline = "auto"
+	if s := f.UI.Timeline; s != "" && s != "auto" && s != "off" {
+		return nil, fmt.Errorf("ui: timeline: %q is not auto or off (it is now task_list)", s)
 	}
-	if f.UI.TimelineWindow == "" {
-		f.UI.TimelineWindow = "24h"
+	f.UI.TaskList = cmp.Or(f.UI.TaskList, f.UI.Timeline, "auto")
+	if s := f.UI.TaskList; s != "auto" && s != "off" {
+		return nil, fmt.Errorf("ui: task_list: %q is not auto or off", s)
 	}
-	if s := f.UI.Timeline; s != "auto" && s != "off" {
-		return nil, fmt.Errorf("ui: timeline: %q is not auto or off", s)
-	}
-	if w := f.UI.TimelineWindow; !slices.Contains([]string{"12h", "24h", "48h", "7d"}, w) {
-		return nil, fmt.Errorf("ui: timeline_window: %q is not 12h, 24h, 48h or 7d", w)
+	if v := f.UI.DefaultView; v == "timeline" || v == "tl" { // a view until D237; the tasks are on :agents
+		f.UI.DefaultView = ""
 	}
 	if f.UI.RefreshMS < 100 {
 		return nil, fmt.Errorf("ui: refresh_ms must be at least 100, got %d", f.UI.RefreshMS)

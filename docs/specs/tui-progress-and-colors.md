@@ -3,7 +3,8 @@
 **Status:** built and merged into main (9c9bade, 2026-12-28) in T-4 to T-13, T-17 and T-18. The human ruled
 Q1–Q10 on 2026-12-28 (see Decisions). The under-1s targets for the first view and the project switch (§0,
 build order) are not confirmed: they are still targets. The status stripe (§1 C) is not built, and whether
-it is still wanted is open for the human. The `light` theme (Q8) and `[ui] theme` (Q9) are not built either.
+it is still wanted is open for the human. The timelines (§2, T-12 and T-13) were built, and replaced by a
+plain task list on 2026-12-28 (T-30, D237). The `light` theme (Q8) and `[ui] theme` (Q9) are not built either.
 Author: pi (review request from the human).
 Builds on [token observability](token-observability.md) (turns, rates), the task history events, the plan
 scanner's slice/task links and the watcher's hook statuses. Everything here renders from data the TUI
@@ -16,14 +17,8 @@ affordable.
 - **Q2:** cap at 240 cells; keep the 24h window with adaptive buckets (1m for windows ≤ 4h, 6m for 24h).
 - **Q3:** the panel claims its columns first and the table re-renders narrower through the existing
   `optional` drop machinery. Never an overlay. Below 120 columns `auto` falls back to the sparkline column.
-- **Q4:** task lanes on the strip; agent grouping is the `g` toggle in `:timeline`.
-- **Q5:** the strip is keyboard-only (`[`/`]` pan, `+`/`-` zoom, `enter` opens the task on the
-  aligned row); `:timeline` is a first-class view with a cursor.
-  - *Note, 2026-12-28 — as built (T-12), agreed by the orchestrator, for the human to overrule:* `enter`
-    on `:agents` still opens the agent's pane. `J`/`K` select a lane of the strip, and then `enter` opens
-    that lane. No lane is tied to the table's row.
-- **Q6:** KISS — the plan lane is the plan with the most linked tasks; `:plans` for the rest.
-- **Q7:** closed tasks stay for the full window, dimmed; the lane-count cap handles overflow.
+- **Q4 to Q7** (the timelines) are overruled: the human found the timeline too complex and chose the plain
+  list of §2 on 2026-12-28 (T-30, D237).
 - **Q8:** build the `extends:` mechanism now; ship `dark` + `high-contrast`; light when someone asks.
 - **Q9:** `skin.yaml` only — one place for colour; no brand colour in `[ui]`.
 - **Q10:** ramp unit tests + one forced-truecolor golden for `:agents`.
@@ -189,101 +184,60 @@ activity_scale  = "peak"   # peak (100% = the team's highest rate) | burn (100% 
 - Q3: Panel mode competes with the table for width; should the table re-render narrower (it already
   drops optional columns) or should the panel overlay? **→ re-render narrower, never overlay.**
 
-## 2. Task and plan timelines
+## 2. The task list under :agents
+
+*This section replaces "Task and plan timelines" (T-12, T-13; LOG Cycles 127 and 128, D226 and D227), which
+is in the git history. The human chose this design on 2026-12-28 (T-30, D237).*
 
 ### Problem
 
-Progress is legible per item but not as a whole: `:tasks` is a list, `:plans` is a list, and "where
-is the team in the plan this week" requires opening views and squinting at STATUS columns. The
-human wants a btop-like *temporal* picture on the main page: what happened, what is happening, what
-is next — without leaving `:agents`.
-
-### Data (all already parsed)
-
-- `task.Event{At, By, From, To, Note}` — every state transition with a timestamp. A task's history
-  is a segment timeline for free.
-- `usage.Window` / `taskWindows()` (cli/usage.go) — per-task ownership windows, already computed
-  for attribution; the same windows drive the timeline's "worked on" shading.
-- `plan.Plan.Slices` + `Plan.Linked(tasks, id)` via `Task.Spec == "<plan path>#<slice id>"` —
-  slice → task links already exist (`aw plan task`); `Plan.Progress` already counts done slices.
-- `coxswain.Loop{Created, Active, Phase, Iteration, Tokens}` — remote agents' timelines.
+`:agents` says what each agent does, not where the work is: what is stuck, what waits for the human, what
+comes next. The timeline answered that with marks and shades one had to learn.
 
 ### Design
 
-**A. Timeline strip under the `:agents` table (default on when space allows).**
-A 3–5 line strip between the table and the crumbs line, shown when body height ≥ 14 and width ≥ 90
-(`[ui] timeline = "auto"`, same optional-column philosophy: it is the first thing dropped when the
-terminal shrinks):
+One line per open task under the table: icon, ID, title, a word for its state, who has the next move, and the
+time in this state.
 
 ```
- T-3                                                n░░░░░a░░p░░░░░░░░░░░░░r░░░░░░░█░▏ in-review · reviewer · 3h
- T-2               n░░░░░░░░░░░░░░░░░░░░░░░░░a░░░░░░░░░░░░░░░░░░░p░░░░░░░░░░░░░░░░░░█▏ in-progress · cox-builder-1 · 6h
- T-1  n░░░░░░░░░░░░a░░░░░p░░░░░░░░░░░░░░░░░░░r░░░░░░░░░░░░░░░░░░░■                   ▏ accepted · cox-builder-1 · 6h
- PLAN B1▰▰▰▰▰▰▰▰▰ B2▓▓▓▓▓▓▓▓▓ B3▱▱▱▱▱▱▱▱▱                                            ▏ 1/3 PLAN-BETA
-      10:00              16:00               22:00               04:00            now  24h
+ Tasks
+ ✗ T-31  example of a stuck task            blocked   orchestrator         2h
+ ● T-23  make release: versioned releases   building  cox-builder-1       14m
+ ○ T-25  merged mail waits for the push     waiting   after T-24 approved  9m
+
+ ● 1 active   ✗ 1 stuck   ○ 1 waiting   ◆ 19 in QA
 ```
 
-- **Time axis:** the strip covers a window ending "now" at the right edge (`[ui] timeline_window`,
-  default `24h`; `12h`/`48h`/`7d`). Tick labels every quarter of the width. The right edge is the
-  now marker; the strip pans with `[`/`]` and zooms with `-`/`+` (keys free on the agents view).
-- **Task lanes:** one line per task, capped at the available height: the open tasks first, then the
-  finished ones that were last updated in the window (Q7), each group most recently updated first. How
-  many tasks and Loops don't show is on the axis line, after the window: `24h · +3 more`. Each lane
-  draws its history as coloured segments between event timestamps: new (grey), assigned (blue),
-  in-progress (green/busy), in-review and in-qa (yellow), changes-requested/QA-failed/blocked (red),
-  approved and QA-passed (bright), accepted/closed/rejected (dim: the whole lane is, up to its final
-  mark).
-- **Marks:** the first cell of a segment has its state's mark, so it reads without colours: `n` new, `a`
-  assigned, `p` in progress, `r` in review, `c` changes requested, `q` in QA, `f` QA failed, `b` blocked,
-  `✓` approved or QA passed, `■` accepted or closed, `✗` rejected.
-- **Waiting:** the other cells say whether whoever the task waits on had a turn then: `█` they did, `░`
-  they didn't, `▒` not known (a remote agent, someone who isn't on the team and has no turns, or turns
-  not read yet). `█` and `▒` have the state's colour; `░` in an open task's lane is always
-  `timeline.waiting` (grey by default), not a dimmed owner's colour. A task waits on its owner when
-  assigned, in progress, changes requested or QA failed, and on its reviewer in review. In QA it waits on
-  whoever ended the QA, so while the QA goes on, on nobody. A new, approved, QA-passed or blocked task
-  waits on nobody in particular, so its cells are all `░`.
-- **Task → agent binding:** the lane is labelled with the current owner; when ownership changes
-  mid-window the lane splits into per-owner segments (the history events carry `By`).
-- **Plan lane:** the plan with the most linked tasks (Q6, KISS) gets a final lane: slices as
-  fixed-width cells, `▰` done (linked task accepted/closed), `▓` started (linked task in progress, in
-  review, changes requested, approved, in QA, QA passed, QA failed or blocked), `▱` pending (no linked
-  task, or it is new, assigned or rejected), with `B<id>` on hover-width terminals (≥ 6 cells per slice)
-  and the `done/total` count always. Enter on the plan lane opens `:plans` → the plan's slices (existing view).
-- **Loop lane (remote agents):** when the project has remote agents, each running Loop gets a lane
-  from `Created` to now, in one colour: that of its phase now (`loop.build`, `loop.verify` or
-  `loop.deliver`, else `loopStyle`'s). The snapshot doesn't have the earlier phases or when they were, so
-  the lane isn't segmented. Its first cell is `▸`, the rest `▒`, `iteration n` labelled where it fits.
-  This makes cox-builder-1's remote work visible on the same axis as local tasks.
-- **Interaction:** `J`/`K` select a lane; then `enter` opens it (a task's text view, the plan's slices,
-  the pane of a Loop's agent) and `d` opens a task's diff (existing action). `esc`, or moving in the table,
-  lets go of the lane. With none selected, `enter` opens the agent's pane, as before (see the note under
-  Q5). The strip is drawn from the snapshot, so it updates with every refresh like the table.
+- **Groups.** The icon and the word have the group's colour. The word is always there, so nothing is told by
+  the icon or the colour alone. The mapping is `groupOf` in `internal/ui/tasklist.go`:
 
-**B. `:timeline` full view (the same renderer, full height).**
-The strip's renderer is factored into `internal/ui/timeline.go` with a `(lines, width, from, to)`
-contract; `:timeline` (alias `:tl`) renders it full-body with all tasks (not capped), per-agent
-grouping toggle (`g`: lanes by agent instead of by task), and the week view (`W`). This is where
-the 7d/24h windows live without crowding the main page. The agents-view strip and `:timeline`
-share one code path, one palette, one set of glyphs.
+  | Group | Colour | States and their words |
+  |---|---|---|
+  | ● active | `status.busy` | assigned; in-progress: building; in-review: in review; approved: to merge; qa-passed: to accept |
+  | ✗ stuck | `status.error` | blocked; changes-requested: changes requested; qa-failed: QA failed |
+  | ○ waiting | `status.stopped` | new; and an active one that waits for something: waiting |
+  | ◆ in QA | `status.waiting` | in-qa: only counted |
 
-**C. What it must not do.**
-No new watcher state, no new files, no polling of anything new: the timeline is a pure rendering of
-`snap.Tasks`, `snap.Plans`, `snap.Loops` and (for the waiting-shading) `snap.Turns`. If P1/P2 land,
-it costs one recompute per refresh like any table.
+- **Who** has the next move, as the watcher's `movers` has it: the owner, the reviewer, or the agents with
+  `merge`, `qa`, `accept` or `task.manage`, and the human where no agent of the team has it. A task that
+  waits says for what, cut to fit: `after T-24 approved`, or `human`.
+- **Order.** What is stuck and what is the human's to move first, then active, then waiting; in each the
+  longest in its state first.
+- **Not listed:** tasks in QA, which the totals count, and finished ones (accepted, closed, rejected).
+- **The totals** are always there with the list, and count every open task. `+3 more` after them is how many
+  don't fit.
+- **Room.** The list has the lines the table leaves, but for one spare line that a filter is typed on. With
+  less room it has fewer tasks, and it goes before the table loses a row. On a narrow terminal the title is cut
+  first, then the end of the line (the age, then who), never the word.
+- **No keys.** `enter` and `d` are the table's; `:tasks` opens a task. Plans and their `done/total` are in
+  `:plans`, Loops in `:loops`.
+- It is drawn from the snapshot alone: no backend calls, state or files.
 
-### Questions (ruled 2026-12-28 — see Decisions)
+### Config
 
-- Q4: Task lanes vs agent lanes as the default grouping? **→ task lanes on the strip; agent
-  grouping one `g` away in `:timeline`.**
-- Q5: Focus model for the strip — is it a first-class stack view (tab cycles table → strip →
-  panel), or keyboard-only via `[`/`]`/`+`/`-`/enter-on-row-mapping? **→ keyboard-only on the
-  strip; first-class view in `:timeline`.**
-- Q6: Plan lane when the project has several plans (coxswain has PLAN.md + specs): show the plan
-  with the most open linked tasks, or all plans as stacked cells? **→ KISS: the plan with the most
-  linked tasks; `:plans` for the rest.**
-- Q7: Should closed tasks age off the strip (e.g. done > 2h ago) to keep lanes readable, or stay
-  for the full window? **→ stay, dimmed; the lane-count cap handles overflow.**
+`[ui] task_list = "auto" | "off"`. Settings of the timeline still load: `timeline = "off"` turns the list off
+unless `task_list` is set, `timeline_window` does nothing, and `default_view = "timeline"` is `:agents`. So do
+the skin keys `timeline.*`, `slice.*` and `loop.*`, which change nothing.
 
 ## 3. Full-RGB colours and themes
 
@@ -318,15 +272,15 @@ profiles — the mechanism exists, the design doesn't.
     `high-contrast`) overridden by the file's own keys. `light` is not built (Q8): it is refused as an
     unknown theme.
   - New keys for the new UI, all optional, all falling back to the base styles:
-    `meter.low/.mid/.high/.burn` (activity ramp), `timeline.new/.assigned/.progress/.review/.failed/
-    .done/.waiting`, `slice.done/.pending/.active`, `loop.build/.verify/.deliver`.
+    `meter.low/.mid/.high/.burn` (activity ramp). The keys of the timeline (`timeline.*`, `slice.*`, `loop.*`)
+    still load, and do nothing (D237).
   - `[ui] theme`, to select a built-in from `aw.toml`, is not built: colour is set in `skin.yaml` only
     (Q9), with `extends`.
 - Validation keeps refusing unknown keys and bad colours (same error messages), extended with the
   new key names.
 
 **C. Ramp rendering.**
-Meters and timeline segments colour per cell: the ramp functions live in `style.go` as
+Meters colour per cell: the ramp functions live in `style.go` as
 `ramp(level int, n int) lipgloss.Style` over the theme's four meter colours, so a theme changes the
 whole visual language at once. 8-level block chars × 4 colours = 32 styles max, built once per
 theme load, not per frame (the current `styles` map pattern, extended).
@@ -356,7 +310,7 @@ profile still reads).
 2. **Cycle B (§3 A + C):** RGB defaults, profile config, ramps. Visual, low risk, unblocks the
    palettes the other features use.
 3. **Cycle C (§1):** activity meters (column first, panel second).
-4. **Cycle D (§2):** timeline strip + `:timeline`.
+4. **Cycle D (§2):** timeline strip + `:timeline`; since replaced by the task list (T-30).
 
 Each cycle keeps the D-decision and TDD-log conventions. Q1–Q10 were ruled on 2026-12-28 (Decisions
 above). Cycles A–D are built and merged (see Status); Cycle A's two under-1s measures are not confirmed.

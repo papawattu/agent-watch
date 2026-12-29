@@ -295,20 +295,17 @@ func TestUIOptionsActivity(t *testing.T) {
 		want          time.Duration
 		burn          bool
 	}{{"1h", "peak", time.Hour, false}, {"24h", "burn", 24 * time.Hour, true}} {
-		o, err := uiOptions(config.UI{Activity: "column", ActivityWindow: c.window, ActivityScale: c.scale, TimelineWindow: "24h"})
+		o, err := uiOptions(config.UI{Activity: "column", ActivityWindow: c.window, ActivityScale: c.scale})
 		if err != nil || o.Activity != "column" || o.ActivityWindow != c.want || o.ActivityBurn != c.burn {
 			t.Errorf("%s %s: %s %v %v", c.window, c.scale, o.ActivityWindow, o.ActivityBurn, err)
 		}
 	}
 }
 
-// D226: the timeline's settings reach the TUI.
-func TestUIOptionsTimeline(t *testing.T) {
-	for window, want := range map[string]time.Duration{"12h": 12 * time.Hour, "24h": 24 * time.Hour, "48h": 48 * time.Hour, "7d": 7 * 24 * time.Hour} {
-		o, err := uiOptions(config.UI{ActivityWindow: "1h", Timeline: "off", TimelineWindow: window})
-		if err != nil || o.Timeline != "off" || o.TimelineWindow != want {
-			t.Errorf("%s: %q %v %v", window, o.Timeline, o.TimelineWindow, err)
-		}
+// D237: task_list reaches the TUI.
+func TestUIOptionsTaskList(t *testing.T) {
+	if o, err := uiOptions(config.UI{ActivityWindow: "1h", TaskList: "off"}); err != nil || o.TaskList != "off" {
+		t.Errorf("%q %v", o.TaskList, err)
 	}
 }
 
