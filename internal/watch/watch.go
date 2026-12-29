@@ -315,11 +315,12 @@ type agentState struct {
 	BurnMailed  bool                `json:"burn_mailed,omitempty"`
 
 	KickedAt time.Time `json:"kicked_at,omitempty"` // when the session in Kicked was first seen (D131)
-	// D141, D251: the last line typed, until the harness has taken it; the idle report it was typed
-	// on ("" = the agent wasn't idle); how often it was found in the input since, when it was typed
+	// D141, D251: the last line typed, until the harness has taken it; the agent's last report
+	// then; how often it was found in the input since, when it was typed
 	// or last found, and whether the managers were told that it doesn't go through.
 	Typed      string    `json:"typed,omitempty"`
 	TypedStamp string    `json:"typed_stamp,omitempty"`
+	TypedOwed  bool      `json:"typed_owed,omitempty"` // the next reports may be an earlier line's (D259)
 	TypedTries int       `json:"typed_tries,omitempty"`
 	TypedAt    time.Time `json:"typed_at,omitzero"`
 	TypedTold  bool      `json:"typed_told,omitempty"`

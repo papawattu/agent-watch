@@ -698,6 +698,20 @@ func (m *Manager) HookStatusStamp(name string) (status, stamp string) {
 	return m.HookStatus(name), stamp
 }
 
+// NoteTyped records that aw is about to type a line for an agent. owed: the line typed before it came
+// after the agent's last report, so the next report may be that line's (D259). Without the note aw can't
+// know, and says that it is: the line is then looked after by the agent's input.
+func (m *Manager) NoteTyped(name string) (owed bool) {
+	path := filepath.Join(m.Home, "state", name+".typed")
+	before, err := os.Stat(path)
+	if err != nil && !os.IsNotExist(err) {
+		return true
+	}
+	report, rerr := os.Stat(m.statusFile(name))
+	owed = err == nil && rerr == nil && report.ModTime().Before(before.ModTime())
+	return fsutil.WriteAtomic(path, nil, 0o644) != nil || owed
+}
+
 // Session is one start of an agent: a fresh id and the lines the watcher types first (D46).
 type Session struct {
 	ID      string `json:"id"`

@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -9,6 +10,7 @@ import (
 
 	"agent-watch/internal/agent"
 	"agent-watch/internal/tmux"
+	"agent-watch/internal/usage"
 	"agent-watch/internal/watch"
 )
 
@@ -51,12 +53,17 @@ func (p *project) prompt(d Deps, name, text string) error {
 	if err != nil {
 		return err
 	}
-	p.logPrompt(d, name, text) // now: the turn it brings must come after it
+	at := d.Now()
+	p.logPrompt(d, at, name, "prompt", text) // now, not after the wait: the turn it brings comes after it
 	sleep := d.Sleep
 	if sleep == nil {
 		sleep = time.Sleep
 	}
-	return l.Confirm(sleep)
+	err = l.Confirm(sleep)
+	if errors.Is(err, watch.ErrUnsent) {
+		p.logPrompt(d, at, name, usage.Unsent, "") // it woke nobody (D259)
+	}
+	return err
 }
 
 func promptCmd(d Deps) *cobra.Command {
