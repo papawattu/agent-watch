@@ -4410,6 +4410,15 @@ The gap: when a remote task's Loop fails, D118 blocks the task. When the human u
 - **Tests:** TestNoNewReminderWhileBuildersBusy, TestFreeBuilderSignal, TestTwoBuildersFree (one pass, one after the other, after a restart), TestFreeRemoteBuilder, TestRollingReminder (across kinds and a restart, read and unread), TestNobodysMove; TestTopicReplacesUnread, TestReadReplaced, TestReplaceRace (mail). TestStaleTasks, TestRefill and TestRefillEndsAndStartsOver expect the unread mail replaced.
 - **Mutants caught:** 23: approved holding a builder or in review not, one place for a remote builder, nothing told apart from everybody busy, the hour counted from the update, a signal at the first look, told only once ever, not waking, not rolling, tasks that wait for the human listed, each kind of reminder without its topic, another sender's or flagged mail replaced, a read message as an error, no second try, no way from an old ID to the new message. Two of them only after tests were added.
 
+## Cycle 137: a clean task costs 6 mail copies, none to the orchestrator (T-28)
+
+- **Why.** The acceptance for the set that cuts mail per task (D232 to D235, the human's request 0896767e24): at most 8 copies for a task that passes everything the first time, and none to the orchestrator.
+- **The run.** The real aw in a full team of shell personas: orchestrator, builder, reviewer, devops, qa, product-owner. Each agent reads its mail and does its part in its own pane, as its persona says, from assign to accepted. The watcher makes a pass after each step. Then every file in `.aw/mail/*/{cur,new}` is counted.
+- **Result: 6 copies**, with `merged_after_push` on and off: `task` to the builder, `review-request` to the reviewer, `approved` to devops, `merged` to qa, `qa-passed` to the product-owner, and `accepted` to the human, whom the product-owner names when a feature is complete.
+- **With changes requested once: 8**, on and off: `changes-requested` and a second `review-request`. Reported by `go test -v`, without a limit.
+- **Not counted:** what a team sends of its own accord (questions, designs, status), and the watcher's mail that comes with time, such as stale tasks, a dry board or the daily summary. The run takes seconds.
+- **Tests:** TestE2EMailPerTask, TestE2EMailPerTaskWithChanges. The first fails with the list of copies when the limit is 5, or when `approved` goes to the managers too.
+
 ## Cycle 139: a plain list of the open tasks under :agents, and no timeline (D237, T-30)
 
 - **Why.** The human found the timeline of Cycles 127 and 128 too complex: its marks and shades had to be learned, and it didn't say who has the next move. They chose this list on 2026-12-28; it overrules Q4 to Q7 and §2 of the spec, which now describes the list.
