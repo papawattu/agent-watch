@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -56,34 +57,65 @@ func TestSkillsCoverEveryCommand(t *testing.T) {
 	if string(agents["references/commands.md"]) != list {
 		t.Error("the agents' list of commands isn't the human's")
 	}
-	// Each command as it's written: in backticks, or a line of a code block.
-	written := regexp.MustCompile("(?m)(?:`|^\\s*|; |, then )(aw [a-z][^`\n;#]*)")
-	flag := regexp.MustCompile(`(?:^|[\s\[])--([a-z][a-z-]*)`)
 	seen := 0
 	for _, fs := range []map[string][]byte{op, agents} {
 		for name, b := range fs {
-			for _, m := range written.FindAllStringSubmatch(string(b), -1) {
-				text, _, _ := strings.Cut(m[1], " -- ") // what aw run runs isn't aw's
-				c, rest, err := root.Find(strings.Fields(text)[1:])
-				if err != nil || c == root {
-					t.Errorf("%s: %q isn't a command", name, m[1])
-					continue
-				}
-				if c.HasSubCommands() && len(rest) > 0 && !strings.HasPrefix(rest[0], "-") && !c.Runnable() {
-					t.Errorf("%s: %q isn't a command", name, m[1])
-				}
-				for _, f := range flag.FindAllStringSubmatch(text, -1) {
-					if c.Flags().Lookup(f[1]) == nil && f[1] != "help" {
-						t.Errorf("%s: %q: %s has no --%s", name, m[1], c.CommandPath(), f[1])
-					}
-				}
-				seen++
-			}
+			seen += checkNamed(t, root, name, string(b))
 		}
 	}
 	if seen < 100 {
 		t.Fatalf("only %d commands read from the skills", seen)
 	}
+}
+
+// D254: nor do the built-in personas, or the protocol every agent gets, name a command or flag that
+// doesn't exist.
+func TestPersonasNameRealCommands(t *testing.T) {
+	t.Parallel()
+	root := NewRoot(newEnv(t).deps("", nil, nil, ""))
+	builtin, err := fs.Glob(persona.BuiltinFiles(), "*.md")
+	if err != nil || len(builtin) < 8 {
+		t.Fatalf("built-in personas: %v, %v", builtin, err)
+	}
+	seen := 0
+	for _, name := range builtin {
+		b, err := fs.ReadFile(persona.BuiltinFiles(), name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		seen += checkNamed(t, root, name, string(b))
+	}
+	protocol, err := os.ReadFile("../persona/protocol.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := checkNamed(t, root, "protocol.md", string(protocol)); n < 4 || seen < 20 {
+		t.Fatalf("only %d commands read from the personas, %d from the protocol", seen, n)
+	}
+}
+
+// checkNamed fails for each aw command or flag in text that doesn't exist, and says how many
+// commands it read: those in backticks, or on a line of a code block.
+func checkNamed(t *testing.T, root *cobra.Command, name, text string) (seen int) {
+	t.Helper()
+	written := regexp.MustCompile("(?m)(?:`|^\\s*|; |, then )(aw [a-z][^`\n;#]*)")
+	flag := regexp.MustCompile(`(?:^|[\s\[])--([a-z][a-z-]*)`)
+	word := regexp.MustCompile(`^[a-z][a-z-]*$`)
+	for _, m := range written.FindAllStringSubmatch(text, -1) {
+		seen++
+		line, _, _ := strings.Cut(m[1], " -- ") // what aw run runs isn't aw's
+		c, rest, err := root.Find(strings.Fields(line)[1:])
+		if err != nil || c == root || c.HasSubCommands() && len(rest) > 0 && word.MatchString(rest[0]) {
+			t.Errorf("%s: %q isn't a command", name, m[1])
+			continue
+		}
+		for _, f := range flag.FindAllStringSubmatch(line, -1) {
+			if c.Flags().Lookup(f[1]) == nil && f[1] != "help" {
+				t.Errorf("%s: %q: %s has no --%s", name, m[1], c.CommandPath(), f[1])
+			}
+		}
+	}
+	return seen
 }
 
 // D211: aw skill install writes the human's skill, anywhere, and updates it; agents are refused.
