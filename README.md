@@ -138,6 +138,8 @@ aw watch --once       # one watcher pass: restart crashed agents, start new sess
                       #   says so), and when a review has no reviewer for task_stale. Tasks nobody on
                       #   the team can move (in QA with no qa agent) are a line in your summary, or one
                       #   mail to you with the summary off
+                      #   Cache warmer (off by default): a heartbeat keeps an idle agent's prompt
+                      #   cache from running out; see "Cache warmer" below
 aw schedule           # scheduled jobs: name, kind, every/at, last run, result, next (--json). The
                       #   watcher starts due jobs in the background each pass (one run per job at a
                       #   time, sh -c in the project root, its process group killed at timeout) and keeps
@@ -375,6 +377,57 @@ tools:                     # read, edit, write, bash, web, notebook
   deny: [web]              # readonly: true adds edit, write, notebook
 edit_notes: true           # claude-code: a readonly agent may still edit its own notes file, and only that
 ```
+
+### Cache warmer
+
+A provider keeps an agent's prompt in its cache for a while after the last use, and each use starts that
+time again. When it has run out, the agent's next turn pays for its whole context again. With the cache
+warmer on, the watcher types a line shortly before that ("💓 Heartbeat from the aw watcher …"), which the
+agent answers with "ok". It is off by default:
+
+```toml
+[cache_warmer]
+on = true
+max_beats   = 3         # in a row, until the agent works again; default 3 on 1h or more, 10 on less
+min_context = 50000     # tokens (the default): a smaller context isn't worth it
+max_context = 200000    # 0 = no limit; default: see below
+margin      = "5m"      # how long before the end; default a twelfth of the lifetime, but 1m to 5m, and
+                        #   at most half of it
+
+[endpoints.anthropic]
+cache_life = "1h"       # only to override the transcript, which says it for Claude Code
+
+[endpoints.anthropic.cache_warmer]   # these win for agents on this endpoint, and
+margin = "7m"
+
+[[agent]]                            # these for one agent; it can have a cache_life too
+name = "qa"
+[agent.cache_warmer]
+on = false
+```
+
+- **Who gets one:** an agent that is idle and will work again: it owns an open task, reviews one, has to
+  move one, or manages the tasks. A task that waits for something outside the team doesn't count.
+- **When not:** while someone has its session open or text stands in its input line, during a hand-off, while
+  its endpoint is full, in `[schedule] quiet` hours, with `nudge = "off"`, and once the lifetime is over. Mail
+  and reminders that are due go first.
+- **It isn't work:** `idle_after`, reminders and hand-offs go on as if it hadn't happened, and it doesn't
+  count for `burn_alert`. It does count for `daily_budget`. `aw usage --by wake` shows what heartbeats cost, as `heartbeat`.
+- **Is it worth it?** Each heartbeat reads the whole context from the cache, whether or not the agent works
+  again. By Claude's list prices (read 2026-12-29) a read costs 0.1x the input price or less, and writing
+  1.25x for 5 minutes and 2x for 1 hour. Measured with a context of 19.6k tokens on 5 minutes: with one
+  heartbeat (19,576 read, 36 written, 4 out) the turn after 8 minutes wrote 26 tokens; without, 16,789.
+  It pays for large contexts, for a 5-minute lifetime, and for gaps a little longer than the lifetime.
+  Look at COLD in `aw usage` first: a team that is seldom idle that long has nothing to gain. (The one that
+  builds aw had 5 cold starts in about 12,750 turns.) What a subscription counts for a cache read isn't
+  documented, so this says nothing about its limits.
+- **Claude Code compacts idle conversations itself** on the 1-hour lifetime, after about an hour, from
+  200,000 tokens of context. A heartbeat would prevent that and keep the large context, so without
+  `max_context` aw leaves those agents alone. aw doesn't read Claude Code's settings: with
+  `idleCompaction = false` there, set `max_context = 0`; with `CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS`, set
+  `max_context` to the same number.
+- **Where it can't work,** you get one mail that says why: no lifetime is known, the margin is as long as the
+  lifetime, or the harness can't take a heartbeat. So far only claude-code can.
 
 Run the real pi check with `AW_E2E_PI=1 go test -run TestE2EPiStatus ./e2e` (needs pi and a reachable model).
 

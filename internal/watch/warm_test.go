@@ -283,6 +283,44 @@ func TestWorkOnAHeartbeatCounts(t *testing.T) {
 	}
 }
 
+// Work without a tool shows by its further turns; an answer that called a tool by that.
+func TestMoreThanAnAnswer(t *testing.T) {
+	for name, turns := range map[string][][]string{"two turns": {nil, nil}, "one with a tool": {{"Bash"}}} {
+		fx := warmSetup(t, warmerOn, time.Hour)
+		if fx.beat(56*time.Minute) != 1 {
+			t.Fatal("no heartbeat")
+		}
+		for _, tools := range turns {
+			fx.clk.Add(time.Second)
+			fx.used(80_000, tools...)
+		}
+		fx.status("builder", "idle")
+		fx.tick()
+		if n := fx.state().Beats; n != 0 {
+			t.Errorf("%s: %d in a row", name, n)
+		}
+	}
+}
+
+// A heartbeat that was lost mustn't take the hand-off's idle report for its own: the hand-off would
+// never end.
+func TestLostHeartbeatThenHandoff(t *testing.T) {
+	fx := warmSetup(t, warmerOn, time.Hour)
+	if fx.beat(56*time.Minute) != 1 {
+		t.Fatal("no heartbeat")
+	}
+	fx.w.ContextHandoff, fx.w.ContextWindow = 50, func(string) int64 { return 100_000 }
+	if r := fx.tick(); r.Handoff["builder"] == "" {
+		t.Fatalf("no hand-off asked: %+v", r.Handoff)
+	}
+	fx.clk.Add(time.Minute)
+	fx.status("builder", "idle") // busy came and went between two passes
+	fx.tick()
+	if as := fx.state(); !as.Since.Equal(fx.clk.Now()) {
+		t.Errorf("idle since %s, now %s", as.Since, fx.clk.Now())
+	}
+}
+
 // The lifetime counts from the request, not from the end of a long answer.
 func TestLifetimeCountsFromTheRequest(t *testing.T) {
 	fx := warmSetup(t, warmerOn, time.Hour)
