@@ -222,6 +222,18 @@ func TestLostEnterGivesUp(t *testing.T) {
 		if fx.box.enters != i || len(fx.managerMail()) != 0 {
 			t.Fatalf("after %d waits: %d Enters, %d mails", i, fx.box.enters, len(fx.managerMail()))
 		}
+		if fx.pass(time.Second); fx.box.enters != i {
+			t.Fatalf("Enter %d came a second after the one before", i+1)
+		}
+	}
+	n := 0
+	for _, k := range fx.wakes() {
+		if k.Kind == usage.Enter {
+			n++
+		}
+	}
+	if n != lineEnters {
+		t.Errorf("%d Enters in the wake log", n)
 	}
 	r := fx.pass(lineWait)
 	m := one(t, "mail to the manager", fx.managerMail())

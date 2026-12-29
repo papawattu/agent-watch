@@ -968,7 +968,6 @@ func (w *Watcher) keep(name string, as *agentState, tasks []*task.Task, now time
 		if line == "" { // kickoff: "" in the persona: nothing to send, so nothing to wait for
 			as.Kicked, as.KickedAt, as.HandedOff, as.HandedOffTo = sess.ID, now, 0, ""
 			as.HandedOffWhy = ""
-			as.taken() // what the last session was sent
 		} else {
 			if !w.mayNudge(name) {
 				return nil // no mail or work nudge before the session's first line
