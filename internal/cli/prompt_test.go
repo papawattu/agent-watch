@@ -98,6 +98,9 @@ func TestPromptLostEnter(t *testing.T) {
 		if b.enters != 1 || strings.Join(b.submitted, "|") != "run the tests" {
 			t.Errorf("%d Enters, submitted %q", b.enters, b.submitted)
 		}
+		if n := len(e.slept); n != 15 {
+			t.Errorf("%d looks 200ms apart; want 3 s before the Enter, none after it", n)
+		}
 		wakes, err := usage.ReadWakes(e.root + "/.aw/state/typed.jsonl")
 		if err != nil || len(wakes) != 1 || wakes[0].Kind != "prompt" {
 			t.Errorf("wakes %+v, %v; want the prompt once", wakes, err)

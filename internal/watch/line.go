@@ -95,7 +95,7 @@ func (l Line) Confirm(sleep func(time.Duration)) error {
 		return nil
 	}
 	for tries := 0; ; tries++ {
-		in, taken, err := l.await(sleep)
+		in, taken, err := l.await(sleep, tries > 0) // a second Enter goes only to a line that was seen
 		if err != nil {
 			return fmt.Errorf("the line was typed for %s, but aw can't see whether it was sent: %w", l.agent, err)
 		}
@@ -119,9 +119,8 @@ func (l Line) Confirm(sleep func(time.Duration)) error {
 	}
 }
 
-// await looks at the line for confirmWait, or until it was taken.
-func (l Line) await(sleep func(time.Duration)) (in inputLook, taken bool, err error) {
-	drawn := false
+// await looks at the line for confirmWait, or until it was taken. drawn: it was seen in the input before.
+func (l Line) await(sleep func(time.Duration), drawn bool) (in inputLook, taken bool, err error) {
 	for waited := time.Duration(0); ; waited += confirmPoll {
 		if _, taken = l.reported(); taken {
 			return in, true, nil

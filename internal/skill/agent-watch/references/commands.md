@@ -6,7 +6,7 @@ One line each. `aw <command> --help` has the flags and the detail; most lists ta
 - `aw who`: agents, their runtime and model, status, unread mail.
 - `aw peek <agent> [-n 100]`: the last lines of an agent's session.
 - `aw attach <agent>`: attach your terminal to it (C-q comes back).
-- `aw prompt <agent> <text>`: type a line into its session. Prefer mail: a prompt interrupts, and leaves no record in the thread.
+- `aw prompt <agent> <text>`: type a line into its session. It fails if the line stays unsent in the agent's input. Prefer mail: a prompt interrupts, and leaves no record in the thread.
 - `aw up [agent...]`: start the team, or the named agents, and the watcher.
 - `aw down`: stop every agent session, and the watcher. The human's own terminal (`!` in `aw tui`) stays open while something runs in it.
 - `aw restart [agent...]`: stop and start agents; the watcher is left alone. A persona edit takes effect here. **Human.**

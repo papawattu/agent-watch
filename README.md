@@ -50,7 +50,7 @@ aw harness builder-1 --save
                       # model (comments kept), drop the switch, restart the watcher (H in the TUI)
 aw attach builder-1   # watch or steer an agent (C-q to come back)
 aw peek builder-1     # print the last lines of its screen
-aw prompt builder-1 "run the tests"   # type a line into its session
+aw prompt builder-1 "run the tests"   # type a line into its session; fails if it stays unsent in the input
 aw mail send orchestrator -s "New feature" -m "..."   # you are 'human'
 aw mail inbox
 aw mail purge         # mark stale unread mail read (nothing deleted): older than --older-than (72h; 7d;
