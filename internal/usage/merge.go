@@ -4,10 +4,7 @@ import (
 	"maps"
 	"slices"
 	"sort"
-	"sync"
 	"time"
-
-	"agent-watch/internal/fsutil"
 )
 
 // merged is what Attributed returned last, and from what.
@@ -17,6 +14,11 @@ type merged struct {
 	prices  map[string]Price
 	wakes   []Wake
 	windows []Window
+
+	// The slice returned before turns, to build the next one in: a copy of every turn each second, for
+	// a new one at the end, is most of what a refresh would cost. Its first same turns are those of turns.
+	spare []Turn
+	same  int
 }
 
 // touch notes that turn i is new or has changed since the last merge.
@@ -28,8 +30,8 @@ func (f *file) touch(i int) {
 
 // Attributed is Read followed by Attribute, for a caller that asks again and again (T-44). Only the
 // turns from the first one that can have changed on are sorted, priced and attributed again, and with
-// nothing new the result is the last one. So callers share it and mustn't change it. The turns are in
-// time order. wakes are in time order too, as ReadWakes has them, and like windows are kept.
+// nothing new the result is the last one. So callers mustn't change it, and it is good only until the
+// second call after the one that returned it (see Forget). The turns are in time order. wakes are in time order too, as ReadWakes has them, and like windows are kept.
 func (r *Reader) Attributed(srcs []Source, wakes []Wake, windows []Window) ([]Turn, error) {
 	files, err := r.readAll(srcs)
 	if err != nil {
@@ -60,7 +62,11 @@ func (r *Reader) Attributed(srcs []Source, wakes []Wake, windows []Window) ([]Tu
 			n += len(f.turns)
 		}
 	}
-	out := append(make([]Turn, 0, max(n, 1)), was.turns[:keep]...)
+	out, same := was.spare[:0], min(was.same, keep)
+	if cap(out) < n || out == nil {
+		out, same = make([]Turn, 0, n+n/8+64), 0 // room for a while
+	}
+	out = append(out[:same], was.turns[same:keep]...)
 	out = appendFrom(out, files, from)
 	redone := out[keep:]
 	for i := range redone {
@@ -68,22 +74,30 @@ func (r *Reader) Attributed(srcs []Source, wakes []Wake, windows []Window) ([]Tu
 	}
 	Attribute(redone, wakes, windows)
 	r.Redone += len(redone)
-	is.turns = out
+	is.turns, is.spare, is.same = out, was.turns, keep
 	r.merged = is
 	for _, f := range files {
-		if f != nil {
-			f.dirty = false
+		if f != nil && f.dirty {
+			f.dirty, f.latest = false, time.Time{}
+			for i := range f.turns {
+				if t := f.turns[i].Time; t.After(f.latest) {
+					f.latest = t
+				}
+			}
 		}
 	}
 	return out, nil
 }
+
+// Forget makes the turns returned before the last ones good for ever: r won't build in them.
+func (r *Reader) Forget() { r.merged.spare = nil }
 
 // appendFrom adds the files' turns at or after from to out, in time order; at the same time they
 // are in the files' order.
 func appendFrom(out []Turn, files []*file, from time.Time) []Turn {
 	n := len(out)
 	for _, f := range files {
-		if f == nil {
+		if f == nil || !f.dirty && f.latest.Before(from) {
 			continue
 		}
 		for i := range f.turns {
@@ -132,29 +146,4 @@ func Rates(turns []Turn, now time.Time) map[string]float64 {
 		}
 	}
 	return out
-}
-
-// WakeLog is ReadWakes for a caller that asks again and again: a log that hasn't changed isn't read
-// again (T-44). The zero value is ready, and safe for concurrent use.
-type WakeLog struct {
-	mu    sync.Mutex
-	path  string
-	stamp fsutil.Stamp
-	wakes []Wake
-}
-
-// Read is ReadWakes(path). Callers share the wakes and mustn't change them.
-func (l *WakeLog) Read(path string) ([]Wake, error) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	stamp := fsutil.StampOf(path)
-	if path == l.path && stamp.Same(l.stamp) {
-		return l.wakes, nil
-	}
-	ws, err := ReadWakes(path)
-	if err != nil {
-		return nil, err
-	}
-	l.path, l.stamp, l.wakes = path, stamp, ws
-	return ws, nil
 }

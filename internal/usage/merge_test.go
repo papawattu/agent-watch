@@ -37,7 +37,8 @@ func attributed(t *testing.T, r *Reader, srcs []Source, wakes []Wake, windows []
 }
 
 // T-44: however the transcripts, the wakes, the windows, the prices and the sources change, the turns
-// are those of a reader that starts afresh, and turns returned earlier stay as they were.
+// are those of a reader that starts afresh. The turns returned last stay as they were while the next
+// ones are made, and those before them for ever after Forget.
 func TestAttributedAsAfresh(t *testing.T) {
 	for seed := range int64(40) {
 		rnd := rand.New(rand.NewSource(seed))
@@ -56,7 +57,8 @@ func TestAttributedAsAfresh(t *testing.T) {
 		sec, n := 0, 0
 		var tools []string
 		type kept struct{ got, copy []Turn }
-		var past []kept
+		var last kept
+		var forgotten []kept
 		for range 60 {
 			src := srcs[rnd.Intn(len(srcs))]
 			switch k := rnd.Intn(14); {
@@ -78,11 +80,12 @@ func TestAttributedAsAfresh(t *testing.T) {
 			case k == 11:
 				r.Prices = map[string]Price{"m": {Input: float64(rnd.Intn(3))}}
 			case k == 12:
-				os.WriteFile(src.Path, nil, 0o644) // begun anew, or gone
-				if rnd.Intn(2) == 0 {
+				if rnd.Intn(2) == 0 { // gone, and begun anew after a refresh
 					os.Remove(src.Path)
-					os.WriteFile(src.Path, []byte(line("again", sec)), 0o644)
+					attributed(t, r, srcs, wakes, windows)
+					last = kept{} // its second call after comes below
 				}
+				os.WriteFile(src.Path, nil, 0o644)
 			case k == 13 && len(srcs) < 5:
 				add()
 			}
@@ -91,11 +94,18 @@ func TestAttributedAsAfresh(t *testing.T) {
 			if !reflect.DeepEqual(got, want) {
 				t.Fatalf("seed %d:\n%+v\nwant\n%+v", seed, got, want)
 			}
-			past = append(past, kept{got, deepCopy(got)})
+			if !reflect.DeepEqual(last.got, last.copy) {
+				t.Fatalf("seed %d: the turns the caller still has were changed", seed)
+			}
+			if rnd.Intn(8) == 0 && len(got) > 0 && len(last.got) > 0 && &got[0] != &last.got[0] {
+				r.Forget()
+				forgotten = append(forgotten, last)
+			}
+			last = kept{got, deepCopy(got)}
 		}
-		for _, p := range past {
+		for _, p := range forgotten {
 			if !reflect.DeepEqual(p.got, p.copy) {
-				t.Fatalf("seed %d: turns returned earlier were changed", seed)
+				t.Fatalf("seed %d: turns from before a Forget were changed", seed)
 			}
 		}
 	}
@@ -162,32 +172,6 @@ func TestRates(t *testing.T) {
 	}
 	if ts := From(turns, base.Add(3*time.Minute)); len(ts) != 67 || ts[0].In != 3 {
 		t.Errorf("From is inclusive: %d turns", len(ts))
-	}
-}
-
-// T-44: the log is read again when it has changed, and only then.
-func TestWakeLogReread(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "typed.jsonl")
-	l := &WakeLog{}
-	read := func(want int) []Wake {
-		t.Helper()
-		ws, err := l.Read(path)
-		if err != nil || len(ws) != want {
-			t.Fatalf("%d wakes, %v; want %d", len(ws), err, want)
-		}
-		return ws
-	}
-	read(0)
-	for i := range 3 { // each right after the other, so the times alone don't tell them apart
-		if err := LogWake(path, Wake{At: base, Agent: "a", Kind: "mail"}); err != nil {
-			t.Fatal(err)
-		}
-		read(i + 1)
-	}
-	old := time.Now().Add(-time.Hour)
-	os.Chtimes(path, old, old)
-	if a, b := read(3), read(3); &a[0] != &b[0] {
-		t.Fatal("an unchanged log was read again")
 	}
 }
 

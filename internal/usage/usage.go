@@ -16,6 +16,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"agent-watch/internal/fsutil"
 )
 
 // Price is USD per million tokens.
@@ -56,6 +58,27 @@ type Session struct{ ID, Runtime string }
 // Sources are the transcripts of an agent's sessions that exist (D69): for claude-code
 // <claudeHome>/projects/*/<id>.jsonl, for pi the agent's sessions dir.
 func Sources(claudeHome, agent string, sessions []Session, piDir string) []Source {
+	return NewFinder(claudeHome).Sources(agent, sessions, piDir)
+}
+
+// Finder is Sources for several agents at one moment: it looks at Claude Code's directories once.
+type Finder struct {
+	claudeHome string
+	projects   func() []projectDir
+}
+
+// projectDir is one of Claude Code's project directories, with the names in it.
+type projectDir struct {
+	path  string
+	names map[string]bool
+}
+
+func NewFinder(claudeHome string) *Finder {
+	return &Finder{claudeHome, sync.OnceValue(func() []projectDir { return listProjects(filepath.Join(claudeHome, "projects")) })}
+}
+
+// Sources is Sources of the package, for f's claudeHome.
+func (f *Finder) Sources(agent string, sessions []Session, piDir string) []Source {
 	var out []Source
 	pi := false
 	for _, s := range sessions {
@@ -64,7 +87,7 @@ func Sources(claudeHome, agent string, sessions []Session, piDir string) []Sourc
 			if s.ID == "" || strings.ContainsAny(s.ID, `/\*?[`) {
 				continue
 			}
-			for _, m := range transcripts(claudeHome, s.ID) {
+			for _, m := range f.transcripts(s.ID) {
 				out = append(out, Source{Agent: agent, Runtime: s.Runtime, Path: m})
 			}
 		case "pi":
@@ -80,16 +103,46 @@ func Sources(claudeHome, agent string, sessions []Session, piDir string) []Sourc
 }
 
 // transcriptPaths remembers where each Claude Code session's transcript was found: it never
-// moves, and finding it is a glob over every project directory. Sessions with no transcript
-// yet aren't remembered, so they are looked for again.
+// moves. Sessions with no transcript yet aren't remembered, so they are looked for again.
 var transcriptPaths sync.Map
 
-func transcripts(claudeHome, id string) []string {
-	key := claudeHome + "\x00" + id
+// listings are the names in Claude Code's directories: many old sessions have no transcript any
+// more, and each refresh looks for them all (T-44).
+var listings fsutil.Cache[map[string]bool]
+
+// names lists dir, nothing when it can't be read.
+func names(dir string) map[string]bool {
+	out, _ := listings.Get(dir, func() (map[string]bool, error) {
+		ents, err := os.ReadDir(dir)
+		out := make(map[string]bool, len(ents))
+		for _, e := range ents {
+			out[e.Name()] = true
+		}
+		return out, err
+	})
+	return out
+}
+
+func listProjects(root string) []projectDir {
+	var out []projectDir
+	for _, n := range slices.Sorted(maps.Keys(names(root))) {
+		p := filepath.Join(root, n)
+		out = append(out, projectDir{p, names(p)})
+	}
+	return out
+}
+
+func (f *Finder) transcripts(id string) []string {
+	key := f.claudeHome + "\x00" + id
 	if v, ok := transcriptPaths.Load(key); ok {
 		return v.([]string)
 	}
-	ms, _ := filepath.Glob(filepath.Join(claudeHome, "projects", "*", id+".jsonl"))
+	var ms []string
+	for _, d := range f.projects() {
+		if d.names[id+".jsonl"] {
+			ms = append(ms, filepath.Join(d.path, id+".jsonl"))
+		}
+	}
 	if len(ms) > 0 {
 		transcriptPaths.Store(key, ms)
 	}
@@ -107,6 +160,7 @@ type Reader struct {
 	files   map[string]*file
 	unsaved int64 // bytes taken in since the last Save
 	merged  merged
+	dirs    fsutil.Cache[[]string] // the transcripts in each of pi's directories
 }
 
 type file struct {
@@ -117,6 +171,8 @@ type file struct {
 
 	dirty bool      // some turns changed since the last merge, the first of them at from
 	from  time.Time // see dirty
+
+	latest time.Time // the last turn's time at the last merge
 }
 
 // Read returns every turn of the sources, reading only what was added since the last call. It
@@ -143,9 +199,15 @@ func (r *Reader) readAll(srcs []Source) ([]*file, error) {
 	seen := map[string]bool{}
 	for _, s := range srcs {
 		paths := []string{s.Path}
-		if st, err := os.Stat(s.Path); err == nil && st.IsDir() {
-			paths, _ = filepath.Glob(filepath.Join(s.Path, "*.jsonl"))
-			sort.Strings(paths)
+		if s.Runtime == "pi" { // a directory of them
+			paths, _ = r.dirs.Get(s.Path, func() ([]string, error) {
+				if st, err := os.Stat(s.Path); err != nil || !st.IsDir() {
+					return []string{s.Path}, nil
+				}
+				ps, err := filepath.Glob(filepath.Join(s.Path, "*.jsonl"))
+				sort.Strings(ps)
+				return ps, err
+			})
 		}
 		for _, p := range paths {
 			if err := r.read(s, p); err != nil {

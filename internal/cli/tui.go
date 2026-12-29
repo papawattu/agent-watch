@@ -15,6 +15,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -22,6 +23,7 @@ import (
 
 	"agent-watch/internal/agent"
 	"agent-watch/internal/decisions"
+	"agent-watch/internal/fsutil"
 	"agent-watch/internal/mail"
 	"agent-watch/internal/plan"
 	"agent-watch/internal/task"
@@ -58,9 +60,12 @@ type projectCaches struct {
 	loops loopCache     // listed at most once per [coxswain] poll (D98)
 	// Read again only when their files change (T-44). What they return is shared: Load, Turns and the
 	// snapshots only read it.
-	mail   mail.Lister
-	tasks  task.Lister
-	wakes  usage.WakeLog
+	mail     mail.Lister
+	tasks    task.Lister
+	wakes    fsutil.Cache[[]usage.Wake]
+	sessions fsutil.Cache[[]agent.SessionRecord]
+	mailRows mailRows
+
 	cfgMod time.Time // aw.toml's mtime when the project was loaded (D114)
 	// The doctor's findings, re-checked at most every doctorEvery (D132).
 	problems   []string
@@ -70,6 +75,14 @@ type projectCaches struct {
 	projectsAt time.Time
 }
 
+func (c *projectCaches) wakesOf(p *project) ([]usage.Wake, error) {
+	return c.wakes.Get(p.wakeLog(), func() ([]usage.Wake, error) { return usage.ReadWakes(p.wakeLog()) })
+}
+
+func (c *projectCaches) sessionsOf(p *project, name string) ([]agent.SessionRecord, error) {
+	return c.sessions.Get(p.Manager.SessionsLog(name), func() ([]agent.SessionRecord, error) { return p.Manager.Sessions(name) })
+}
+
 // turnReader is one project's usage.Reader with a lock of its own: a first read takes many
 // seconds, and neither Load nor another project's turns must wait for it (T-4).
 type turnReader struct {
@@ -77,11 +90,12 @@ type turnReader struct {
 	usage.Reader
 	path     string // where its state is kept between runs (D217)
 	restored bool
+	calls    atomic.Int32 // reads under way, those that wait for mu included
 }
 
 // saveEvery is how many new transcript bytes are worth writing the state file for during a run.
-// Reading them again takes a few milliseconds; the file is megabytes on a big project.
-const saveEvery = 1 << 20
+// Reading them again takes a tenth of a second; writing the file, 16 MB on a big project, takes more (T-44).
+const saveEvery = 8 << 20
 
 // saveUsage saves what every project's reader took in since its last save, when the TUI ends. It
 // doesn't wait for a read or a Load still under way. The file is a cache, so an error only costs
@@ -196,16 +210,28 @@ func (b *tuiBackend) Turns() ([]usage.Turn, error) {
 	p, c, claudeHome, agents := b.p, b.projectCaches, b.d.claudeHome(), b.p.agentNames()
 	b.mu.Unlock()
 	r := c.usage
+	alone := r.calls.Add(1) == 1
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	defer func() {
+		// The UI shows one result and waits for the next, so the reader may build in the one before (T-44).
+		// A read from before a switch away and back can overlap one from after it, and then the UI may
+		// show either.
+		if r.calls.Add(-1) > 0 || !alone {
+			r.Forget()
+		}
+	}()
 	if !r.restored {
 		r.Restore(r.path)
 		r.restored = true
 	}
 	r.Prices = p.Config.Prices // aw.toml may have been reloaded
 	turns, err := p.readTurns(claudeHome, agents, &r.Reader,
-		func() ([]usage.Wake, error) { return c.wakes.Read(p.wakeLog()) },
-		func() ([]*task.Task, error) { return c.tasks.List(p.Tasks) })
+		turnFiles{
+			sessions: func(name string) ([]agent.SessionRecord, error) { return c.sessionsOf(p, name) },
+			wakes:    func() ([]usage.Wake, error) { return c.wakesOf(p) },
+			tasks:    func() ([]*task.Task, error) { return c.tasks.List(p.Tasks) },
+		})
 	if err == nil {
 		_ = r.Save(r.path, saveEvery) // a cache: the turns are good without it
 	}
@@ -270,17 +296,21 @@ func (b *tuiBackend) Load() (ui.Snapshot, error) {
 	if coxErr == nil {
 		b.loops.refresh(cx, p.Config.Coxswain, b.d.Now)
 	}
+	checks := b.d // both list the machine's processes: once will do
+	if checks.Procs != nil {
+		checks.Procs = sync.OnceValues(checks.Procs)
+	}
 	reads := []func(){
 		func() { tasks, tasksErr = b.tasks.List(p.Tasks) },
 		func() { s.Plans, plansErr = b.plans.Scan() },
 		func() {
 			if b.problemsAt.IsZero() || now.Sub(b.problemsAt) >= doctorEvery {
-				b.problems, b.problemsAt = p.problems(b.d), now
+				b.problems, b.problemsAt = p.problems(checks), now
 			}
 		},
 		func() {
 			if b.projectsAt.IsZero() || now.Sub(b.projectsAt) >= doctorEvery {
-				b.projects, b.projectsAt = b.d.projectRows(p.Home), now
+				b.projects, b.projectsAt = checks.projectRows(p.Home), now
 			}
 		},
 		func() { s.Endpoints, endpointsErr = endpointRows(p, &team) },
@@ -317,7 +347,13 @@ func (b *tuiBackend) Load() (ui.Snapshot, error) {
 		if boxErrs[i] != nil || olders[i].Unread > 0 { // some of it isn't among the entries
 			return p.Store.List(box, true)
 		}
-		return slices.DeleteFunc(slices.Clone(entries[i]), func(e mail.Entry) bool { return e.Seen }), nil
+		var out []mail.Entry
+		for _, e := range entries[i] {
+			if !e.Seen {
+				out = append(out, e)
+			}
+		}
+		return out, nil
 	}
 	if s.Nudges, err = b.nudgeRows(unreadMail); err != nil {
 		s.Problems = append(s.Problems, "nudges not shown: "+err.Error())
@@ -361,12 +397,12 @@ func (b *tuiBackend) Load() (ui.Snapshot, error) {
 				r.ContextWindow = contextWindow(e, p.Config.ContextWindows, p.Manager.PiHome)
 			}
 		}
-		if recs, err := p.Manager.Sessions(st.Agent); err == nil && len(recs) > 0 { // D83
+		if recs, err := b.sessionsOf(p, st.Agent); err == nil && len(recs) > 0 { // D83
 			r.Restarts, r.Started = len(recs)-1, recs[len(recs)-1].Started
 		}
 		s.Agents = append(s.Agents, r)
 	}
-	unread := map[string]int{}
+	unread := map[string]int{} // of the older ones, then of all
 	s.MailOlder = map[string]ui.OlderMail{}
 	for i, box := range boxes {
 		if boxErrs[i] != nil {
@@ -376,18 +412,11 @@ func (b *tuiBackend) Load() (ui.Snapshot, error) {
 			s.MailOlder[box] = ui.OlderMail{N: o.N, Unread: o.Unread}
 			unread[box] = o.Unread
 		}
-		for _, e := range entries[i] {
-			m := e.Message
-			root := m.ID
-			if len(m.References) > 0 {
-				root = m.References[0]
-			}
-			s.Mail = append(s.Mail, ui.MailRow{Box: box, ID: m.ID, Root: root, From: m.From, To: m.To, Subject: m.Subject,
-				Kind: m.Kind, Task: m.Task, Date: m.Date, Seen: e.Seen, Flagged: e.Flagged})
-			if !e.Seen {
-				unread[box]++
-			}
-		}
+	}
+	var recent map[string]int
+	s.Mail, recent = b.mailRows.of(boxes, entries)
+	for box, n := range recent {
+		unread[box] += n
 	}
 	for i := range s.Agents {
 		s.Agents[i].Unread = unread[s.Agents[i].Name]
@@ -407,6 +436,48 @@ func (b *tuiBackend) Load() (ui.Snapshot, error) {
 		}
 	}
 	return s, nil
+}
+
+// mailRows are the mailboxes' messages as the UI shows them, made again only for other entries (T-44).
+type mailRows struct {
+	mu      sync.Mutex // loads can overlap
+	boxes   []string
+	entries [][]mail.Entry
+	rows    []ui.MailRow
+	unread  map[string]int
+}
+
+// of returns the rows of boxes, whose messages are entries, and how many of them are unread by box.
+// Callers share both and mustn't change them.
+func (r *mailRows) of(boxes []string, entries [][]mail.Entry) ([]ui.MailRow, map[string]int) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	// The Lister returns the same entries while a mailbox is unchanged.
+	if slices.Equal(boxes, r.boxes) && slices.EqualFunc(entries, r.entries, func(a, b []mail.Entry) bool {
+		return len(a) == len(b) && (len(a) == 0 || &a[0] == &b[0])
+	}) {
+		return r.rows, r.unread
+	}
+	n := 0
+	for _, es := range entries {
+		n += len(es)
+	}
+	r.boxes, r.entries, r.rows, r.unread = boxes, entries, make([]ui.MailRow, 0, n), map[string]int{}
+	for i, box := range boxes {
+		for _, e := range entries[i] {
+			m := e.Message
+			root := m.ID
+			if len(m.References) > 0 {
+				root = m.References[0]
+			}
+			r.rows = append(r.rows, ui.MailRow{Box: box, ID: m.ID, Root: root, From: m.From, To: m.To, Subject: m.Subject,
+				Kind: m.Kind, Task: m.Task, Date: m.Date, Seen: e.Seen, Flagged: e.Flagged})
+			if !e.Seen {
+				r.unread[box]++
+			}
+		}
+	}
+	return r.rows, r.unread
 }
 
 // currentTask is the open task the agent owns that changed most recently.
@@ -769,7 +840,7 @@ func (b *tuiBackend) nudgeRows(unreadMail func(box string) ([]mail.Entry, error)
 	if err != nil {
 		return nil, err
 	}
-	wakes, err := b.wakes.Read(p.wakeLog())
+	wakes, err := b.wakesOf(p)
 	if err != nil {
 		return nil, err
 	}
