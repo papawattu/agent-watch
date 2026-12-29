@@ -20,7 +20,7 @@ const (
 	nobodyTopic = "nobodys-move"
 )
 
-// taskTopic is every kind of reminder about one task.
+// taskTopic is on every kind of reminder about one task.
 func taskTopic(id string) string { return "task:" + id }
 
 // holdsBuilder reports whether t keeps its owner from taking another task: until it is approved.

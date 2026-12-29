@@ -1469,7 +1469,7 @@ func (w *Watcher) work(name string, as *agentState, tasks []*task.Task, now time
 			continue
 		}
 		if rec != nil && rec.Count >= 1+w.maxReminders() {
-			if err := w.escalate(name, mine[k], rec, now); err != nil {
+			if err := w.escalate(name, mine[k], rec, tasks, now); err != nil {
 				return err
 			}
 			rec.Escalated = true
@@ -1546,13 +1546,12 @@ func (w *Watcher) untold(name string, as *agentState) ([]string, error) {
 	return out, nil
 }
 
-func (w *Watcher) escalate(name string, t *task.Task, rec *workRec, now time.Time) error {
-	_, err := w.Store.Send(&mail.Message{From: mail.Watcher, To: w.managers(name), Kind: "status", Task: t.ID, Topic: taskTopic(t.ID),
+func (w *Watcher) escalate(name string, t *task.Task, rec *workRec, tasks []*task.Task, now time.Time) error {
+	return w.sendAbout(t, &mail.Message{From: mail.Watcher, To: w.managers(name), Kind: "status", Task: t.ID, Topic: taskTopic(t.ID),
 		Subject: fmt.Sprintf("%s hasn't moved %s after %d nudges", name, t.ID, rec.Count),
 		Body: fmt.Sprintf("%s (%s) has been %s for %s and is %s's move. The watcher nudged %s %d times while it was idle, and it didn't move the task.\n"+
 			"Look at it with `aw peek %s`, then reassign, unblock or ask. If it waits for something outside the team, `aw task wait %s --until \"...\"` stops these.\n",
-			t.ID, oneLine(t.Title, maxSubject), t.State, ago(now.Sub(t.Updated)), name, name, rec.Count, name, t.ID)})
-	return err
+			t.ID, oneLine(t.Title, maxSubject), t.State, ago(now.Sub(t.Updated)), name, name, rec.Count, name, t.ID)}, tasks, now)
 }
 
 // alerts mails the human once per episode about an agent stuck busy or at a prompt (D53).
@@ -1629,6 +1628,8 @@ func (w *Watcher) staleTasks(st *state, tasks []*task.Task, now time.Time, r *Re
 	}
 	open := map[string]bool{}
 	stuck := false // a task nobody can move, not reported yet
+	var due []*task.Task
+	var keys []string // their st.Stale
 	for _, t := range tasks {
 		if !t.Open() || t.State == task.Blocked {
 			continue
@@ -1647,32 +1648,31 @@ func (w *Watcher) staleTasks(st *state, tasks []*task.Task, now time.Time, r *Re
 		if now.Sub(since) < or(w.TaskStale, time.Hour) || st.Stale[t.ID] == key {
 			continue
 		}
-		movers := w.movers(t)
 		if w.noReviewer(t) { // D238
-			if _, err := w.Store.Send(&mail.Message{From: mail.Watcher, To: w.managers(), Kind: "status", Task: t.ID, Topic: taskTopic(t.ID),
+			if err := w.sendAbout(t, &mail.Message{From: mail.Watcher, To: w.managers(), Kind: "status", Task: t.ID, Topic: taskTopic(t.ID),
 				Subject: fmt.Sprintf("%s has been %s for %s with no reviewer", t.ID, t.State, ago(now.Sub(t.Updated))),
 				Body: fmt.Sprintf("%s (%s) is in review, and nobody is its reviewer.\nGive it one: aw task assign %s %s --reviewer <reviewer>\n",
-					t.ID, oneLine(t.Title, maxSubject), t.ID, cmp.Or(t.Owner, "<owner>"))}); err != nil {
+					t.ID, oneLine(t.Title, maxSubject), t.ID, cmp.Or(t.Owner, "<owner>"))}, tasks, now); err != nil {
 				return err
 			}
 			st.Stale[t.ID] = key
 			r.Stale = append(r.Stale, t.ID)
 			continue
 		}
-		if len(movers) == 0 {
+		if len(w.movers(t)) == 0 {
 			if !w.Summary && t.Waiting() == "" {
 				st.Stale[t.ID], stuck = key, true
 				r.Stale = append(r.Stale, t.ID)
 			}
 			continue
 		}
-		if _, err := w.Store.Send(&mail.Message{From: mail.Watcher, To: w.managers(movers...), Kind: "status", Task: t.ID, Topic: taskTopic(t.ID),
-			Subject: fmt.Sprintf("%s has been %s for %s", t.ID, t.State, ago(now.Sub(t.Updated))),
-			Body: fmt.Sprintf("%s (%s) hasn't changed for %s. It's %s's move.\nCheck it with `aw task show %s`, then reassign, block or unblock it.\n",
-				t.ID, oneLine(t.Title, maxSubject), ago(now.Sub(t.Updated)), strings.Join(movers, ", "), t.ID)}); err != nil {
-			return err
-		}
-		st.Stale[t.ID] = key
+		due, keys = append(due, t), append(keys, key)
+	}
+	if err := w.remindStale(due, tasks, now); err != nil {
+		return err
+	}
+	for i, t := range due {
+		st.Stale[t.ID] = keys[i]
 		r.Stale = append(r.Stale, t.ID)
 	}
 	if stuck {

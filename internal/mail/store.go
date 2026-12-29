@@ -187,10 +187,15 @@ func (s *Store) replace(box string, m *Message) {
 	}
 	for _, e := range es {
 		o := e.Message
-		if o.Topic == m.Topic && o.From == m.From && o.ID != m.ID && !e.Flagged && !e.Replied {
+		if shareTopic(o, m) && o.From == m.From && o.ID != m.ID && !e.Flagged && !e.Replied {
 			_ = s.retire(box, e)
 		}
 	}
+}
+
+func shareTopic(a, b *Message) bool {
+	bs := strings.Fields(b.Topic)
+	return slices.ContainsFunc(strings.Fields(a.Topic), func(t string) bool { return slices.Contains(bs, t) })
 }
 
 // retire moves an unread message to trash/, unless it has been read since e was listed. Reading,
@@ -231,7 +236,7 @@ func (s *Store) replacement(box, ref string) (Entry, error) {
 		return Entry{}, err
 	}
 	for _, e := range slices.Backward(es) {
-		if e.Message.Topic == o.Message.Topic && e.Message.From == o.Message.From && e.sentAt.After(o.sentAt) {
+		if shareTopic(e.Message, o.Message) && e.Message.From == o.Message.From && e.sentAt.After(o.sentAt) {
 			return e, nil
 		}
 	}

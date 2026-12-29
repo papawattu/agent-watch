@@ -2,6 +2,7 @@ package watch
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -230,7 +231,18 @@ func TestRollingReminder(t *testing.T) {
 			other := fx.task("T-2", task.Assigned, "builder-2", 10*time.Minute)
 			fx.setTasks(x, other)
 			fx.tick()
-			old := one(t, "assigned", about(fx.inbox("orchestrator"), "T-1 has been assigned"))
+			on := func(id string) (out []*mail.Message) {
+				for _, m := range fx.inbox("orchestrator") {
+					if slices.Contains(strings.Fields(lists(m)), id) {
+						out = append(out, m)
+					}
+				}
+				return out
+			}
+			old := one(t, "both, in one mail (D253)", fx.inbox("orchestrator"))
+			if lists(old) != "T-1 T-2" {
+				t.Fatalf("first is about %s", lists(old))
+			}
 			if read {
 				if _, err := fx.store.Read("orchestrator", old.ID); err != nil {
 					t.Fatal(err)
@@ -241,21 +253,21 @@ func TestRollingReminder(t *testing.T) {
 			fx.clk.Add(15 * time.Minute)
 			fx.w = fx.restarted()
 			fx.w.TaskStale, fx.w.MaxReminders = 10*time.Minute, &zero
-			fx.tick() // the escalation
-			ms := about(fx.inbox("orchestrator"), "T-1")
+			fx.tick() // the escalations, one for each task
+			ms := on("T-1")
 			if want := "builder-1 hasn't moved T-1 after 1 nudges"; ms[len(ms)-1].Subject != want {
 				t.Fatalf("last is %q", ms[len(ms)-1].Subject)
 			}
 			if read && (len(ms) != 2 || ms[0].ID != old.ID) || !read && len(ms) != 1 {
 				t.Fatalf("%d reminders about T-1", len(ms))
 			}
-			if len(about(fx.inbox("orchestrator"), "T-2")) != 1 {
-				t.Fatal("each task has its own")
+			if ms := on("T-2"); ms[len(ms)-1].Subject != "builder-2 hasn't moved T-2 after 1 nudges" || len(ms) != len(on("T-1")) {
+				t.Fatalf("each task has its own: %d about T-2, last %q", len(ms), ms[len(ms)-1].Subject)
 			}
 			x.State, x.Updated = task.InProgress, fx.clk.Now()
 			fx.clk.Add(10 * time.Minute)
 			fx.tick()
-			if ms = about(fx.inbox("orchestrator"), "T-1"); ms[len(ms)-1].Subject != "T-1 has been in-progress for 10m" || !read && len(ms) != 1 {
+			if ms = on("T-1"); ms[len(ms)-1].Subject != "T-1 has been in-progress for 10m" || !read && len(ms) != 1 {
 				t.Fatalf("then stale again: %d, last %q", len(ms), ms[len(ms)-1].Subject)
 			}
 		})
