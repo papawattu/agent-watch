@@ -43,6 +43,8 @@ The data exists, but outside aw:
 ### 4. CLI
 `aw usage [--since 24h] [--by agent|wake|model|task] [--json]` gives the same numbers, for scripts, the lessons digest and the orchestrator.
 
+By agent it also shows the prompt cache (D245): its lifetime, the cold starts (turns after it had expired), the tokens they wrote again, and the rebuilds with another cause.
+
 ### 5. Budgets (optional)
 - `[settings] daily_budget = 20.0` (USD) and `burn_alert = 50000` (tokens per minute).
 - The watcher mails the human once when the day's cost passes the budget, and once per episode when an agent burns faster than `burn_alert` for 5 minutes. It never stops an agent itself (Q3).

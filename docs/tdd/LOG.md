@@ -4511,3 +4511,18 @@ The gap: when a remote task's Loop fails, D118 blocks the task. When the human u
 - **A longer grace in four tests** (TestAutoMergeCheck, TestAutoMergeAfterRevert, TestAutoMergeWaitsForPush, TestAutoMergeFixAfterRevert): they expect the check's result on the same tick, and 2 seconds can be too short for that on a loaded machine. They give the check a minute. It is a limit, not a wait: a check that is done goes on at once.
 - **Measured** with -race on 16 cores, load in brackets: 362 s before (36 to 59); 160 s (59 to 76), 164 s (76 to 67), 143 s (67 to 61) after. All three green.
 - **Test:** TestCheckLimitsPerProject: the defaults, and one project's limit doesn't stop another's check.
+
+## Cycle 147: aw usage shows cold starts (D245, T-39)
+
+- **Why.** A provider drops a cached prompt after a time without use, and the next turn writes it again at a higher price. The human asked for a cache warmer; this is the measure for before and after it.
+- **D245.**
+  - **The lifetime comes from the transcript,** per turn: Claude Code says how much it wrote for 1 hour and for 5 minutes, pi only how much for 1 hour. Nothing said is `unknown`, never a default. A turn with some of each counts as the longer. A turn that wrote nothing keeps the lifetime of the one before it, if the model is the same.
+  - **A rebuild** is a turn that found less than half of what the turn before it had in the cache, and for which less than half of its own prompt came from the cache. The start of the prompt is often still there, as other sessions share it (about 11k tokens here).
+  - **A cold start** is a rebuild that came later than the lifetime after the turn before it, and wrote at least half of the earlier context again. Any other rebuild has the cause `compaction` (the transcript records it), `model` (switched), or `unknown`: too early, a lifetime that isn't known, or a much smaller context with no compaction recorded. Compaction and a switched model come first, also after the lifetime: the context would have been written again anyway.
+  - **Written again** are the tokens that were cached and had to be written once more, not what was new in that turn.
+  - **Turns that don't count:** Claude Code's `<synthetic>` messages, which no model wrote and which are most of the messages in some transcripts, and sub-agents' turns in the same file. The first turn of a session has nothing to compare with.
+  - **Shown** in a second table of `aw usage`, by agent, as the first one is nearly 80 columns wide already. `--json` has `cache_lifetimes`, `cold_starts` (null when no lifetime is known), `cold_tokens` and `rebuilds` with every `--by`. A cold start counts in the period of its own turn.
+  - `usage-offsets.json` has a new version, so the TUI reads the transcripts once in full after the update.
+- **Limits.** The time is that of the first line of each reply, not of the request, so a cold start within a minute or so of the lifetime can come out as `unknown`. The TUI doesn't show any of this.
+- **Tests:** TestColdStarts (24 transcripts), TestColdStartsPerSession, TestPiCacheLife, TestColdStartsAfterRestore (stopped after every line), TestSumCache, TestUsageColdStarts.
+- **Mutants caught:** 22, three of them only after tests were added.

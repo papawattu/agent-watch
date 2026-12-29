@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -76,6 +77,58 @@ func TestUsageCLI(t *testing.T) {
 		[]byte("\n[prices.\"claude-opus-5-5\"]\ninput = 5\noutput = 25\ncache_write = 10\ncache_read = 0.5\n")...), 0o644)
 	if out := e.run("", "usage"); !strings.Contains(out, "$0.36") {
 		t.Fatalf("priced: %s", out)
+	}
+}
+
+// T-39 (D245): cold starts per agent, in the table at 80 columns and in --json, for the period.
+func TestUsageColdStarts(t *testing.T) {
+	t.Parallel()
+	e := usageEnv(t)
+	turn := func(id, at string, read, write int) string {
+		return fmt.Sprintf(`{"type":"assistant","timestamp":"2026-12-05T%s:00.000Z","message":{"id":%q,"model":"claude-opus-5-5","content":[],"usage":{"input_tokens":2,"output_tokens":9,"cache_read_input_tokens":%d,"cache_creation_input_tokens":%d,"cache_creation":{"ephemeral_1h_input_tokens":%d,"ephemeral_5m_input_tokens":0}}}}`, at, id, read, write, write) + "\n"
+	}
+	boundary := `{"type":"system","subtype":"compact_boundary"}` + "\n"
+	path := filepath.Join(e.vars["HOME"], ".claude", "projects", "-w", "11111111-1111-4111-8111-111111111111.jsonl")
+	os.WriteFile(path, []byte(turn("a", "04:00", 0, 90_000)+turn("b", "06:00", 11_000, 80_000)+turn("c", "07:30", 11_000, 81_000)+
+		boundary+turn("d", "07:31", 11_000, 20_000)+turn("e", "09:20", 11_000, 21_000)), 0o644)
+
+	table := func(args ...string) map[string]string {
+		t.Helper()
+		_, cache, ok := strings.Cut(e.run("", append([]string{"usage"}, args...)...), "\n\n")
+		if !ok {
+			t.Fatal("no second table")
+		}
+		out := map[string]string{}
+		for _, l := range strings.Split(cache, "\n") {
+			if len(l) > 80 {
+				t.Errorf("wider than 80 columns: %q", l)
+			}
+			if f := strings.Fields(l); len(f) > 0 {
+				out[f[0]] = strings.Join(f[1:], " ")
+			}
+		}
+		return out
+	}
+	got := table()
+	if got["AGENT"] != "CACHE COLD REWRITTEN OTHER REBUILDS" || got["orchestrator"] != "1h 3 179.0k 1 compaction" || got["qa"] != "unknown - - -" {
+		t.Fatalf("all: %q", got)
+	}
+	// The turn before the period still tells that its first turn was cold.
+	if got := table("--since", "1h"); got["orchestrator"] != "1h 1 20.0k -" {
+		t.Fatalf("--since 1h: %q", got)
+	}
+	var rows []map[string]any
+	if err := json.Unmarshal([]byte(e.run("", "usage", "--json")), &rows); err != nil {
+		t.Fatal(err)
+	}
+	if o := rows[0]; o["cold_starts"] != float64(3) || o["cold_tokens"] != float64(179_000) || fmt.Sprint(o["rebuilds"]) != "map[compaction:1]" || fmt.Sprint(o["cache_lifetimes"]) != "[1h]" {
+		t.Fatalf("json: %v", o)
+	}
+	if q := rows[1]; q["cold_starts"] != nil || fmt.Sprint(q["cache_lifetimes"]) != "[unknown]" {
+		t.Fatalf("json without a lifetime: %v", q)
+	}
+	if out := e.run("", "usage", "--by", "model"); strings.Contains(out, "REWRITTEN") {
+		t.Fatalf("the cache table is per agent:\n%s", out)
 	}
 }
 
