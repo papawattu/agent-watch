@@ -29,6 +29,10 @@ func TestRedraw(t *testing.T) {
 	if redrawn(turnsMsg{turns: turns, gen: a.gen}) {
 		t.Error("the same turns were drawn again")
 	}
+	if redrawn(tickMsg{}) {
+		t.Error("a tick was drawn before the load it starts")
+	}
+	a.loads = 0
 	today := a.usedToday()
 	if a.View(); a.usedToday() != today {
 		t.Error("today's turns were summed again with none new")
@@ -36,6 +40,7 @@ func TestRedraw(t *testing.T) {
 	for what, msgs := range map[string][]any{
 		"a load":                      {loadedMsg{snap: a.snap, gen: a.gen}},
 		"a load, then the same turns": {loadedMsg{snap: a.snap, gen: a.gen}, turnsMsg{turns: turns, gen: a.gen}},
+		"a load, then a tick":         {loadedMsg{snap: a.snap, gen: a.gen}, tickMsg{}},
 		"nothing":                     nil, // View by itself draws what is so now
 	} {
 		if !redrawn(msgs...) {

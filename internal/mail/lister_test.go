@@ -47,6 +47,12 @@ func TestLister(t *testing.T) {
 	if &a[0] != &b[0] {
 		t.Error("an unchanged mailbox was listed again")
 	}
+	if _, err := s.Send(&Message{From: "human", To: []string{"qa"}, Subject: "x", Kind: "status"}); err != nil {
+		t.Fatal(err)
+	}
+	if es := check("one more", 10); len(es) != 4 {
+		t.Errorf("%d entries after a 4th message", len(es))
+	}
 	check("another limit", 2)
 	check("all", 0)
 	for _, change := range []struct {

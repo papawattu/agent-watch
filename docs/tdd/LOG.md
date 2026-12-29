@@ -4547,3 +4547,17 @@ The gap: when a remote task's Loop fails, D118 blocks the task. When the human u
 
 - **Why.** The test ran `aw health` with the default `disk_min` (5GB) against the real disk, so `make test` was red on any branch while the temp dir had less than that free.
 - **D246.** Only the test was wrong. It sets `disk_min = "1B"`, so the free space is still read and shown, but doesn't decide the result. The levels themselves are tested in TestChecks with a free space of its own, and the default in internal/config. No other test runs the health checks on the real disk.
+
+## Cycle 150: an idle TUI uses little CPU (D248, T-44)
+
+- **Why.** An open `aw tui` on coxswain used 90 to 94% of a core all the time. main did it too: 74.4% over 5 minutes on a copy of that project, plus 23.6% in the tmux processes it started.
+- **The cause,** from a CPU profile: each second all 69,562 turns were copied, sorted, attributed to wakes and tasks (31%) and put in buckets for the rates (12%), and the garbage of that collected (22%). The task files and `typed.jsonl` were parsed twice and the mailboxes listed twice per refresh, and tmux was started about 17 times.
+- **D248.** The TUI still refreshes each second, but does again only what has changed.
+  - **Files:** `fsutil.Stamp` says whether a file or directory is as it was: same time, size and inode, and older than 2 seconds when it was read, since two changes can fall in one tick of the file system's clock. `fsutil.Cache`, `mail.Lister` and `task.Lister` read again only what isn't. This holds for mailboxes, tasks, wakes, session records, plan directories and Claude Code's project directories.
+  - **Turns:** `Reader.Attributed` keeps the turns before the first one that changed and builds the next slice in the one before the last. With nothing new it returns the same slice. Callers mustn't change the turns, or keep them past the second call after.
+  - **tmux** is asked once per refresh, and every agent's state comes from that answer.
+  - **Drawing:** a tick and turns that are the same don't draw again; the load between them does. Today's sums are kept until there are new turns or a new day.
+  - `usage-offsets.json` is written after 8 MB of new transcript instead of 1 MB. After a crash that much is read again; a normal exit still saves.
+- **Result,** old and new at the same time for 5 minutes on that copy, while its agents wrote transcripts: 74.4% → 6.8% of a core in the TUI, 23.6% → 5.6% in its child processes. Both screens showed the same.
+- **Limits.** What is left in the child processes is mostly one `tmux list-sessions` a second. The first read after a start costs what it did. A file changed without a new time, size or inode isn't noticed.
+- **Tests:** TestTUIRefreshWork (the guard: a refresh with nothing new asks tmux once and reads nothing again, and what is new shows in the next one), TestAttributedAsAfresh (random changes against a fresh reader), TestAttributedWork, BenchmarkAttributed, TestRedraw, TestLister in mail and task, TestScanSeesChanges, TestSourcesAppear, TestStamp, TestRates.
