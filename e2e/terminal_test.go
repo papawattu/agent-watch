@@ -1,6 +1,7 @@
 package e2e
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -38,6 +39,15 @@ func TestE2ETUITerminal(t *testing.T) {
 		})
 	}
 	line := func(l string) { t.Helper(); s.typeText(l); s.send("Enter") }
+	// clear empties the screen and waits until it has: it would wipe what is typed meanwhile, and sh
+	// doesn't show that again (T-49). Each marker is new, as the last one may still be on the screen.
+	clears := 0
+	clear := func() {
+		t.Helper()
+		clears++
+		line(fmt.Sprintf("clear; echo cleared-$((%d+100))", clears))
+		s.shows(fmt.Sprintf("cleared-%d", clears+100))
+	}
 
 	open()
 	line("env | grep ^AW_ | cut -d= -f1 | tr '\\n' ' '; echo vars-end; echo dir=$(pwd) sh=$SHELL")
@@ -63,7 +73,7 @@ func TestE2ETUITerminal(t *testing.T) {
 
 	// A second window, opened with tmux's own keys: still the human's shell, and what runs in the window
 	// that isn't shown counts for aw down as well. On the first server, the one with an agent's environment.
-	line("clear")
+	clear()
 	line("sleep 4321")
 	s.shows("sleep 4321")
 	s.send("C-b", "c")
@@ -81,7 +91,7 @@ func TestE2ETUITerminal(t *testing.T) {
 	s.send("C-c")
 
 	// ctrl-q: the shell and its command go on, and the next ! shows them.
-	line("clear")
+	clear()
 	line("X=kept; sleep 3210")
 	s.shows("sleep 3210")
 	s.send("C-q")
