@@ -4673,3 +4673,4 @@ The gap: when a remote task's Loop fails, D118 blocks the task. When the human u
 - **Limits.** A version too long for the free cells is still cut, with `…`, rather than covering a hint (D230). A release candidate has room at every width that shows the logo; a build many commits after a long tag may not.
 - **Red:** TestShort said `abc1234` for `dev`; TestHeaderVersion found the hash from 59 columns on.
 - **Tests:** TestShort (candidates, hashes, a hash of digits only, nothing at all); TestHeaderVersion (`:agents` and `:usage`, 40 to 200 columns, with colours and in ascii); TestVersion.
+- **Mutants caught:** 7: a hash kept, only a plain tag taken as a release, no `+N`, no `*`, the whole version in the header, cut to the logo's width, no look at the room.
