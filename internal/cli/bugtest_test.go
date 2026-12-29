@@ -142,6 +142,25 @@ func TestReviewRequestForBugSends(t *testing.T) {
 	}
 }
 
+// D236: an owner who left the team doesn't stop the human's review-request, and the line is there.
+func TestReviewRequestForBugOwnerLeft(t *testing.T) {
+	e := gitProject(t)
+	team := "[team]\norchestrator = 1\nreviewer = 1\nqa = 1\n"
+	e.team(team + "builder = 1\n")
+	e.run("", "task", "new", "-s", "Feature")
+	e.run("qa", "task", "report", "--for", "T-1", "-s", "Login breaks", "-m", "```checks\nmake test\n```\n")
+	e.run("orchestrator", "task", "assign", "T-2", "builder", "--reviewer", "reviewer")
+	e.git(e.root, "branch", "aw/builder/T-2", "main")
+	if err := e.project().Tasks.SetBranch("builder", "T-2", "aw/builder/T-2"); err != nil {
+		t.Fatal(err)
+	}
+	e.team(team)
+	e.run("", "mail", "send", "reviewer", "-s", "Review", "--kind", "review-request", "--task", "T-2", "-m", "please")
+	if m := e.latest("reviewer"); strings.Count(m, flagged) != 1 {
+		t.Errorf("mail:\n%s", m)
+	}
+}
+
 // D236: the test of a bug fix that was merged and reverted is still the branch's: it comes back with
 // the next merge (D239).
 func TestReviewRequestForBugReverted(t *testing.T) {

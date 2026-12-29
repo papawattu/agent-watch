@@ -13,12 +13,14 @@ Only the task's reviewer may send `approved` or `changes-requested`, and only wh
 ## A bug needs a regression test
 A task with `Type: bug` leaves a test behind that fails without the fix and passes with it. The review-request names it. For a remote builder, a line in the task's `checks` block that does the same counts too.
 
-- See it fail: put the fixed files, not the test, back as they were, run the test, then undo that.
+- See it fail in a scratch worktree, where the fix is taken out and the test stays. Not in your own: the watcher reports edits there.
   ```sh
-  git restore --source "$(git merge-base <integration branch> HEAD)" -- <fixed files>
+  d=$(mktemp -d) && git worktree add --detach "$d" HEAD && cd "$d"
+  git restore --source "$(git merge-base <integration branch> HEAD)" -- <files the fix changed or added>
   # run the test: it has to fail
-  git restore .
+  cd - && git worktree remove --force "$d"
   ```
+  A file that the fix added is deleted by this, as the old commit doesn't have it. The test has to fail because of the bug: one that only doesn't build any more shows nothing.
 - No such test, or one that passes without the fix: `changes-requested`.
 - The one exception is a bug that truly can't be tested. Your approval says why in one line.
 

@@ -54,7 +54,7 @@ func (p *project) flagNoTest(m *mail.Message) {
 	if err != nil || t.Type != "bug" || t.Branch == "" {
 		return
 	}
-	if a, _ := p.Config.Agent(t.Owner); a.Remote() && remote.HasChecks(t.Body) {
+	if a, ok := p.Config.Agent(t.Owner); ok && a.Remote() && remote.HasChecks(t.Body) {
 		return
 	}
 	integ := p.Config.Settings.IntegrationBranch
