@@ -846,7 +846,7 @@ func (b *tuiBackend) nudgeRows(unreadMail func(box string) ([]mail.Entry, error)
 	}
 	last := map[string]usage.Wake{}
 	for _, w := range wakes {
-		if w.Kind != usage.Heartbeat { // D249: it didn't wake the agent to anything
+		if w.Kind != usage.Heartbeat && w.Kind != usage.Enter { // D249: it didn't wake the agent to anything
 			last[w.Agent] = w
 		}
 	}
