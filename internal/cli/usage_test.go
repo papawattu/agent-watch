@@ -172,6 +172,14 @@ func TestUsagePiCache(t *testing.T) {
 	if got := line("qa"); got != "30m 1 40.1k -" {
 		t.Errorf("with one: %q", got)
 	}
+	b, err := newTUIBackend(e.deps("", &bytes.Buffer{}, &bytes.Buffer{}, ""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	turns, err := b.Turns()
+	if err != nil || turns[len(turns)-1].Rebuild != usage.Expired {
+		t.Errorf("the TUI's: %+v, %v", turns, err)
+	}
 }
 
 func mustRead(t *testing.T, p string) []byte {

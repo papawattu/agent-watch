@@ -259,6 +259,7 @@ func TestReminderGoesBeforeTheHeartbeat(t *testing.T) {
 		t.Fatal("a heartbeat behind the reminder, before its turn began")
 	}
 	fx.answer(true)
+	fx.w.IdleAfter = 1000 * time.Hour // the next reminder would go first
 	if fx.beat(56*time.Minute) != 1 {
 		t.Error("none after the reminder's turn")
 	}
