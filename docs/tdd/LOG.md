@@ -4390,3 +4390,15 @@ The gap: when a remote task's Loop fails, D118 blocks the task. When the human u
 - **Tests:** TestTaskStates (every state, with and without a wait), TestTaskListOrder, TestTaskListRoom (40 to 8 lines, with and without header and crumbs), TestTaskListWidths (24 to 200 columns), TestTaskListOneLine, TestTaskListEmpty, TestTaskListNoKeys, TestTaskListColours, TestTaskListGolden, TestSkinTimelineKeys, TestUIOptionsTaskList, and the settings in TestUISettings. Both `:agents` goldens have the list now.
 - **Mutants caught:** 27, in the groups, who moves, the order, the counts, the room, the widths and the old settings.
 - **Seen live** on this project's board at 60, 80 and 160 columns.
+
+## Cycle 140: told when a waiting task can go on, and of a review with no reviewer (D238, T-31)
+
+- **Why.** Two gaps from the review of T-27 (f641c738ff). The free-builder mail came only when a builder freed up, so a task waiting for T-n, with the builders free already, stood still after T-n was merged. And a task in review with no reviewer was only in the human's daily line, though a manager can give it one.
+- **D238.**
+  - **A wait is over** when every T-n in its text (`aw task wait --until`) is approved or further, or merged or further when the text has the word merged, whatever else it says. That goes for new and blocked tasks. A T-n that was closed or rejected, or that doesn't exist, won't come any more, so it holds nothing up; the mail gives each one's state, for the manager to judge. A text without a T-n, or that begins with the human, gives no mail. aw starts and assigns nothing.
+  - **Once per wait**, also when T-n goes back to its builder and is approved again. A new `aw task wait` is a new wait. The state file keeps which were told. After the update to this version, waits that are over already are told once.
+  - **One mail with T-27's.** It has the free-builder mail's topic, so an unread one is replaced. It always lists everything there is to set going at that moment, not only what is new, so replacing it loses nothing: `builder-1 is free: T-4 can go on, 1 new task to assign`. New tasks with no owner are listed only when a builder is free.
+  - **In review with no reviewer** for `task_stale`: one mail to the managers with the command that sets a reviewer. With no manager it stays with the human, as in D235.
+- **Limits.** The text isn't understood: "T-3 approved, T-4 merged" waits for both to be merged, and any T-n mentioned in passing counts.
+- **Tests:** TestWaitOver (26 waits, each new and blocked, each with a watcher restart), TestWaitOverRolling, TestWaitOverThenFree, TestReviewWithoutReviewer. TestFreeBuilderSignal has the new subject.
+- **Mutants caught:** 15: approved enough for merged, one of several enough, closed or missing tasks waited for, Merged with a capital, the human's waits, a task waiting for itself, told again after going back or never for a new wait, a restart, new tasks listed with nobody free, a freed builder with only such tasks, the reviewer mail missing, without a manager, or in the summary too. Two of them only after tests were added.

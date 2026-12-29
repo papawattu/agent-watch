@@ -117,7 +117,9 @@ aw watch --once       # one watcher pass: restart crashed agents, start new sess
                       #   .aw/state/typed.jsonl and counted by aw usage
                       #   Reminders: a newer one about a task replaces the unread older one. Nobody is
                       #   reminded of new tasks while every running builder has one; when a builder
-                      #   frees up, whoever assigns is told at once, with the new tasks. Tasks nobody on
+                      #   frees up, whoever assigns is told at once, with the new tasks; also when every
+                      #   T-n that aw task wait --until names is approved (or merged, when the text
+                      #   says so), and when a review has no reviewer for task_stale. Tasks nobody on
                       #   the team can move (in QA with no qa agent) are a line in your summary, or one
                       #   mail to you with the summary off
 aw schedule           # scheduled jobs: name, kind, every/at, last run, result, next (--json). The

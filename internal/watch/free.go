@@ -2,6 +2,7 @@ package watch
 
 import (
 	"fmt"
+	"maps"
 	"regexp"
 	"slices"
 	"strings"
@@ -54,10 +55,9 @@ func (w *Watcher) slots(statuses []agent.Status, tasks []*task.Task) map[string]
 	return out
 }
 
-var waitedTask = regexp.MustCompile(`\bT-[1-9][0-9]*\b`)
-
 // freed tells the managers, once and at once, that a builder can take a task while new ones wait
-// for an owner (D235). It also works out whether new tasks are anybody's business now: while every
+// for an owner (D235), or that the tasks another one waited for have got there (D238). One mail says
+// all there is to set going now, so that replacing an unread one loses nothing. It also works out whether new tasks are anybody's business now: while every
 // running builder has work nobody can take them, so nobody is reminded of them (st.NewHeld), and
 // their age for task_stale counts from when that ended.
 func (w *Watcher) freed(st *state, statuses []agent.Status, tasks []*task.Task, now time.Time, r *Report) error {
@@ -82,68 +82,158 @@ func (w *Watcher) freed(st *state, statuses []agent.Status, tasks []*task.Task, 
 		more = more || n > st.Slots[name]
 		st.Slots[name] = n
 	}
-	if first || !more {
+	freed := more && !first
+	b := w.board(tasks)
+	began := false // a task's wait ended since the last pass
+	told := map[string]string{}
+	for id, wait := range b.waits {
+		_, over := b.over[id]
+		if st.WaitOver[id] == wait {
+			told[id] = wait // also when what it waits for went back since: once is enough
+		} else if over {
+			began, told[id] = true, wait
+		}
+	}
+	st.WaitOver = told
+	if !(freed && len(b.unowned)+len(b.waiting)+len(b.ended) > 0) && !began {
 		return nil
 	}
-	var ready, waiting []string
+	var subject, what []string
+	body := ""
+	if len(free) > 0 {
+		is := "is"
+		if len(free) > 1 {
+			is = "are"
+		}
+		who := strings.Join(free, ", ") + " " + is + " free"
+		subject = []string{who}
+		body = who + ": no task to work on, or room for one more.\n\n"
+	}
+	if len(b.over) > 0 {
+		who := fmt.Sprintf("%d waiting tasks", len(b.over))
+		if len(b.over) == 1 {
+			who = slices.Collect(maps.Keys(b.over))[0]
+		}
+		what = append(what, who+" can go on")
+		body += "What these waited for is there:\n" + capped(b.ended) + "\nCheck that nothing else holds them. Then assign a new one, and aw task unblock T-n a blocked one.\n\n"
+	}
+	if n := len(b.unowned); n > 0 && len(free) > 0 {
+		what = append(what, fmt.Sprintf("%d new task%s to assign", n, plural(n)))
+		body += "New, with no owner:\n" + capped(b.unowned) + "\n\n"
+	}
+	if n := len(b.waiting); n > 0 && len(free) > 0 {
+		if len(what) == 0 {
+			what = append(what, fmt.Sprintf("%d new task%s waiting for another", n, plural(n)))
+		}
+		body += "New, still waiting for another task:\n" + capped(b.waiting) + "\n\n"
+	}
+	to := "<builder>"
+	if len(free) > 0 {
+		to = free[0]
+	}
+	body += fmt.Sprintf("Assign one: aw task assign T-n %s --reviewer <reviewer>\n", to)
+	if _, err := w.Store.Send(&mail.Message{From: mail.Watcher, To: w.managers(), Kind: "status", Topic: freeTopic,
+		Priority: "urgent", // status mail waits for the next wake (D204); this is the wake
+		Subject:  strings.Join(append(subject, strings.Join(what, ", ")), ": "), Body: body}); err != nil {
+		return fmt.Errorf("free builder mail: %w", err)
+	}
+	if freed {
+		r.Free = free
+	}
+	if began {
+		r.WaitOver = slices.Sorted(maps.Keys(b.over))
+	}
+	return nil
+}
+
+// board is what a manager can set going, a line for each task: new ones with no owner (unowned),
+// new and blocked ones whose wait for other tasks is over (ended), and new ones it isn't (waiting).
+// waits is each wait for other tasks, by the ID of who waits, with when it was set; over is those
+// of the tasks in ended.
+type board struct {
+	unowned, ended, waiting []string
+	waits, over             map[string]string
+}
+
+func (w *Watcher) board(tasks []*task.Task) board {
+	b := board{waits: map[string]string{}, over: map[string]string{}}
 	state := map[string]string{}
 	for _, t := range tasks {
 		state[t.ID] = t.State
 	}
 	for _, t := range tasks {
-		if t.State != task.New || t.Owner != "" {
+		if t.State != task.New && t.State != task.Blocked {
 			continue
 		}
 		line := "  " + t.ID
+		if t.State == task.Blocked {
+			line += " (blocked)"
+		}
 		if t.Priority != "" {
 			line += " (" + t.Priority + ")"
 		}
 		line += " " + oneLine(t.Title, maxSubject)
 		wait := t.Waiting()
 		if wait == "" {
-			ready = append(ready, line)
-			continue
-		}
-		if _, human := t.WaitsForHuman(); human {
-			continue
-		}
-		var on []string
-		for _, id := range waitedTask.FindAllString(wait, -1) {
-			if s := state[id]; s != "" && id != t.ID {
-				on = append(on, id+" is "+s)
+			if t.State == task.New && t.Owner == "" {
+				b.unowned = append(b.unowned, line)
 			}
+			continue
 		}
-		if len(on) > 0 {
-			waiting = append(waiting, line+": waits for "+oneLine(wait, maxSubject)+" ("+strings.Join(slices.Compact(on), ", ")+")")
+		on, over := waitsOn(t, state)
+		if len(on) == 0 {
+			continue
+		}
+		line += ": waits for " + oneLine(wait, maxSubject) + " (" + strings.Join(on, ", ") + ")"
+		b.waits[t.ID] = t.History[len(t.History)-1].At.UTC().Format(time.RFC3339Nano) + " " + wait
+		switch {
+		case over:
+			b.ended = append(b.ended, line)
+			b.over[t.ID] = b.waits[t.ID]
+		case t.State == task.New && t.Owner == "":
+			b.waiting = append(b.waiting, line)
 		}
 	}
-	if len(ready)+len(waiting) == 0 {
-		return nil
+	return b
+}
+
+var (
+	waitedTask = regexp.MustCompile(`\bT-[1-9][0-9]*\b`)
+	waitMerged = regexp.MustCompile(`(?i)\bmerged\b`)
+)
+
+// waitsOn is the tasks that t's wait text names, each with its state, and whether t need wait for
+// them no longer (D238): every one is approved or further, or merged or further when the text says
+// merged. One that was closed or rejected, or that doesn't exist, won't come: it holds nothing up,
+// and its state in the mail says so. None for a wait that names no other task, or is on the human.
+func waitsOn(t *task.Task, state map[string]string) (on []string, over bool) {
+	if _, human := t.WaitsForHuman(); human {
+		return nil, false
 	}
-	is := "is"
-	if len(free) > 1 {
-		is = "are"
+	wait := t.Waiting()
+	merged := waitMerged.MatchString(wait)
+	over = true
+	seen := map[string]bool{t.ID: true}
+	for _, id := range waitedTask.FindAllString(wait, -1) {
+		if seen[id] {
+			continue
+		}
+		seen[id] = true
+		s, ok := state[id]
+		if !ok {
+			on = append(on, id+" doesn't exist")
+			continue
+		}
+		on = append(on, id+" is "+s)
+		switch s {
+		case task.InQA, task.QAPassed, task.QAFailed, task.Accepted, task.Rejected, task.Closed:
+		case task.Approved:
+			over = over && !merged
+		default:
+			over = false
+		}
 	}
-	who := strings.Join(free, ", ") + " " + is + " free"
-	what := fmt.Sprintf("%d new task%s to assign", len(ready), plural(len(ready)))
-	if len(ready) == 0 {
-		what = fmt.Sprintf("%d new task%s waiting for another", len(waiting), plural(len(waiting)))
-	}
-	body := who + ": no task to work on, or room for one more.\n"
-	if len(ready) > 0 {
-		body += "\nNew, with no owner:\n" + capped(ready) + "\n"
-	}
-	if len(waiting) > 0 {
-		body += "\nNew, waiting for another task (see whether it still does):\n" + capped(waiting) + "\n"
-	}
-	body += fmt.Sprintf("\nAssign one: aw task assign T-n %s --reviewer <reviewer>\n", free[0])
-	if _, err := w.Store.Send(&mail.Message{From: mail.Watcher, To: w.managers(), Kind: "status", Topic: freeTopic,
-		Priority: "urgent", // status mail waits for the next wake (D204); this is the wake
-		Subject:  who + ": " + what, Body: body}); err != nil {
-		return fmt.Errorf("free builder mail: %w", err)
-	}
-	r.Free = free
-	return nil
+	return on, over && len(on) > 0
 }
 
 // capped joins lines, at most 20 of them.
@@ -160,11 +250,17 @@ func capped(lines []string) string {
 func (w *Watcher) nobodys(tasks []*task.Task, now time.Time) []*task.Task {
 	var out []*task.Task
 	for _, t := range tasks {
-		if t.Open() && t.State != task.Blocked && t.Waiting() == "" && now.Sub(t.Updated) >= or(w.TaskStale, time.Hour) && len(w.movers(t)) == 0 {
+		if t.Open() && t.State != task.Blocked && t.Waiting() == "" && now.Sub(t.Updated) >= or(w.TaskStale, time.Hour) && len(w.movers(t)) == 0 && !w.noReviewer(t) {
 			out = append(out, t)
 		}
 	}
 	return out
+}
+
+// noReviewer: t is in review and has no reviewer, so it is nobody's move, but a manager can give it
+// one (D238).
+func (w *Watcher) noReviewer(t *task.Task) bool {
+	return t.State == task.InReview && t.Reviewer == "" && len(w.ReportTo) > 0
 }
 
 // nobodysLine lists them for the human in one line; "" for none.
