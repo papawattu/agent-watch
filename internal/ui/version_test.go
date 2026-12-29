@@ -23,9 +23,12 @@ func TestHeaderVersion(t *testing.T) {
 		{"dev", "dev"},
 		{"v10.20.30-1234-g" + hash + "-dirty", ""}, // too long for some widths
 	}
-	header := func(w int, view, v string) []string {
+	at := func(w int, view string) *harness {
 		h := newH(t, w, 24)
 		h.cmd(view)
+		return h
+	}
+	header := func(h *harness, v string) []string {
 		h.a.opts.Version = v
 		return strings.Split(ansi.Strip(strings.Join(h.a.header(), "\n")), "\n")
 	}
@@ -33,9 +36,10 @@ func TestHeaderVersion(t *testing.T) {
 		restore := SetColorProfile(colours)
 		for _, view := range []string{"agents", "usage"} { // :usage has the longest last line of hints
 			for w := 40; w <= 200; w++ {
-				plain := header(w, view, "dev")
+				h := at(w, view)
+				plain := header(h, "dev")
 				for _, c := range versions {
-					got := header(w, view, c.v)
+					got := header(h, c.v)
 					if len(got) != len(plain) {
 						t.Fatalf("%s, %d columns, %s: %d lines", view, w, c.v, len(got))
 					}
@@ -57,7 +61,7 @@ func TestHeaderVersion(t *testing.T) {
 				}
 			}
 		}
-		if l := header(200, "agents", "v10.20.30-1234-g"+hash+"-dirty")[3]; !strings.HasSuffix(l, " v10.20.30+1234*") {
+		if l := header(at(200, "agents"), "v10.20.30-1234-g"+hash+"-dirty")[3]; !strings.HasSuffix(l, " v10.20.30+1234*") {
 			t.Errorf("a long one at 200 columns: %q", l)
 		}
 		restore()
