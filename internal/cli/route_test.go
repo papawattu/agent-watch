@@ -64,6 +64,7 @@ var (
 // D232: each kind that moves a task, sent by whoever sends it in the full team: with no address,
 // and with half the team named in to and cc.
 func TestRouteFullTeam(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		kind, by, want, state string
 		before                []string
@@ -112,6 +113,7 @@ func TestRouteFullTeam(t *testing.T) {
 
 // D232: with nobody on the team to act, the human hears; the managers don't in their place.
 func TestRouteNoHolder(t *testing.T) {
+	t.Parallel()
 	const small = "[team]\norchestrator = 1\nbuilder = 1\nreviewer = 1\n"
 	for _, tc := range []struct {
 		kind, by string
@@ -151,6 +153,7 @@ func TestRouteNoHolder(t *testing.T) {
 
 // D232: nobody is mailed what they sent themselves, and the move is still made.
 func TestRouteSenderActsNext(t *testing.T) {
+	t.Parallel()
 	e := initialised(t)
 	e.moved("builder-1")
 	out := e.run("orchestrator", "mail", "send", "-s", "s", "--kind", "blocked", "--task", "T-1", "-m", "x")
@@ -165,6 +168,7 @@ func TestRouteSenderActsNext(t *testing.T) {
 // D232: copies to the human stay, and the human's own mail reaches everyone they name as well as
 // whoever acts next.
 func TestRouteHuman(t *testing.T) {
+	t.Parallel()
 	for _, args := range [][]string{{"human,architect"}, {"architect", "--cc", "human"}, {"--cc", "human"}} {
 		e := initialised(t)
 		e.moved("builder-1", inReview...)
@@ -189,6 +193,7 @@ func TestRouteHuman(t *testing.T) {
 
 // D232: a reply is routed like a new message, and what doesn't move a task goes where it's sent.
 func TestRouteOnlyMoves(t *testing.T) {
+	t.Parallel()
 	e := initialised(t)
 	e.moved("builder-1")
 	e.run("builder-1", "mail", "send", "reviewer", "--cc", "orchestrator", "-s", "rr", "--kind", "review-request", "--task", "T-1", "-m", "x")
@@ -216,6 +221,7 @@ func TestRouteOnlyMoves(t *testing.T) {
 // D232: a remote builder gets what its next round takes in. Its approved task is merged by aw's
 // rules when nobody holds merge, so then nobody is told to merge it.
 func TestRouteRemoteBuilder(t *testing.T) {
+	t.Parallel()
 	team := func(rules, devops bool) string {
 		s := "[team]\norchestrator = 1\nreviewer = 1\n"
 		if devops {
@@ -254,6 +260,7 @@ func TestRouteRemoteBuilder(t *testing.T) {
 
 // D232: aw's rules merge only a remote builder's task, so a local one's needs somebody.
 func TestRouteLocalBuilderWithRules(t *testing.T) {
+	t.Parallel()
 	e := initialised(t)
 	e.team("[team]\norchestrator = 1\nbuilder = 1\nreviewer = 1\n[auto]\nmerge = \"rules\"\n")
 	e.moved("builder", inReview...)
@@ -265,6 +272,7 @@ func TestRouteLocalBuilderWithRules(t *testing.T) {
 
 // D232: aw task list --changed is how a manager follows what it gets no mail about.
 func TestTaskListChanged(t *testing.T) {
+	t.Parallel()
 	e := initialised(t)
 	e.moved("builder-1", inReview...)
 	e.run("orchestrator", "task", "new", "-s", "Own") // T-2

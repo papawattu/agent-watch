@@ -47,6 +47,7 @@ func damageState(t *testing.T, e *env) string {
 
 // C1: aw doctor reports and exits 1; clean, it says so; --fix stops the orphan and repairs.
 func TestDoctorCmd(t *testing.T) {
+	t.Parallel()
 	e := initialised(t)
 	if out := e.run("", "doctor"); !strings.Contains(out, "no problems found") {
 		t.Fatalf("clean doctor: %q", out)
@@ -76,6 +77,7 @@ func TestDoctorCmd(t *testing.T) {
 
 // C2: aw who lists agents through a damaged state and warns with the doctor's findings.
 func TestWhoWarns(t *testing.T) {
+	t.Parallel()
 	e := initialised(t)
 	e.tmux.Sessions[tmux.SessionName("qa")] = &tmux.Session{Name: tmux.SessionName("qa")}
 	p := damageState(t, e)
@@ -103,6 +105,7 @@ func TestWhoWarns(t *testing.T) {
 
 // C3: aw watch refuses to run while another holds the project's lock.
 func TestWatchCmdLock(t *testing.T) {
+	t.Parallel()
 	e := initialised(t)
 	l, err := watch.TakeLock(watchLockPath(filepath.Join(e.root, ".aw")))
 	if err != nil {
@@ -115,6 +118,7 @@ func TestWatchCmdLock(t *testing.T) {
 
 // U2: the TUI backend lists agents through an unreadable state, and Problems names it.
 func TestTUIStateDamaged(t *testing.T) {
+	t.Parallel()
 	e := initialised(t)
 	e.tmux.Sessions[tmux.SessionName("qa")] = &tmux.Session{Name: tmux.SessionName("qa")}
 	p := damageState(t, e)
@@ -140,6 +144,7 @@ func TestTUIStateDamaged(t *testing.T) {
 // D173 (auto-loops A4): with [auto] merge = "rules" and no real reviewer, aw up refuses to start
 // the team and aw doctor reports it.
 func TestAutoMergeNeedsReviewerCLI(t *testing.T) {
+	t.Parallel()
 	e := gitProject(t)
 	os.WriteFile(filepath.Join(e.root, ".aw", "aw.toml"), []byte("[team]\norchestrator = 1\nbuilder = 1\n[auto]\nmerge = \"rules\"\n"), 0o644)
 	e.fails("", "no reviewer", "up", "--no-watch")

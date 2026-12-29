@@ -16,6 +16,7 @@ import (
 // claude-code's: 1M for a [1m] model and the ones Claude Code runs at 1M (D225), else 200k; else
 // unknown.
 func TestContextWindow(t *testing.T) {
+	t.Parallel()
 	pi := t.TempDir()
 	os.WriteFile(filepath.Join(pi, "models.json"), []byte(`{"providers":{
 		"vllm":{"models":[{"id":"qwen3.8-27b","contextWindow":131072},{"id":"small"}]},
@@ -55,6 +56,7 @@ func TestContextWindow(t *testing.T) {
 
 // H6 (D131): the watcher gets the hand-off settings, and reads usage for them alone.
 func TestHandoffWiring(t *testing.T) {
+	t.Parallel()
 	e := gitProject(t)
 	os.WriteFile(filepath.Join(e.root, ".aw", "aw.toml"), []byte("[team]\norchestrator = 1\n"+
 		"[settings]\ncontext_handoff = 70\nhandoff_wait = \"7m\"\n"), 0o644)
@@ -77,6 +79,7 @@ func TestHandoffWiring(t *testing.T) {
 }
 
 func TestPrintHandoff(t *testing.T) {
+	t.Parallel()
 	var b bytes.Buffer
 	printReport(&b, watch.Report{Handoff: map[string]string{"qa": "asked 83%", "devops": "restarted", "reviewer": "late"}})
 	for _, want := range []string{
@@ -92,6 +95,7 @@ func TestPrintHandoff(t *testing.T) {
 
 // D132: the watcher prints a state file it repaired.
 func TestPrintState(t *testing.T) {
+	t.Parallel()
 	var b bytes.Buffer
 	printReport(&b, watch.Report{State: "repaired watcher.json: dropped trailing data after the state"})
 	if want := "state: repaired watcher.json"; !strings.Contains(b.String(), want) {
@@ -102,6 +106,7 @@ func TestPrintState(t *testing.T) {
 // D136: a switch's hand-off and the switch itself have their own report lines, not the
 // context hand-off's "N% full".
 func TestPrintReportSwitch(t *testing.T) {
+	t.Parallel()
 	var b strings.Builder
 	printReport(&b, watch.Report{Handoff: map[string]string{"builder-2": "asked for switch", "qa": "switched"}})
 	out := b.String()
@@ -117,6 +122,7 @@ func TestPrintReportSwitch(t *testing.T) {
 
 // D176: the watch line shows what after_accept did.
 func TestPrintReportAfterAccept(t *testing.T) {
+	t.Parallel()
 	var b bytes.Buffer
 	printReport(&b, watch.Report{AfterAccept: "after_accept ran for T-2 T-3"})
 	if !strings.Contains(b.String(), "after_accept ran for T-2 T-3") {

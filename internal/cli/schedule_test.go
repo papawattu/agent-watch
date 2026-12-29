@@ -25,6 +25,7 @@ func (e *env) appendConfig(s string) {
 // only), records it, and fails when the job fails; the watcher runs due jobs and, with --once,
 // waits for them; the digest is listed and runnable once it's on.
 func TestScheduleCommands(t *testing.T) {
+	t.Parallel()
 	e := initialised(t)
 	if out := e.run("", "schedule"); !strings.Contains(out, "no scheduled jobs") {
 		t.Fatalf("none:\n%s", out)

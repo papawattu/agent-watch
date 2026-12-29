@@ -43,6 +43,7 @@ func unreadIn(e *env, box string) int {
 }
 
 func TestMailPurgeCriteria(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name  string
 		flags []string
@@ -73,6 +74,7 @@ func TestMailPurgeCriteria(t *testing.T) {
 
 // Human mail stays under the finished-task rule but goes by age; the in-flight one stays.
 func TestMailPurgeKeepsHumanAndInFlight(t *testing.T) {
+	t.Parallel()
 	e := purgeEnv(t)
 	e.run("qa", "mail", "purge")
 	inbox := e.run("qa", "mail", "inbox", "--unread")
@@ -93,6 +95,7 @@ func TestMailPurgeKeepsHumanAndInFlight(t *testing.T) {
 }
 
 func TestMailPurgeDryRun(t *testing.T) {
+	t.Parallel()
 	e := purgeEnv(t)
 	out := e.run("qa", "mail", "purge", "--dry-run")
 	if !strings.HasPrefix(out, "qa: 4 would be marked read (2 finished task, 2 older than 72h), 3 left unread\n") {
@@ -117,6 +120,7 @@ func TestMailPurgeDryRun(t *testing.T) {
 }
 
 func TestMailPurgeScopes(t *testing.T) {
+	t.Parallel()
 	e := purgeEnv(t)
 	// Old mail for the human and builder-2.
 	e.clk = e.clk.Add(-100 * time.Hour)
@@ -152,6 +156,7 @@ func TestMailPurgeScopes(t *testing.T) {
 }
 
 func TestMailPurgeAll(t *testing.T) {
+	t.Parallel()
 	e := purgeEnv(t)
 	e.clk = e.clk.Add(-100 * time.Hour)
 	e.run("devops", "mail", "send", "human", "-s", "status", "-m", "x")
@@ -176,6 +181,7 @@ func TestMailPurgeAll(t *testing.T) {
 }
 
 func TestMailPurgeBadAge(t *testing.T) {
+	t.Parallel()
 	e := initialised(t)
 	e.fails("", "older-than", "mail", "purge", "--older-than", "banana")
 	e.fails("", "older-than", "mail", "purge", "--older-than", "-1h")
@@ -183,6 +189,7 @@ func TestMailPurgeBadAge(t *testing.T) {
 }
 
 func TestParseAge(t *testing.T) {
+	t.Parallel()
 	for in, want := range map[string]time.Duration{"72h": 72 * time.Hour, "7d": 7 * 24 * time.Hour, "0": 0, "1.5d": 36 * time.Hour, "90m": 90 * time.Minute} {
 		if got, err := parseAge(in); err != nil || got != want {
 			t.Errorf("%s: got %v, %v; want %v", in, got, err, want)

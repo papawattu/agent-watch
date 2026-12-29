@@ -30,6 +30,7 @@ func countFiles(dir string) int {
 
 // K2: task commands are limited by capability; the human may do everything.
 func TestTaskCapabilities(t *testing.T) {
+	t.Parallel()
 	e := gitProject(t) // task start creates the branch (D14)
 	e.fails("builder-1", "task.manage", "task", "new", "-s", "sneaky")
 	e.fails("qa", "task.manage", "task", "new", "-s", "sneaky")
@@ -63,6 +64,7 @@ func TestTaskCapabilities(t *testing.T) {
 
 // K6 + D5 + D6: mail moves tasks; refused sends deliver nothing.
 func TestMailMovesTasks(t *testing.T) {
+	t.Parallel()
 	e := initialised(t)
 	e.run("", "task", "new", "-s", "Login")
 	e.run("orchestrator", "task", "assign", "T-1", "builder-1", "--reviewer", "reviewer")
@@ -97,6 +99,7 @@ func TestMailMovesTasks(t *testing.T) {
 
 // K7: an owner removed from the config shows as (gone) and can be reassigned.
 func TestGoneOwner(t *testing.T) {
+	t.Parallel()
 	e := initialised(t)
 	e.run("", "task", "new", "-s", "Login")
 	e.run("", "task", "assign", "T-1", "builder-2")
@@ -115,6 +118,7 @@ func TestGoneOwner(t *testing.T) {
 
 // K8: assign mails the new owner.
 func TestAssignMailsOwner(t *testing.T) {
+	t.Parallel()
 	e := initialised(t)
 	e.run("", "task", "new", "-s", "Login form", "-m", "Acceptance: logs in")
 	out := e.run("orchestrator", "task", "assign", "T-1", "builder-1")
@@ -131,6 +135,7 @@ func TestAssignMailsOwner(t *testing.T) {
 
 // K10: list filters, mine, show.
 func TestTaskViews(t *testing.T) {
+	t.Parallel()
 	e := initialised(t)
 	if out := e.run("", "task", "list"); !strings.Contains(out, "no tasks") {
 		t.Fatalf("empty list: %s", out)
@@ -170,6 +175,7 @@ func TestTaskViews(t *testing.T) {
 
 // K3 through the CLI: a bug sends the parent back to in-qa once merged.
 func TestBugFlowCLI(t *testing.T) {
+	t.Parallel()
 	e := initialised(t)
 	e.run("", "task", "new", "-s", "Feature")
 	e.run("orchestrator", "task", "assign", "T-1", "builder-1", "--reviewer", "reviewer")
@@ -195,6 +201,7 @@ func TestBugFlowCLI(t *testing.T) {
 
 // D4 through the CLI: an agent blocks by mail, the orchestrator unblocks.
 func TestBlockCLI(t *testing.T) {
+	t.Parallel()
 	e := gitProject(t) // task start creates the branch (D14)
 	e.run("", "task", "new", "-s", "Login")
 	e.run("", "task", "assign", "T-1", "builder-1")
@@ -216,6 +223,7 @@ func TestBlockCLI(t *testing.T) {
 // amendment; a remote owner isn't (it reads no mail, D144), and the output says its next Loop
 // is told. Only task.manage may amend.
 func TestTaskAmendCLI(t *testing.T) {
+	t.Parallel()
 	e := initialised(t)
 	e.run("", "task", "new", "-s", "Login", "-m", "Build the login page.")
 	e.run("", "task", "assign", "T-1", "builder-1")
@@ -250,6 +258,7 @@ func TestTaskAmendCLI(t *testing.T) {
 
 // D163: --priority on aw task new and amend; show and list mark a priority that isn't normal.
 func TestTaskPriorityCLI(t *testing.T) {
+	t.Parallel()
 	e := initialised(t)
 	e.run("", "task", "new", "-s", "Hotfix", "--priority", "urgent") // T-1
 	e.run("", "task", "new", "-s", "Feature")                        // T-2
@@ -301,6 +310,7 @@ func TestTaskPriorityCLI(t *testing.T) {
 // D163: aw task assign T-n @remote picks the remote agent with the fewest open tasks (ties to
 // config order), then assigns as usual: the chosen agent is the owner, is mailed, and is named.
 func TestAssignRemote(t *testing.T) {
+	t.Parallel()
 	e := initialised(t)
 	e.run("", "task", "new", "-s", "x")
 	e.fails("", `no remote agents: add one with runtime = "coxswain"`, "task", "assign", "T-1", "@remote")
@@ -341,6 +351,7 @@ func TestAssignRemote(t *testing.T) {
 // D171: aw task wait marks a new or blocked task as waiting for something outside the team
 // (task.manage); show says so, until anything else happens to the task.
 func TestTaskWaitCLI(t *testing.T) {
+	t.Parallel()
 	e := initialised(t)
 	e.run("orchestrator", "task", "new", "-s", "Cut notice")
 	if out := e.run("orchestrator", "task", "wait", "T-1", "--until", "the next release cut"); !strings.Contains(out, "T-1 waits for the next release cut") {

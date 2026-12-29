@@ -46,6 +46,7 @@ func (e *env) project() *project {
 
 // C5 (D30): a fallback start leaves exactly one status mail from the watcher for the human.
 func TestFallbackMailsHuman(t *testing.T) {
+	t.Parallel()
 	e := harnessProject(t, map[string]string{"pib": piThenClaude})
 	e.path = []string{"claude"}
 	e.run("", "up", "--no-watch")
@@ -64,6 +65,7 @@ func TestFallbackMailsHuman(t *testing.T) {
 
 // C4 (D34): aw up starts what it can and fails naming the broken agent and server.
 func TestUpKeepsGoing(t *testing.T) {
+	t.Parallel()
 	e := harnessProject(t, map[string]string{"bad": "mcp: [nope]\n", "good": "mcp: [honcho]\n"})
 	out, err := e.runIn("", "", "up", "--no-watch")
 	if err == nil || !strings.Contains(err.Error(), "bad") || !strings.Contains(err.Error(), `"nope"`) {
@@ -76,6 +78,7 @@ func TestUpKeepsGoing(t *testing.T) {
 
 // D1 (AC 13): aw who shows the effective runtime, model, MCP and tools.
 func TestWhoShowsHarness(t *testing.T) {
+	t.Parallel()
 	e := harnessProject(t, map[string]string{
 		"pib":  piThenClaude + "mcp: []\ntools:\n  deny: [bash]\n",
 		"rev":  "model: claude-opus-5-5\nreadonly: true\nmcp: [honcho]\n",
@@ -124,6 +127,7 @@ func TestWhoShowsHarness(t *testing.T) {
 
 // D2 (AC 13): the TUI backend carries the runtime, and describe shows the whole harness.
 func TestTUIShowsHarness(t *testing.T) {
+	t.Parallel()
 	e := harnessProject(t, map[string]string{"pib": piThenClaude + "mcp: [honcho]\nreadonly: true\n", "lost": "runtime: gpt-cli\n"})
 	e.path = []string{"claude"}
 	e.run("", "up", "--no-watch", "pib")
@@ -148,6 +152,7 @@ func TestTUIShowsHarness(t *testing.T) {
 
 // C6 (rule 29): the pi home is $PI_CODING_AGENT_DIR, else ~/.pi/agent.
 func TestPiHome(t *testing.T) {
+	t.Parallel()
 	e := initialised(t)
 	e.vars["HOME"] = "/home/u"
 	if got := e.project().Manager.PiHome; got != "/home/u/.pi/agent" {
@@ -161,6 +166,7 @@ func TestPiHome(t *testing.T) {
 
 // P3 (D151): aw who shows the pool member an agent was given, and the pool.
 func TestWhoShowsPool(t *testing.T) {
+	t.Parallel()
 	e := harnessProject(t, map[string]string{"b": "harnesses:\n  - runtime: pi\n    model: pool:qwen\n"})
 	toml := filepath.Join(e.root, ".aw", "aw.toml")
 	raw, err := os.ReadFile(toml)

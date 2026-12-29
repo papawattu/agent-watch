@@ -15,6 +15,7 @@ import (
 // plus each remote one's max_loops; [groom] refill overrides it, 0 is off. The watcher asks for
 // work only in auto mode (or with [schedule.groom]), with [groom]'s timings.
 func TestRefillWiring(t *testing.T) {
+	t.Parallel()
 	e := initialised(t)
 	p := e.project()
 	d := e.deps("", &bytes.Buffer{}, &bytes.Buffer{}, "")
@@ -57,6 +58,7 @@ func TestRefillWiring(t *testing.T) {
 
 // D206: aw status compact-failed records the failed compaction beside the status, which stays.
 func TestStatusCompactFailed(t *testing.T) {
+	t.Parallel()
 	e := initialised(t)
 	e.run("qa", "status", "busy")
 	e.run("qa", "status", "compact-failed")

@@ -16,6 +16,7 @@ import (
 // an open PR whose branch is merged. gh is asked only for a GitHub remote; aw never acts on
 // GitHub itself. A decision keeps its age across runs and goes once settled.
 func TestDecisions(t *testing.T) {
+	t.Parallel()
 	e := gitProject(t)
 	bare := filepath.Join(t.TempDir(), "github.com", "acme", "app.git")
 	e.git(e.root, "init", "-q", "--bare", "-b", "main", bare)

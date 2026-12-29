@@ -10,6 +10,7 @@ import (
 
 // D236: what counts as a test, in the languages that projects under aw use.
 func TestTestFile(t *testing.T) {
+	t.Parallel()
 	for _, f := range []string{
 		"internal/cli/bugtest_test.go", "pkg/testdata/in.json", "test/run.sh", "Tests/LoginTests.swift", "Tests/Fixtures/in.json", "tests/e2e/login.py",
 		"app/test_login.py", "app/tests.py", "src/login.test.ts", "src/login.spec.tsx", "src/__tests__/login.js", "cypress/login.cy.js",
@@ -35,6 +36,7 @@ const flagged = "[aw] "
 
 // D236: a review-request for a bug whose branch changes no test file says so in one line.
 func TestReviewRequestForBug(t *testing.T) {
+	t.Parallel()
 	const checks = "```checks\ngo test ./login\n```\n"
 	for name, tc := range map[string]struct {
 		task        bool   // a task, not a bug
@@ -106,6 +108,7 @@ func TestReviewRequestForBug(t *testing.T) {
 
 // D236: only a review-request is flagged, a reply too, and not being able to look never stops it.
 func TestReviewRequestForBugSends(t *testing.T) {
+	t.Parallel()
 	e := gitProject(t)
 	e.team("[team]\norchestrator = 1\nbuilder = 1\nreviewer = 1\nqa = 1\n")
 	e.run("", "task", "new", "-s", "Feature")
@@ -145,6 +148,7 @@ func TestReviewRequestForBugSends(t *testing.T) {
 
 // D236: an owner who left the team doesn't stop the human's review-request, and the line is there.
 func TestReviewRequestForBugOwnerLeft(t *testing.T) {
+	t.Parallel()
 	e := gitProject(t)
 	team := "[team]\norchestrator = 1\nreviewer = 1\nqa = 1\n"
 	e.team(team + "builder = 1\n")
@@ -165,6 +169,7 @@ func TestReviewRequestForBugOwnerLeft(t *testing.T) {
 // D236: the test of a bug fix that was merged and reverted is still the branch's: it comes back with
 // the next merge (D239).
 func TestReviewRequestForBugReverted(t *testing.T) {
+	t.Parallel()
 	e := reapplyProject(t, "")
 	e.run("", "task", "new", "-s", "Feature")
 	e.run("qa", "task", "report", "--for", "T-1", "-s", "Login breaks")
@@ -183,6 +188,7 @@ func TestReviewRequestForBugReverted(t *testing.T) {
 
 // D236: what aw task report is given as the check is in the bug's text, whole, and isn't run.
 func TestTaskReportCheck(t *testing.T) {
+	t.Parallel()
 	e := gitProject(t)
 	e.team("[team]\norchestrator = 1\nbuilder = 1\nreviewer = 1\nqa = 1\n")
 	e.run("", "task", "new", "-s", "Feature")
@@ -213,6 +219,7 @@ func TestTaskReportCheck(t *testing.T) {
 
 // D236 (T-26's review): a tab in a note doesn't shift the row.
 func TestChangedNoteTab(t *testing.T) {
+	t.Parallel()
 	if s := (changeEvent{By: "b", Note: "a\tb\tc"}).String(); s != "note: a b c (b)" {
 		t.Errorf("%q", s)
 	}

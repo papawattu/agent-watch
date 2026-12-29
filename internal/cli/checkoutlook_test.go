@@ -60,6 +60,7 @@ func (c *steppedCheckout) write() {
 // an edit.) An edit of the agent's own
 // is still reported, whether it was there before the checkout or is made right after, and alone.
 func TestCheckoutIsNoWrite(t *testing.T) {
+	t.Parallel()
 	for _, edit := range []string{"none", "before", "after"} {
 		t.Run(edit, func(t *testing.T) {
 			e := gitProject(t)

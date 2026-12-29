@@ -20,6 +20,7 @@ import (
 // "cleanup" is listed and runnable once it's on, does armed kinds by itself, and the summary
 // shows its totals. The human only.
 func TestCleanupCommand(t *testing.T) {
+	t.Parallel()
 	e := gitProject(t)
 	root := e.root
 	e.run("devops", "mail", "send", "qa", "-s", "old chatter", "-m", "x")
@@ -99,6 +100,7 @@ func TestCleanupCommand(t *testing.T) {
 
 // D200: on by default in auto mode, like the summary; off = true turns it off there too.
 func TestCleanupOnInAutoMode(t *testing.T) {
+	t.Parallel()
 	e := initialised(t)
 	p := e.project()
 	if p.cleanupOn() {

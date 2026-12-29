@@ -81,6 +81,7 @@ func queueLines(t *testing.T, out string) [][]string {
 // D167 (auto-loops A2): aw queue lists remote agents' assigned and changes-requested tasks in the
 // dispatcher's order, each with the watcher's wait reason, or next/queued when none is recorded.
 func TestQueue(t *testing.T) {
+	t.Parallel()
 	e := initialised(t)
 	if out := e.run("", "queue"); out != "nothing queued for remote agents\n" {
 		t.Fatalf("empty: %q", out)
@@ -151,6 +152,7 @@ func TestQueue(t *testing.T) {
 // D187: a task waiting for a review Loop or to merge is listed after the queue, unnumbered; an
 // in-progress task's wait still isn't.
 func TestQueueWaitingOutside(t *testing.T) {
+	t.Parallel()
 	e := queueEnv(t)
 	e.run("", "task", "assign", "T-7", "cox-builder-1")
 	b := &task.Board{Dir: filepath.Join(e.root, ".aw", "tasks")}

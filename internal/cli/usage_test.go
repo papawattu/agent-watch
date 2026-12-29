@@ -47,6 +47,7 @@ func usageEnv(t *testing.T) *env {
 
 // C1: aw usage by agent and by model, as a table and as JSON.
 func TestUsageCLI(t *testing.T) {
+	t.Parallel()
 	e := usageEnv(t)
 	out := e.run("", "usage")
 	for _, want := range []string{"AGENT", "TURNS", "TOKENS", "COST", "orchestrator", "qa", "$0.00", "-"} {
@@ -89,6 +90,7 @@ func mustRead(t *testing.T, p string) []byte {
 
 // V3: the TUI backend loads the same turns, incrementally.
 func TestTUIBackendTurns(t *testing.T) {
+	t.Parallel()
 	e := usageEnv(t)
 	b, err := newTUIBackend(e.deps("", &bytes.Buffer{}, &bytes.Buffer{}, ""))
 	if err != nil {
@@ -112,6 +114,7 @@ func TestTUIBackendTurns(t *testing.T) {
 
 // T-5 (D217): switching away and back keeps the project's parsed transcripts and plans.
 func TestTUIBackendSwitchKeepsCaches(t *testing.T) {
+	t.Parallel()
 	e := usageEnv(t)
 	e.vars["XDG_STATE_HOME"] = t.TempDir()
 	home, other := filepath.Join(e.root, ".aw"), projectIn(t, e, "other")
@@ -142,6 +145,7 @@ func TestTUIBackendSwitchKeepsCaches(t *testing.T) {
 // T-5 (D217): the Loops are kept across a switch too, for as long as they would be without one
 // (kubectl is the slowest part of showing a project again), unless aw.toml has changed.
 func TestTUIBackendSwitchKeepsLoops(t *testing.T) {
+	t.Parallel()
 	e := coxEnv(t)
 	e.vars["XDG_STATE_HOME"] = t.TempDir()
 	home, other := filepath.Join(e.root, ".aw"), projectIn(t, e, "other")
@@ -179,6 +183,7 @@ func TestTUIBackendSwitchKeepsLoops(t *testing.T) {
 
 // T-5 (D217): a TUI saves what it read when it ends, and the next one reads only what's new.
 func TestTUIBackendColdResume(t *testing.T) {
+	t.Parallel()
 	e := usageEnv(t)
 	d := e.deps("", &bytes.Buffer{}, &bytes.Buffer{}, "")
 	b, err := newTUIBackend(d)
@@ -228,6 +233,7 @@ func pump(m tea.Model, cmd tea.Cmd, depth int) {
 }
 
 // T-5: a big read is saved at once, so a killed TUI doesn't lose it; aw tui saves the rest when it ends.
+// Not parallel: aw tui sets the skin and the colours, which the whole package shares.
 func TestTUIUsageSaved(t *testing.T) {
 	e := usageEnv(t)
 	state := filepath.Join(e.root, ".aw", "state", "usage-offsets.json")
@@ -260,6 +266,7 @@ func TestTUIUsageSaved(t *testing.T) {
 
 // T-5: aw usage --since doesn't open a transcript that ended before the period.
 func TestUsageSinceSkipsOld(t *testing.T) {
+	t.Parallel()
 	e := usageEnv(t)
 	pi := filepath.Join(e.root, ".aw", "state", "qa.sessions", "s.jsonl")
 	os.WriteFile(pi, append([]byte("junk\n"), mustRead(t, pi)...), 0o644)
@@ -275,6 +282,7 @@ func TestUsageSinceSkipsOld(t *testing.T) {
 // T-4: while a transcript parse is under way, Load and Switch don't wait for it, and the switched
 // project's own turns don't either.
 func TestTUIBackendLoadDuringTurns(t *testing.T) {
+	t.Parallel()
 	e := usageEnv(t)
 	e.vars["XDG_STATE_HOME"] = t.TempDir()
 	other := projectIn(t, e, "other")
@@ -316,6 +324,7 @@ func TestTUIBackendLoadDuringTurns(t *testing.T) {
 
 // T-4: prices edited in aw.toml reach the turns read after the reload, as before the split.
 func TestTUIBackendTurnsPrices(t *testing.T) {
+	t.Parallel()
 	e := usageEnv(t)
 	b := e.backend("")
 	toml := filepath.Join(e.root, ".aw", "aw.toml")
@@ -338,6 +347,7 @@ func TestTUIBackendTurnsPrices(t *testing.T) {
 // The TUI runs loads on overlapping goroutines (a tick during a slow load); they share the
 // backend's caches, so they must not race (crashed with "concurrent map writes" in usage).
 func TestTUIBackendConcurrentLoads(t *testing.T) {
+	t.Parallel()
 	e := usageEnv(t)
 	b, err := newTUIBackend(e.deps("", &bytes.Buffer{}, &bytes.Buffer{}, ""))
 	if err != nil {
@@ -361,6 +371,7 @@ func TestTUIBackendConcurrentLoads(t *testing.T) {
 
 // C1 (cycle 17): wake reasons and tasks from the typed log and the task board.
 func TestUsageByWakeAndTask(t *testing.T) {
+	t.Parallel()
 	e := usageEnv(t)
 	typed := filepath.Join(e.root, ".aw", "state", "typed.jsonl")
 	os.WriteFile(typed, []byte(`{"at":"2026-12-05T08:59:30Z","agent":"orchestrator","kind":"mail","detail":"question","task":"T-1"}`+"\n"+
@@ -380,6 +391,7 @@ func TestUsageByWakeAndTask(t *testing.T) {
 
 // W4 (D75): aw prompt logs a prompt wake.
 func TestPromptLogsWake(t *testing.T) {
+	t.Parallel()
 	e := mainTeam(t)
 	e.run("", "up")
 	e.run("", "prompt", "architect", "hi")
@@ -394,6 +406,7 @@ func TestPromptLogsWake(t *testing.T) {
 
 // B3: daily_budget and [prices] in aw.toml reach the watcher; budget alerts are on.
 func TestWatchBudgetFromConfig(t *testing.T) {
+	t.Parallel()
 	e := usageEnv(t)
 	cfg := filepath.Join(e.root, ".aw", "aw.toml")
 	raw := strings.Replace(string(mustRead(t, cfg)), "[settings]", "[settings]\ndaily_budget = 0.1", 1)
@@ -413,6 +426,7 @@ func TestWatchBudgetFromConfig(t *testing.T) {
 
 // D204: aw usage says how many wakes the watcher saved, from the wake log.
 func TestUsageWakesSaved(t *testing.T) {
+	t.Parallel()
 	e := usageEnv(t)
 	typed := filepath.Join(e.root, ".aw", "state", "typed.jsonl")
 	os.WriteFile(typed, []byte(`{"at":"2026-12-05T08:59:30Z","agent":"orchestrator","kind":"skip","detail":"status"}`+"\n"+
@@ -428,6 +442,7 @@ func TestUsageWakesSaved(t *testing.T) {
 
 // D204: nudge_skip and nudge_delay reach the watcher.
 func TestNudgeSettingsWiring(t *testing.T) {
+	t.Parallel()
 	e := gitProject(t)
 	os.WriteFile(filepath.Join(e.root, ".aw", "aw.toml"), []byte("[team]\norchestrator = 1\n"), 0o644)
 	w := e.project().watcher(e.deps("", &bytes.Buffer{}, &bytes.Buffer{}, ""))

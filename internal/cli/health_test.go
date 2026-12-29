@@ -17,6 +17,7 @@ import (
 // "health" runs them hourly, keeps them in health.json, mails the human once when a failure
 // blocks the team and once when it recovers, and the summary gets its one line.
 func TestHealthCommand(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("integration test (-short)")
 	}
@@ -125,6 +126,7 @@ func TestHealthCommand(t *testing.T) {
 
 // D201: on by default in auto mode, like the summary and cleanup; off = true turns it off there too.
 func TestHealthOnInAutoMode(t *testing.T) {
+	t.Parallel()
 	e := initialised(t)
 	p := e.project()
 	if p.healthOn() {

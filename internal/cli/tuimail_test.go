@@ -21,6 +21,7 @@ func row(t *testing.T, s ui.Snapshot, box, id string) ui.MailRow {
 
 // C9 (D41, D42): flags, delete and threads through the real store.
 func TestTUIBackendMailActions(t *testing.T) {
+	t.Parallel()
 	e := initialised(t)
 	b := e.backend("")
 	e.run("", "mail", "send", "orchestrator", "-s", "Plan", "-m", "start")

@@ -71,6 +71,7 @@ func (e *env) toReview() {
 
 // R0 through the CLI: the cycle 7 bypass is closed.
 func TestBuilderCannotApproveOwnWork(t *testing.T) {
+	t.Parallel()
 	e := initialised(t)
 	e.run("", "task", "new", "-s", "Feature")
 	e.run("", "task", "assign", "T-1", "builder-1", "--reviewer", "reviewer")
@@ -88,6 +89,7 @@ func TestBuilderCannotApproveOwnWork(t *testing.T) {
 
 // R0b + R0c + R1
 func TestTaskBranchAndReviewCheckout(t *testing.T) {
+	t.Parallel()
 	e := gitProject(t)
 	e.toReview()
 	b := e.worktree("builder-1")
@@ -137,6 +139,7 @@ func TestTaskBranchAndReviewCheckout(t *testing.T) {
 
 // R0b: a git failure means the task doesn't start.
 func TestStartFailsCleanly(t *testing.T) {
+	t.Parallel()
 	e := gitProject(t)
 	e.run("", "task", "new", "-s", "Feature")
 	e.run("", "task", "assign", "T-1", "builder-1")
@@ -154,6 +157,7 @@ func TestStartFailsCleanly(t *testing.T) {
 
 // R3 + D19: merge, refusals that change nothing, and a conflict sent back to the builder.
 func TestMerge(t *testing.T) {
+	t.Parallel()
 	e := gitProject(t)
 	e.toReview()
 	head0 := e.git(e.root, "rev-parse", "HEAD")
@@ -197,6 +201,7 @@ func TestMerge(t *testing.T) {
 }
 
 func TestMergeConflictGoesBackToBuilder(t *testing.T) {
+	t.Parallel()
 	e := gitProject(t)
 	e.run("", "task", "new", "-s", "Readme")
 	e.run("orchestrator", "task", "assign", "T-1", "builder-1", "--reviewer", "reviewer")
@@ -222,6 +227,7 @@ func TestMergeConflictGoesBackToBuilder(t *testing.T) {
 
 // R2c
 func TestCheckWrites(t *testing.T) {
+	t.Parallel()
 	e := gitProject(t)
 	e.run("", "up", "--no-watch", "qa", "builder-1")
 	if out := e.run("", "check"); !strings.Contains(out, "no violations") {
@@ -243,6 +249,7 @@ func TestCheckWrites(t *testing.T) {
 // waits while the main checkout isn't clean on the integration branch, and otherwise merges as
 // aw merge does, as the merge holder (or the watcher with none).
 func TestAutoMerge(t *testing.T) {
+	t.Parallel()
 	e := gitProject(t)
 	e.toReview()
 	e.run("reviewer", "mail", "reply", "latest", "--kind", "approved", "-m", "LGTM")
@@ -286,6 +293,7 @@ func TestAutoMerge(t *testing.T) {
 // output, blocks the task and tells the human; qa never gets a merged mail. A pass goes on as
 // before; with no qa agent the watcher passes QA and accepts.
 func TestAutoMergeCheck(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, check, team string
 	}{
@@ -308,6 +316,7 @@ func TestAutoMergeCheck(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			p.checkGrace = time.Minute // the check is quick, but not always on a loaded machine
 			tk, _ := p.Tasks.Get("T-1")
 			head0 := e.git(e.root, "rev-parse", "HEAD")
 			m := p.autoMerge(tk)
@@ -359,8 +368,7 @@ func TestAutoMergeCheck(t *testing.T) {
 // every other merge waited behind it. The next merge's tick settles it: a failed check is
 // reverted and a bug filed, the task staying blocked; a passing one keeps the merge and says so.
 func TestAutoMergeCheckSettledWhenBlocked(t *testing.T) {
-	defer func(g time.Duration) { checkGrace = g }(checkGrace)
-	checkGrace = 20 * time.Millisecond
+	t.Parallel()
 	for _, pass := range []bool{true, false} {
 		t.Run(fmt.Sprint("pass=", pass), func(t *testing.T) {
 			e := gitProject(t)
@@ -379,6 +387,7 @@ func TestAutoMergeCheckSettledWhenBlocked(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			p.checkGrace = 20 * time.Millisecond
 			tk, _ := p.Tasks.Get("T-1")
 			if m := p.autoMerge(tk); !strings.Contains(m.Wait, "after_merge_check running") {
 				t.Fatalf("first tick: %+v", m)
@@ -437,9 +446,8 @@ func TestAutoMergeCheckSettledWhenBlocked(t *testing.T) {
 // changes-requested with the output. A pass merges; when the real merge's tree is the one
 // checked, after_merge_check is skipped, and when the integration branch moved meanwhile it
 // runs. A slow check runs in the background like D183's, and holds other merges.
+// Not parallel: it sets environment variables, for the check to read.
 func TestAutoMergeBeforeCheck(t *testing.T) {
-	defer func(g time.Duration) { checkGrace = g }(checkGrace)
-	checkGrace = 200 * time.Millisecond
 	setup := func(t *testing.T, before string) (*env, *project, string, string) {
 		e := gitProject(t)
 		after := filepath.Join(t.TempDir(), "after-ran")
@@ -453,6 +461,7 @@ func TestAutoMergeBeforeCheck(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		p.checkGrace = 200 * time.Millisecond
 		return e, p, e.git(e.root, "rev-parse", "HEAD"), after
 	}
 	worktrees := func(e *env) int { return strings.Count(e.git(e.root, "worktree", "list"), "\n") + 1 }
@@ -552,9 +561,27 @@ func TestAutoMergeBeforeCheck(t *testing.T) {
 	})
 }
 
+// D243: how long a check may take, and how long a tick waits for it, are the project's own, so two
+// projects in one process don't share them. Every project starts with the defaults.
+func TestCheckLimitsPerProject(t *testing.T) {
+	t.Parallel()
+	p, other := initialised(t).project(), initialised(t).project()
+	for _, p := range []*project{p, other} {
+		if p.checkTimeout != 30*time.Minute || p.checkGrace != 2*time.Second {
+			t.Fatalf("defaults: timeout %s, grace %s", p.checkTimeout, p.checkGrace)
+		}
+	}
+	p.checkTimeout = 50 * time.Millisecond
+	if out, err := p.runHook(p.Root, "exec sleep 60"); err == nil {
+		t.Fatalf("a check outlived its project's limit: %q", out)
+	}
+	if out, err := other.runHook(other.Root, "sleep 0.2; echo done"); err != nil || out != "done\n" {
+		t.Fatalf("another project's limit stopped it: %q %v", out, err)
+	}
+}
+
 func TestAutoMergeCheckBackground(t *testing.T) {
-	defer func(g time.Duration) { checkGrace = g }(checkGrace)
-	checkGrace = 20 * time.Millisecond
+	t.Parallel()
 	for _, pass := range []bool{true, false} {
 		t.Run(fmt.Sprint("pass=", pass), func(t *testing.T) {
 			e := gitProject(t)
@@ -574,6 +601,7 @@ func TestAutoMergeCheckBackground(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
+				p.checkGrace = 20 * time.Millisecond
 				return p
 			}
 			p := load()
@@ -638,6 +666,7 @@ func TestAutoMergeCheckBackground(t *testing.T) {
 // D190: after aw reverted a merge, merging the task again re-applies it (a revert of the revert)
 // rather than "merging" nothing; a branch already in main with no revert isn't merged again.
 func TestAutoMergeAfterRevert(t *testing.T) {
+	t.Parallel()
 	e := gitProject(t)
 	flag := filepath.Join(t.TempDir(), "pass")
 	check := fmt.Sprintf("test -f %s && test -f feature.go", flag)
@@ -650,6 +679,7 @@ func TestAutoMergeAfterRevert(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	p.checkGrace = time.Minute // the check is quick, but not always on a loaded machine
 	tk, _ := p.Tasks.Get("T-1")
 	if m := p.autoMerge(tk); m.Reverted == "" {
 		t.Fatalf("first merge should fail its check: %+v", m)

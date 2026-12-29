@@ -33,6 +33,7 @@ func commands(c *cobra.Command) map[string]*cobra.Command {
 // D211: the skills name every aw command, and no command or flag that doesn't exist, so neither can
 // go stale when a command is added, renamed or dropped.
 func TestSkillsCoverEveryCommand(t *testing.T) {
+	t.Parallel()
 	root := NewRoot(newEnv(t).deps("", nil, nil, ""))
 	all := commands(root)
 	if len(all) < 50 {
@@ -87,6 +88,7 @@ func TestSkillsCoverEveryCommand(t *testing.T) {
 
 // D211: aw skill install writes the human's skill, anywhere, and updates it; agents are refused.
 func TestSkillInstall(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t) // not a project
 	home := t.TempDir()
 	e.vars["HOME"] = home
