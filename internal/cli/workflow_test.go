@@ -188,10 +188,11 @@ func TestMerge(t *testing.T) {
 	if s := taskState(t, e, "T-1"); s != "in-qa" {
 		t.Fatalf("after merge: %s", s)
 	}
-	for _, box := range []string{"qa", "orchestrator", "builder-1"} {
-		if m := e.latest(box); !strings.Contains(m, "Kind: merged") || !strings.Contains(m, "Task: T-1") || !strings.Contains(m, "From: devops") {
-			t.Errorf("%s didn't get the merged mail:\n%s", box, m)
-		}
+	if m := e.latest("qa"); !strings.Contains(m, "Kind: merged") || !strings.Contains(m, "Task: T-1") || !strings.Contains(m, "From: devops") {
+		t.Errorf("qa didn't get the merged mail:\n%s", m)
+	}
+	if got := e.got("merged"); got != "qa" || !strings.HasSuffix(strings.SplitN(out, "\n", 2)[0], "; told qa") { // D232
+		t.Errorf("merged went to %q; output %s", got, out)
 	}
 }
 
@@ -341,6 +342,9 @@ func TestAutoMergeCheck(t *testing.T) {
 			case "no qa":
 				if m.Merged == "" || taskState(t, e, "T-1") != "accepted" {
 					t.Fatalf("result: %+v %s", m, taskState(t, e, "T-1"))
+				}
+				if a, b, c := e.got("merged"), e.got("qa-passed"), e.got("accepted"); a != "human" || b != "" || c != "" { // D232
+					t.Fatalf("merged to %q, qa-passed to %q, accepted to %q", a, b, c)
 				}
 			}
 		})

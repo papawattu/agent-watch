@@ -80,14 +80,19 @@ func (p *project) autoMerge(t *task.Task) remote.MergeResult {
 	return p.startCheck(t, from, head)
 }
 
-// mergeDone tells everyone t is merged as head and, with no qa agent, passes QA and accepts.
+// mergeDone tells qa that t is merged as head. With no qa agent it tells the human, passes QA and
+// accepts: those two are recorded, and mailed to nobody, as nobody has to act on them (D232).
 func (p *project) mergeDone(t *task.Task, from, head string) remote.MergeResult {
-	if _, _, err := announceMerge(p, from, t, head); err != nil {
+	noQA, next := len(p.holders("qa")) == 0, "Ready for QA."
+	if noQA {
+		next = "There's no qa agent, so aw's rules pass QA and accept it: nothing is left to do."
+	}
+	if _, _, err := announceMerge(p, from, t, head, next); err != nil {
 		return remote.MergeResult{Err: err}
 	}
-	if len(p.holders("qa")) == 0 { // D175: no qa agent: the watcher passes QA and accepts
+	if noQA { // D175: no qa agent: the watcher passes QA and accepts
 		for _, k := range []string{"qa-passed", "accepted"} {
-			if _, err := p.Store.Send(&mail.Message{From: mail.Watcher, To: p.managersOrHuman(), Kind: k, Task: t.ID,
+			if _, err := p.Store.Send(&mail.Message{From: mail.Watcher, Kind: k, Task: t.ID,
 				Subject: fmt.Sprintf("%s %s (merged by rules, no qa agent)", t.ID, k),
 				Body:    fmt.Sprintf("%s is merged by aw's rules and there's no qa agent, so the watcher sends %s.\n", t.ID, k)}); err != nil {
 				return remote.MergeResult{Err: fmt.Errorf("merged %s, but %s failed: %w", t.ID, k, err)}

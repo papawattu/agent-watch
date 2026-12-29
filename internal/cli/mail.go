@@ -11,6 +11,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"agent-watch/internal/mail"
+	"agent-watch/internal/task"
 )
 
 func mailCmd(d Deps) *cobra.Command {
@@ -35,12 +36,17 @@ func body(cmd *cobra.Command, m string) (string, error) {
 }
 
 func sendCmd(d Deps) *cobra.Command {
-	var subject, kind, task, msg, priority string
+	var subject, kind, taskID, msg, priority string
 	var cc []string
 	c := &cobra.Command{
-		Use:   "send <to>[,<to>...]",
+		Use:   "send [<to>[,<to>...]]",
 		Short: "Send a message (body from -m or stdin). Addresses: agent, persona, @persona, @team, human",
-		Args:  cobra.ExactArgs(1),
+		Long: `Sends a message, with the body from -m or stdin. Addresses: agent, persona, @persona, @team, human.
+
+A kind that moves a task (approved, changes-requested, merged, qa-passed, qa-failed, accepted,
+rejected, blocked, with --task) goes to whoever acts on the task next, whomever you name: leave <to>
+out. Other agents you name don't get it, and the output says so. The human gets it when named.`,
+		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			p, err := d.load()
 			if err != nil {
@@ -50,16 +56,24 @@ func sendCmd(d Deps) *cobra.Command {
 			if err != nil {
 				return err
 			}
+			var to []string
+			if len(args) > 0 {
+				to = strings.Split(args[0], ",")
+			} else if taskID == "" || !task.Routed(kind) {
+				return fmt.Errorf("say who to mail: only a kind that moves a task, with --task, goes to whoever acts next without it")
+			} else {
+				to, cc = cc, nil // --cc human alone
+			}
 			b, err := body(cmd, msg)
 			if err != nil {
 				return err
 			}
-			m, err := p.Store.Send(&mail.Message{From: me, To: strings.Split(args[0], ","), Cc: cc,
-				Subject: subject, Kind: kind, Task: task, Priority: priority, Body: b})
+			m, err := p.Store.Send(&mail.Message{From: me, To: to, Cc: cc,
+				Subject: subject, Kind: kind, Task: taskID, Priority: priority, Body: b})
 			if err != nil {
 				return err
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "sent %s to %s\n", m.ID, strings.Join(append(m.To, m.Cc...), ", "))
+			fmt.Fprintf(cmd.OutOrStdout(), "sent %s to %s\n", m.ID, sentTo(m))
 			return nil
 		},
 	}
@@ -67,7 +81,7 @@ func sendCmd(d Deps) *cobra.Command {
 	f.StringVarP(&subject, "subject", "s", "", "subject")
 	f.StringVarP(&msg, "message", "m", "", "body (default: read stdin)")
 	f.StringVar(&kind, "kind", "", "message kind, e.g. task, review-request, approved, bug")
-	f.StringVar(&task, "task", "", "task id, e.g. T-7")
+	f.StringVar(&taskID, "task", "", "task id, e.g. T-7")
 	f.StringVar(&priority, "priority", "", "low | normal | urgent")
 	f.StringSliceVar(&cc, "cc", nil, "cc recipients")
 	return c
@@ -222,7 +236,7 @@ func replyCmd(d Deps) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "sent %s to %s\n", m.ID, strings.Join(m.To, ", "))
+			fmt.Fprintf(cmd.OutOrStdout(), "sent %s to %s\n", m.ID, sentTo(m))
 			return nil
 		},
 	}

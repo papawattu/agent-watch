@@ -4344,6 +4344,22 @@ The gap: when a remote task's Loop fails, D118 blocks the task. When the human u
 - **Rehearsed** as a dry run in a clone of this repo with a scratch origin and a stub gh: v0.2.0 would list the 22 tasks merged so far, and every earlier commit under `Other commits`. Against GitHub only `gh release view` was run, by hand, for the words it uses when there is no release. **No tag, release or push was made.**
 - **Left to the human:** whether a change breaks something, and so needs a minor and an upgrade note. The command can't tell.
 
+## Cycle 133: mail that moves a task goes to whoever acts next (D232, T-24)
+
+- **Why.** The human asked for less mail per task (0896767e24). Every approved, merged, qa-passed and accepted mail also went to people with nothing to do: in pixme the orchestrator gets 38% of all copies, and 22 of 400 qa-passed mails reached the product-owner. Persona text alone didn't settle who gets what.
+- **D232.**
+  - **aw picks who gets it.** approved: `merge`. merged: `qa`. qa-passed: `accept`. changes-requested: the owner. qa-failed, rejected, blocked: `task.manage`. accepted: nobody. `Task.Movers` says whose move a state is, for the watcher's ⏰ (D51) and for this, so the two can't differ; `Task.Hears` is the rule, `project.route` applies it to a send.
+  - **Whomever the sender names.** Other agents in to or cc don't get the mail, and the output says so: `sent … to devops (not to builder-1: aw mails approved only to whoever acts next)`. `<to>` can be left out for these kinds. It isn't refused, because an agent would only send it again. allow_from isn't asked: the sender didn't choose. review-request still goes where it is addressed.
+  - **The human** gets every copy they are named on. Their own mail reaches all they name, and whoever acts next.
+  - **Nobody to act:** the human, not the managers. Also when the owner has left the team. Never the sender: an orchestrator that blocks a task mails nobody. The move is recorded, and the sender keeps the sent copy.
+  - **Merges by rules** (D174, D175). A remote builder's approved task with no merge holder mails nobody, since the watcher merges it. With no qa, `merged` tells the human that nothing is left to do, and the watcher's own qa-passed and accepted mail nobody. A failed check before merging goes to the owner, without the copy to the managers.
+  - **`aw task list --changed`** is how the manager follows the rest: the tasks others changed since it last asked, each with what happened (`approved by reviewer; in-qa by devops`). A command and not a line in a digest: it costs no wake-up, and is as fresh as the moment it is run. Each agent and the human have their own memory (`.aw/state/task-seen/`), by number of events and not by time, so nothing is missed. A filter marks only what it showed.
+  - The builtin personas, the protocol and the skill say the same. The orchestrator no longer sends `done` to the product-owner for a task that passed QA: qa's mail gets there by itself.
+- **What it costs.** A builder isn't told of its approval, nor of notes in it: what they must act on is changes-requested. The manager isn't woken when a builder comes free. It sees it when something else wakes it; new tasks still remind it (⏰), and a dry board still asks for work (D205).
+- **Existing projects** with their own copies of the personas keep the old text until they are edited. The routing holds for them anyway.
+- **Tests:** TestHears, TestRoute (mail), TestRouteFullTeam (each kind, without an address and with extra to and cc), TestRouteNoHolder, TestRouteSenderActsNext, TestRouteHuman, TestRouteOnlyMoves, TestRouteRemoteBuilder, TestRouteLocalBuilderWithRules, TestTaskListChanged. TestMerge expects the merged mail at qa alone, and TestAutoMergeCheck checks who hears with no qa.
+- **Mutants caught:** 14: review-request routed too, accepted or rejected to the wrong people, the managers in place of the human, mail back to its sender, the human's copies or own mail cut, the watcher's qa-passed sent to somebody, rules for a local owner or with a merge holder, an owner that is gone, `--changed` with one's own changes or with finished tasks the first time, mail with no address.
+
 ## Cycle 139: a plain list of the open tasks under :agents, and no timeline (D237, T-30)
 
 - **Why.** The human found the timeline of Cycles 127 and 128 too complex: its marks and shades had to be learned, and it didn't say who has the next move. They chose this list on 2026-12-28; it overrules Q4 to Q7 and §2 of the spec, which now describes the list.

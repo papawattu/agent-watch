@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -442,5 +443,37 @@ func TestListCacheIsolated(t *testing.T) {
 	es, err = s.List("builder-1", false)
 	if err != nil || len(es) != 1 || es[0].Message.Subject != "first" || !es[0].Seen {
 		t.Fatalf("again: %+v %v", es, err)
+	}
+}
+
+// D232: Route's answer is who gets the mail, whatever Policy says of them; nobody is an answer
+// too, and the sender's copy is kept. Mail it doesn't route needs an address.
+func TestRoute(t *testing.T) {
+	s := newTestStore(t)
+	s.Policy = func(from, to string) error { return errors.New("refused") }
+	var to []string
+	s.Route = func(m *Message) (bool, error) {
+		m.Dropped = append(m.Dropped, m.To...)
+		m.To, m.Cc = to, nil
+		return m.Kind == "approved", nil
+	}
+	to = []string{"orchestrator"}
+	m, err := s.Send(&Message{From: "builder-1", Kind: "approved", Body: "x"})
+	if err != nil || !slices.Equal(m.To, to) {
+		t.Fatalf("%+v %v", m, err)
+	}
+	to = nil
+	if m, err = s.Send(&Message{From: "builder-1", To: []string{"orchestrator"}, Kind: "approved", Body: "x"}); err != nil || len(m.To) != 0 || !slices.Equal(m.Dropped, []string{"orchestrator"}) {
+		t.Fatalf("%+v %v", m, err)
+	}
+	if n, k := len(files(t, filepath.Join(s.Root, "orchestrator", "new"))), len(files(t, filepath.Join(s.Root, "builder-1", "sent"))); n != 1 || k != 2 {
+		t.Fatalf("%d delivered, %d sent", n, k)
+	}
+	if _, err := s.Send(&Message{From: "builder-1", Kind: "status", Body: "x"}); !errors.Is(err, errNoRecipients) {
+		t.Fatalf("no address: %v", err)
+	}
+	s.Route = func(*Message) (bool, error) { return false, errors.New("no such task") }
+	if _, err := s.Send(&Message{From: "builder-1", Kind: "approved", Body: "x"}); err == nil || !strings.Contains(err.Error(), "no such task") {
+		t.Fatalf("Route's error: %v", err)
 	}
 }

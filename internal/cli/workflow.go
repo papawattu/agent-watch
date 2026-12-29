@@ -118,7 +118,7 @@ func mergeCmd(d Deps) *cobra.Command {
 				return err
 			}
 			integ := p.Config.Settings.IntegrationBranch
-			fmt.Fprintf(cmd.OutOrStdout(), "merged %s into %s (%.10s); told %s\n", t.ID, integ, head, strings.Join(told, ", "))
+			fmt.Fprintf(cmd.OutOrStdout(), "merged %s into %s (%.10s); told %s\n", t.ID, integ, head, told)
 			fmt.Fprint(cmd.OutOrStdout(), notes)
 			return nil
 		},
@@ -138,20 +138,20 @@ func (e errConflict) Error() string {
 }
 
 // mergeTask merges an approved task's branch into the integration branch in the main checkout,
-// as me, and tells the managers and qa (D12, D90). It's aw merge's work, and the watcher's when
+// as me, and tells qa (D12, D90, D232). It's aw merge's work, and the watcher's when
 // it merges by rules (D174). A conflict sends the task back to its owner and returns errConflict.
 // check, if set, runs after the merge commit and before anyone is told (D175); its error comes
 // back as errCheck with the merge still in place, for the caller to revert.
-func mergeTask(p *project, me string, t *task.Task, check func() error) (head string, told []string, notes string, err error) {
+func mergeTask(p *project, me string, t *task.Task, check func() error) (head, told, notes string, err error) {
 	if head, err = mergeBranch(p, me, t); err != nil {
-		return head, nil, "", err
+		return head, "", "", err
 	}
 	if check != nil {
 		if err := check(); err != nil {
-			return head, nil, "", errCheck{err}
+			return head, "", "", errCheck{err}
 		}
 	}
-	told, notes, err = announceMerge(p, me, t, head)
+	told, notes, err = announceMerge(p, me, t, head, "Ready for QA.")
 	return head, told, notes, err
 }
 
@@ -225,25 +225,18 @@ func revertOf(root, id string) (string, error) {
 	return "", nil
 }
 
-// announceMerge tells the managers and qa (the human with none), cc the owner, that t is merged
-// as head, with the notes synced (D90).
-func announceMerge(p *project, me string, t *task.Task, head string) (told []string, notes string, err error) {
+// announceMerge tells qa (the human with none) that t is merged as head and what is next, with the
+// notes synced (D90). Nobody else hears of it (D232). told is who, as aw mail send says it.
+func announceMerge(p *project, me string, t *task.Task, head, next string) (told, notes string, err error) {
 	integ := p.Config.Settings.IntegrationBranch
 	notes = syncNotes(p, integ) // D90
-	to := append(p.holders("task.manage"), p.holders("qa")...)
-	if len(to) == 0 {
-		to = []string{mail.Human}
-	}
-	var cc []string
-	if t.Owner != "" {
-		cc = []string{t.Owner}
-	}
-	if _, err := p.Store.Send(&mail.Message{From: me, To: to, Cc: cc, Kind: "merged", Task: t.ID,
+	m, err := p.Store.Send(&mail.Message{From: me, Kind: "merged", Task: t.ID,
 		Subject: fmt.Sprintf("%s merged into %s", t.ID, integ),
-		Body:    fmt.Sprintf("%s (%s) is merged into %s as %.10s. Ready for QA.\n", t.ID, t.Branch, integ, head) + notes}); err != nil {
-		return nil, notes, fmt.Errorf("merged %s into %s, but the merged mail failed: %w", t.ID, integ, err)
+		Body:    fmt.Sprintf("%s (%s) is merged into %s as %.10s. %s\n", t.ID, t.Branch, integ, head, next) + notes})
+	if err != nil {
+		return "", notes, fmt.Errorf("merged %s into %s, but the merged mail failed: %w", t.ID, integ, err)
 	}
-	return append(to, cc...), notes, nil
+	return sentTo(m), notes, nil
 }
 
 func checkCmd(d Deps) *cobra.Command {

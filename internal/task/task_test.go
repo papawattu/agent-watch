@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -1027,6 +1028,51 @@ func TestWaitsForHuman(t *testing.T) {
 	} {
 		if since, ok := (&Task{History: c.hist}).WaitsForHuman(); ok == c.since.IsZero() || !since.Equal(c.since) {
 			t.Errorf("%s: %v %v", name, since, ok)
+		}
+	}
+}
+
+// D232: who hears about each kind that moves a task, by the capabilities on the team.
+func TestHears(t *testing.T) {
+	full := map[string][]string{"merge": {"dev"}, "qa": {"qa"}, "accept": {"po"}, "task.manage": {"orc"}}
+	for _, tc := range []struct {
+		kind, by string
+		team     map[string][]string
+		want     []string
+	}{
+		{"approved", "rev", full, []string{"dev"}},
+		{"changes-requested", "rev", full, []string{"own"}},
+		{"merged", "dev", full, []string{"qa"}},
+		{"qa-passed", "qa", full, []string{"po"}},
+		{"qa-failed", "qa", full, []string{"orc"}},
+		{"accepted", "po", full, nil},
+		{"rejected", "po", full, []string{"orc"}},
+		{"blocked", "own", full, []string{"orc"}},
+		// nobody can act: the human, unless they sent it
+		{"approved", "rev", nil, []string{Human}},
+		{"merged", "dev", nil, []string{Human}},
+		{"qa-passed", "qa", nil, []string{Human}},
+		{"qa-failed", "qa", nil, []string{Human}},
+		{"rejected", "po", nil, []string{Human}},
+		{"blocked", "own", nil, []string{Human}},
+		{"accepted", "po", nil, nil},
+		{"merged", Human, nil, nil},
+		// the sender acts next: nobody, and not the human in its place; another holder still hears
+		{"approved", "rev", map[string][]string{"merge": {"rev"}}, nil},
+		{"merged", "dev", map[string][]string{"qa": {"dev", "qa2"}}, []string{"qa2"}},
+	} {
+		tk := &Task{Owner: "own", Reviewer: "rev", State: InReview}
+		got := tk.Hears(tc.by, tc.kind, func(c string) []string { return tc.team[c] })
+		if !slices.Equal(got, tc.want) {
+			t.Errorf("%s by %s with %v: %v, want %v", tc.kind, tc.by, tc.team, got, tc.want)
+		}
+		if !Routed(tc.kind) || tk.State != InReview {
+			t.Errorf("%s: routed %v, state %s", tc.kind, Routed(tc.kind), tk.State)
+		}
+	}
+	for _, k := range []string{"review-request", "task", "status", "done", ""} {
+		if Routed(k) {
+			t.Errorf("%q goes where it is addressed", k)
 		}
 	}
 }

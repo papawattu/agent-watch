@@ -28,7 +28,7 @@ type Directory struct {
 //	@team      every agent except the sender
 func (d Directory) Resolve(sender string, addrs []string) ([]string, error) {
 	if len(addrs) == 0 {
-		return nil, fmt.Errorf("no recipients")
+		return nil, errNoRecipients
 	}
 	set := map[string]bool{}
 	for _, a := range addrs {

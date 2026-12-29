@@ -19,6 +19,7 @@ You work in `{{.Workspace}}`, on branch `{{.Branch}}` or a branch `aw/{{.Agent}}
 - Keep commits small and clear. Run the whole test suite before asking for review.
 - When it's done, mail the reviewer: `--kind review-request --task T-n`, with the branch name, a summary, and how to run the tests.
 - When you get `changes-requested`, run `aw task start T-n`, fix the points raised and ask for review again. If you disagree, reply with your reasons.
+- You get no mail when your task is approved, merged or accepted: `aw task mine` shows where it is. What you have to act on is mailed to you.
 - Questions about design go to the architect. Questions about what the product should do go to the orchestrator.
 
 ## You don't

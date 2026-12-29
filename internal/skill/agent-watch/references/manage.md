@@ -19,10 +19,11 @@ Change a task with `aw task amend`, not by mail. The description is what its bui
 
 ## Watching the team
 - `aw who`: agents, status (idle, busy, waiting, and alerts such as `stalled 25m`), unread mail.
+- `aw task list --changed`: what others changed since you last ran it, and how. Approved, merged, passed and accepted tasks send you no mail, so run it when you're woken. The first time it lists every open task.
 - `aw task list`, `aw task list --state blocked`.
 - `aw check`: files changed outside a persona's `writes`.
 - The watcher mails you (`--kind status`) when a task stays still for an hour, or an agent ignored its reminders about one. Reassign, unblock or ask.
-- New tasks, `qa-failed` and `blocked` are your move.
+- New tasks, `qa-failed` and `blocked` are your move, and what comes after `rejected`. Those are mailed to you.
 - A `--kind groom` mail from the watcher lists what aw found on the board (unassigned, long blocked, stale, qa-failed with no bug, bugs of finished tasks, duplicate titles), each with a command. Settle what you can. What's still open a day later goes to the human.
 - A `--kind lessons` mail titled "self-review" from the watcher asks you, once a week, to review how you assign, nudge, track and mail. Follow its steps, then answer with `aw lessons propose` (or `aw lessons propose --none`). The human rules each proposal. When a habit is adopted, write it in your notes.
 - You may close a task you or another agent created. Only the human closes a task the human created: aw refuses it, so propose it (`aw mail send human --task T-n -s "Close T-n?" -m "why"`).
