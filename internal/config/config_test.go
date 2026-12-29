@@ -308,7 +308,14 @@ func TestUISettings(t *testing.T) {
 			t.Errorf("default_view %s: %q, want :agents", view, u.DefaultView)
 		}
 	}
+	// D260: the built-in theme.
+	for doc, want := range map[string]string{"": "dark", "theme = \"dark\"\n": "dark", "theme = \"light\"\n": "light", "theme = \"high-contrast\"\n": "high-contrast"} {
+		if u := parse(t, "[team]\norchestrator = 1\n[ui]\n"+doc).UI; u.Theme != want {
+			t.Errorf("%q: theme %q, want %q", doc, u.Theme, want)
+		}
+	}
 	for bad, mention := range map[string]string{
+		"[ui]\ntheme = \"Light\"\n":        `theme: "Light" is not dark, light or high-contrast`,
 		"[ui]\ntask_list = \"on\"\n":       "task_list",
 		"[ui]\ntimeline = \"on\"\n":        "timeline",
 		"[ui]\nactivity = \"side\"\n":      "activity",

@@ -13,7 +13,7 @@ import (
 
 // K1 (D85)
 func TestSkin(t *testing.T) {
-	s, err := ParseSkin([]byte("status.busy: \"#00ff00\"\nframe.crumbs: \"21\"\n"))
+	s, err := ParseSkin([]byte("status.busy: \"#00ff00\"\nframe.crumbs: \"21\"\n"), "dark")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -25,7 +25,7 @@ func TestSkin(t *testing.T) {
 		"status.busy: \"300\"\n": "300",
 		"body: \"#12\"\n":        "#12",
 	} {
-		if _, err := ParseSkin([]byte(doc)); err == nil || !strings.Contains(err.Error(), mention) {
+		if _, err := ParseSkin([]byte(doc), "dark"); err == nil || !strings.Contains(err.Error(), mention) {
 			t.Errorf("%q: want an error naming %q, got %v", doc, mention, err)
 		}
 	}
@@ -46,20 +46,20 @@ func TestSkin(t *testing.T) {
 // K2 (D85)
 func TestLoadSkin(t *testing.T) {
 	home, user := t.TempDir(), t.TempDir()
-	if s, err := LoadSkin(home, user); err != nil || len(s) != 0 {
+	if s, err := LoadSkin(home, user, "dark"); err != nil || len(s) != 0 {
 		t.Fatalf("no files: %v %v", s, err)
 	}
 	os.MkdirAll(filepath.Join(user, "aw"), 0o755)
 	os.WriteFile(filepath.Join(user, "aw", "skin.yaml"), []byte("body: \"1\"\n"), 0o644)
-	if s, _ := LoadSkin(home, user); s["body"] != "1" {
+	if s, _ := LoadSkin(home, user, "dark"); s["body"] != "1" {
 		t.Fatalf("user skin: %v", s)
 	}
 	os.WriteFile(filepath.Join(home, "skin.yaml"), []byte("body: \"2\"\n"), 0o644)
-	if s, _ := LoadSkin(home, user); s["body"] != "2" {
+	if s, _ := LoadSkin(home, user, "dark"); s["body"] != "2" {
 		t.Fatalf("project skin wins: %v", s)
 	}
 	os.WriteFile(filepath.Join(home, "skin.yaml"), []byte("bdy: \"2\"\n"), 0o644)
-	if _, err := LoadSkin(home, user); err == nil || !strings.Contains(err.Error(), filepath.Join(home, "skin.yaml")) {
+	if _, err := LoadSkin(home, user, "dark"); err == nil || !strings.Contains(err.Error(), filepath.Join(home, "skin.yaml")) {
 		t.Fatalf("a broken skin names its file: %v", err)
 	}
 }

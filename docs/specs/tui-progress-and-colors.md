@@ -4,7 +4,8 @@
 Q1–Q10 on 2026-12-28 (see Decisions). The under-1s targets for the first view and the project switch (§0,
 build order) are not confirmed: they are still targets. The status stripe (§1 C) is not built, and whether
 it is still wanted is open for the human. The timelines (§2, T-12 and T-13) were built, and replaced by a
-plain task list on 2026-12-28 (T-30, D237). The `light` theme (Q8) and `[ui] theme` (Q9) are not built either.
+plain task list on 2026-12-28 (T-30, D237). The `light` theme (Q8) and `[ui] theme` (Q9) came
+on 2026-12-29 (T-58, D260).
 Author: pi (review request from the human).
 Builds on [token observability](token-observability.md) (turns, rates), the task history events, the plan
 scanner's slice/task links and the watcher's hook statuses. Everything here renders from data the TUI
@@ -20,7 +21,9 @@ affordable.
 - **Q4 to Q7** (the timelines) are overruled: the human found the timeline too complex and chose the plain
   list of §2 on 2026-12-28 (T-30, D237).
 - **Q8:** build the `extends:` mechanism now; ship `dark` + `high-contrast`; light when someone asks.
-- **Q9:** `skin.yaml` only — one place for colour; no brand colour in `[ui]`.
+  The human asked on 2026-12-29: `light` is built (T-58, D260).
+- **Q9:** single colours in `skin.yaml` only; no brand colour in `[ui]`. Since 2026-12-29 `[ui] theme` chooses a
+  built-in theme (T-58, D260); it was `skin.yaml` only before.
 - **Q10:** ramp unit tests + one forced-truecolor golden for `:agents`.
 
 ## 0. Prerequisite: make the first view and project switches fast
@@ -268,14 +271,16 @@ profiles — the mechanism exists, the design doesn't.
 
 **B. Skins grow from keys to themes.**
 - `skin.yaml` keeps working unchanged (all 16 base keys, both colour forms). Add:
-  - `extends: <name>` — built-in themes (`dark` = today's defaults re-based on RGB, and
-    `high-contrast`) overridden by the file's own keys. `light` is not built (Q8): it is refused as an
-    unknown theme.
+  - `extends: <name>` — built-in themes (`dark` = today's defaults re-based on RGB, `light`
+    and `high-contrast`) overridden by the file's own keys.
   - New keys for the new UI, all optional, all falling back to the base styles:
     `meter.low/.mid/.high/.burn` (activity ramp). The keys of the timeline (`timeline.*`, `slice.*`, `loop.*`)
     still load, and do nothing (D237).
-  - `[ui] theme`, to select a built-in from `aw.toml`, is not built: colour is set in `skin.yaml` only
-    (Q9), with `extends`.
+  - `[ui] theme = "dark" | "light" | "high-contrast"` selects a built-in from `aw.toml` (D260). A skin file
+    with `extends` uses that theme and `[ui] theme` is ignored; one without puts its keys over `[ui] theme`.
+  - `light` is for a terminal with a light background; aw doesn't paint one or look for it. Its text is at
+    4.5:1 or better on white. On 16 colours the terminal picks the shades: `light` uses none of the pale ones but
+    green, for busy, which xterm's own palette draws pale.
 - Validation keeps refusing unknown keys and bad colours (same error messages), extended with the
   new key names.
 
@@ -294,10 +299,10 @@ profile still reads).
 ### Questions (ruled 2026-12-28 — see Decisions)
 
 - Q8: Light theme now or later? **→ `extends:` mechanism now; ship `dark` + `high-contrast`;
-  light when someone asks.**
+  light when someone asks.** Built on 2026-12-29 (D260).
 - Q9: Should `[ui] color_profile` also accept a hex "brand" colour that tints frames/crumbs
   (k9s-ish personalisation), or is `skin.yaml` enough? **→ `skin.yaml` only — one place for
-  colour.**
+  colour.** `[ui] theme` chooses a built-in theme since D260; there is still no brand colour.
 - Q10: Golden tests: add truecolor goldens (profile forced) alongside the ascii ones, or keep
   colour assertions to unit tests of the ramp functions? **→ ramp unit tests + one forced-
   truecolor golden for `:agents`.**

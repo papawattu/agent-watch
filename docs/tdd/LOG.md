@@ -4687,3 +4687,16 @@ The gap: when a remote task's Loop fails, D118 blocks the task. When the human u
 - **Red:** TestShort said `abc1234` for `dev`; TestHeaderVersion found the hash from 59 columns on.
 - **Tests:** TestShort (candidates, hashes, a hash of digits only, nothing at all); TestHeaderVersion (`:agents` and `:usage`, 40 to 200 columns, with colours and in ascii); TestVersion.
 - **Mutants caught:** 7: a hash kept, only a plain tag taken as a release, no `+N`, no `*`, the whole version in the header, cut to the logo's width, no look at the room.
+
+## Cycle 162: a light theme, and [ui] theme (D260, T-58)
+
+- **Why.** The TUI's colours were made for a dark background: on white, idle's cyan is at 1.3:1. The spec left a light theme for when someone asked (Q8), and the human did.
+- **D260.**
+  - **`light`** is the third built-in theme. Text is at 4.5:1 or better on white. Every colour is one of the 256 palette's, so it is the same there. aw doesn't paint or detect the background. Waiting is purple and not yellow or brown, dialogs too: the dark yellows become ANSI yellow on 16 colours, which is unreadable on white. The meter goes grey, green, purple, red.
+  - **`[ui] theme`** is `dark` (the default), `light` or `high-contrast`; another name is refused when the config loads. A skin file's `extends` wins over it, its keys go over it. Q9 had kept all colour in skin.yaml; single colours still are.
+  - **One list of names,** `config.Themes`, for the config check, `extends` and both error texts. internal/ui has the colours, and a test holds the two together.
+- **What wasn't a skin key** needed nothing: the selected row is the row's colour reversed, so its text is the terminal's background on it; bars and gauges use the meter's and body's colours; the block for a Loop to approve is black on yellow; the rest is in the terminal's own text colour.
+- **Limits.** On 16 colours the terminal picks the shades. xterm's own green, for busy, is pale on white (2.2:1); the row's words say busy too. Like the skin, the theme is read when `aw tui` starts, and switching projects in it keeps it.
+- **Looked at** as pictures only: `:agents`, `:tasks`, the harness dialog and the command list in light, drawn by a browser on white in truecolor and in 16 colours with xterm's shades. Not in a real light terminal. The first picture in 16 colours showed yellow and cyan nobody could read, which the test had passed: it reckoned with termenv's darker shades. It uses xterm's now, and the colours were changed for it.
+- **Tests:** TestThemeOrder, TestLightColours (contrast, meter levels and states apart in truecolor, 256 and 16), TestLightOnScreen (every colour drawn on ten screens at three widths in all four profiles, and dark's text), TestDefaultThemeIsDark, more in TestThemes and TestSkinRefuses (ui); more in TestUISettings (config); TestTUITheme (cli).
+- **Mutants caught:** 12, among them `extends` ignored, any name accepted, the built-in theme itself changed, a colour too pale, two states alike, brown for waiting, and the setting not passed on.
