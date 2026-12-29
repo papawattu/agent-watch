@@ -3,7 +3,6 @@
 package plan
 
 import (
-	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
@@ -12,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"agent-watch/internal/fsutil"
 	"agent-watch/internal/task"
 )
 
@@ -333,6 +333,41 @@ type Scanner struct {
 	last  time.Time
 	plans []*Plan
 	cache map[string]cached
+	dirs  fsutil.Cache[[]entry]
+}
+
+// entry is what matters in a directory: a directory below it to look in, or a .md file.
+type entry struct {
+	name string
+	dir  bool
+}
+
+// walk calls f for each .md file under the directory rel of Root ("" = Root), in WalkDir's order. A
+// directory is listed again only when it has changed (T-44); one that can't be read is skipped.
+func (s *Scanner) walk(rel string, f func(rel string)) {
+	dir := filepath.Join(s.Root, filepath.FromSlash(rel))
+	es, _ := s.dirs.Get(dir, func() ([]entry, error) {
+		ds, err := os.ReadDir(dir)
+		var out []entry
+		for _, d := range ds {
+			n := d.Name()
+			if d.IsDir() {
+				if !strings.HasPrefix(n, ".") && n != "node_modules" && n != "vendor" {
+					out = append(out, entry{n, true})
+				}
+			} else if strings.EqualFold(path.Ext(n), ".md") {
+				out = append(out, entry{n, false})
+			}
+		}
+		return out, err
+	})
+	for _, e := range es {
+		if p := path.Join(rel, e.name); e.dir {
+			s.walk(p, f)
+		} else {
+			f(p)
+		}
+	}
 }
 
 type cached struct {
@@ -361,37 +396,23 @@ func (s *Scanner) Scan() ([]*Plan, error) {
 	}
 	seen := map[string]bool{}
 	var out []*Plan
-	err := filepath.WalkDir(s.Root, func(p string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return nil // an unreadable directory is skipped, not fatal
-		}
-		rel, _ := filepath.Rel(s.Root, p)
-		rel = filepath.ToSlash(rel)
-		if d.IsDir() {
-			n := d.Name()
-			if rel != "." && (strings.HasPrefix(n, ".") || n == "node_modules" || n == "vendor") {
-				return filepath.SkipDir
-			}
-			return nil
-		}
-		if !strings.EqualFold(path.Ext(rel), ".md") {
-			return nil
-		}
+	s.walk("", func(rel string) {
 		for _, re := range excl {
 			if re.MatchString(rel) {
-				return nil
+				return
 			}
 		}
-		info, err := d.Info()
+		p := filepath.Join(s.Root, filepath.FromSlash(rel))
+		info, err := os.Lstat(p)
 		if err != nil {
-			return nil
+			return
 		}
 		seen[rel] = true
 		c, ok := s.cache[rel]
 		if !ok || !c.mod.Equal(info.ModTime()) || c.size != info.Size() {
 			raw, err := os.ReadFile(p)
 			if err != nil {
-				return nil
+				return
 			}
 			pl := Parse(rel, raw)
 			pl.Updated = info.ModTime()
@@ -401,11 +422,7 @@ func (s *Scanner) Scan() ([]*Plan, error) {
 		if listed(c.plan) {
 			out = append(out, c.plan)
 		}
-		return nil
 	})
-	if err != nil {
-		return nil, err
-	}
 	for k := range s.cache {
 		if !seen[k] {
 			delete(s.cache, k)

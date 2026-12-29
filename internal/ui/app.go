@@ -117,6 +117,13 @@ type App struct {
 	loads                      int // loads under way; a refresh waits for them to end
 	// loopsWait is set while a wait for the list of Loops runs (D228).
 	loopsWait bool
+
+	today *today // see usedToday; nil when the turns are new
+	// frame is what View drew last, and drawn says that nothing has changed since. A refresh brings
+	// three messages, and on an idle team only the load has something to show: after the others View
+	// returns frame once, as same says (T-44).
+	frame       string
+	drawn, same bool
 }
 
 type tickMsg struct{}
@@ -418,6 +425,7 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			a.spinning = false
 			return a, nil
 		}
+		a.same = false
 		a.spin++
 		return a, a.spinTick()
 	}
@@ -430,10 +438,15 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 func (a *App) update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	drawn := a.drawn
+	a.drawn, a.same = false, false
 	switch m := msg.(type) {
 	case tea.WindowSizeMsg:
 		a.w, a.h = m.Width, m.Height
 	case tickMsg:
+		if drawn && a.loads == 0 { // the load it starts draws what the time changes
+			a.drawn, a.same = true, true
+		}
 		return a, a.tick()
 	case loadedMsg:
 		if m.gen != a.gen {
@@ -463,7 +476,11 @@ func (a *App) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			a.flashError("usage: " + m.err.Error())
 			return a, nil
 		}
-		a.snap.Turns, a.turnsIn = m.turns, true
+		if a.turnsIn && sameTurns(m.turns, a.snap.Turns) {
+			a.drawn, a.same = drawn, drawn // the load just before it drew them
+			return a, nil
+		}
+		a.snap.Turns, a.turnsIn, a.today = m.turns, true, nil
 		if t, ok := a.top().(*tableView); !ok || !t.res.noTurns { // D218
 			a.recomputeTop()
 		}
@@ -495,7 +512,7 @@ func (a *App) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return a, nil
 		}
 		a.gen++
-		a.snap = m.snap
+		a.snap, a.today = m.snap, nil
 		a.loaded, a.turnsIn, a.turnsBusy, a.loads, a.loopsWait = m.loadErr == nil, false, false, 0, false
 		if m.loadErr != nil {
 			a.flashError("switched to " + m.name + ", but loading it failed: " + m.loadErr.Error())
@@ -1023,6 +1040,14 @@ func (a *App) bodyHeight() int {
 }
 
 func (a *App) View() string {
+	if !a.same {
+		a.frame, a.drawn = a.draw(), true
+	}
+	a.same = false
+	return a.frame
+}
+
+func (a *App) draw() string {
 	if a.w <= 0 || a.h <= 0 {
 		return ""
 	}

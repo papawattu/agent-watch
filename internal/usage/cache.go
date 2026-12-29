@@ -26,6 +26,7 @@ func (f *file) compacted() {
 	f.state.Compacted = true
 	if f.state.Last > 0 {
 		f.turns[f.state.Last-1].Compacted = true
+		f.touch(f.state.Last - 1)
 	}
 }
 

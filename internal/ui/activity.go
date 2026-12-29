@@ -125,7 +125,8 @@ func (a *App) activities(burning map[string]bool) map[string]*activity {
 	if !a.turnsIn {
 		return nil
 	}
-	rates := buckets(a.snap.Turns, a.now(), a.activityWindow())
+	window := a.activityWindow()
+	rates := buckets(usage.From(a.snap.Turns, a.now().Add(-window-bucketWidth(window))), a.now(), window)
 	alert, scale := float64(a.snap.BurnAlert), 0.0
 	out := map[string]*activity{}
 	for _, ag := range a.snap.Agents {
