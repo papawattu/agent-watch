@@ -372,5 +372,5 @@ Run the real pi check with `AW_E2E_PI=1 go test -run TestE2EPiStatus ./e2e` (nee
 
 Design: [PLAN.md](PLAN.md). How it was built (TDD cycles and retros): [docs/tdd/LOG.md](docs/tdd/LOG.md).
 
-Tests: `make test-short` (unit), `make test` (everything incl. real tmux/git and e2e, `-race`), `make e2e`.
+Tests: `make test-short` (unit), `make test` (everything incl. real tmux/git and e2e, `-race`), `make e2e`. A package whose tests take over 20 minutes is stopped as hung: `make test TEST_TIMEOUT=40m` for a slower machine.
 Mutation spot-check: `scripts/mutate.sh <file> <old> <new> [label]`.

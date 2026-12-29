@@ -4484,3 +4484,12 @@ The gap: when a remote task's Loop fails, D118 blocks the task. When the human u
 - **Limits.** A checkout that gets no further than about one file between two passes, on a stalled disk or in one huge file, looks like an edit and is still reported. `aw check` looks once, so it can still show a checkout that is running.
 - **Tests:** TestCheckoutIsNoWrite (the regression test: a real checkout, stopped at each file, with no edit, one from before it and one right after), TestWriteViolationsLooksInARow, TestWriteViolationsReportedOnce (two looks, a restart in between, gone for one look).
 - **Mutants caught:** 5: one look enough, the looks not in a row, the last list never renewed or not saved, reported files forgotten too early. One of them only after a test was added.
+
+## Cycle 144: make test has a time limit of its own (D242, T-35)
+
+- **Why.** go test stops a package after 10 minutes when nothing else is said. With -race, internal/cli took 500 s once on the loaded team machine, so a slow moment would have turned a good run red.
+- **D242.** Every Makefile target that runs go test, and scripts/mutate.sh, says `-timeout 20m`. That is per package, and 2.4 times the slowest run seen. A test that hangs is still found, after 20 minutes. `make test TEST_TIMEOUT=40m` changes it. There is no CI in the repo that runs go test.
+- **Where the time goes** (go test -json and a CPU profile, 350 s): 224 tests, one after the other. The ten slowest are 140 s, half of the tests make up 95%. The CPU was busy for 40% of it. The rest is waiting: for git, the disk and other programs on the machine. The same test took 30 s in one run and 9 s in the next. There is no fixed sleep worth cutting.
+- **Cheaper:** the cases of six table tests run in parallel, each in a project of its own: TestRouteFullTeam, TestMailPurgeCriteria, TestPushAfterRevertOrDrop, TestReviewRequestForBug, TestMergeFixNothingToPutBack, TestMergeFixConflict. No other test runs meanwhile, and nothing they check has changed. Tests that set `checkGrace`, which the whole package shares, stay as they were.
+- **Measured** in turns, four times, at load 25 to 44 on 16 cores: those six took 44 to 80 s one after the other and 16 to 35 s in parallel. The whole package: 350 s before (load 26 to 28) and 305 s after (load 53 to 32).
+- **Left for later:** each command a test runs parses all personas, the built-in ones too, which is about 30% of the CPU time. Running whole tests in parallel needs `checkGrace` and `checkTimeout` to be the project's and not the package's.

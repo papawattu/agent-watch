@@ -154,6 +154,7 @@ func TestMergeFixNothingToPutBack(t *testing.T) {
 		}, text: "package feature // anew\n"},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			e := reapplyProject(t, "")
 			e.approvedTask("T-1", "builder-1", "one.go")
 			e.run("devops", "merge", "T-1")
@@ -224,6 +225,7 @@ func TestMergeFixConflict(t *testing.T) {
 		"re-applying":  {func(e *env) { e.commit(e.root, "one.go", "package other\n", "another one.go") }, "one.go", false},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			e := reapplyProject(t, "")
 			e.approvedTask("T-1", "builder-1", "one.go")
 			e.run("devops", "merge", "T-1")
