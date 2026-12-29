@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"text/tabwriter"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -45,10 +46,11 @@ func (p *project) usageSources(claudeHome string, agents []string, sessions func
 func (p *project) wakeLog() string { return filepath.Join(p.Home, "state", "typed.jsonl") }
 
 // logPrompt records a line the human typed into an agent (D75), with its text, so the lessons
-// digest can find the same fix typed twice (D203). The line was sent, so a log failure only warns.
-func (p *project) logPrompt(d Deps, agent, text string) {
-	if err := usage.LogWake(p.wakeLog(), usage.Wake{At: d.Now(), Agent: agent, Kind: "prompt", Detail: text}); err != nil && d.Stderr != nil {
-		fmt.Fprintf(d.Stderr, "aw: sent, but the wake log failed: %v\n", err)
+// digest can find the same fix typed twice (D203), or with usage.Unsent that the one typed at that time
+// wasn't sent. A log failure only warns.
+func (p *project) logPrompt(d Deps, at time.Time, agent, kind, text string) {
+	if err := usage.LogWake(p.wakeLog(), usage.Wake{At: at, Agent: agent, Kind: kind, Detail: text}); err != nil && d.Stderr != nil {
+		fmt.Fprintf(d.Stderr, "aw: the wake log failed: %v\n", err)
 	}
 }
 

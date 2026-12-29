@@ -1,6 +1,7 @@
 package watch
 
 import (
+	"errors"
 	"fmt"
 	"regexp"
 	"strings"
@@ -23,7 +24,8 @@ type Line struct {
 	pane  Pane
 	agent string
 	text  string
-	stamp string // the idle report the line was typed after; "" if there was none
+	stamp string // the agent's last report when the line was typed
+	owed  bool   // the reports up to the end of a turn may be an earlier line's
 }
 
 // TypeLine types a line into an agent's pane and presses Enter.
@@ -31,16 +33,26 @@ func TypeLine(m *agent.Manager, pane Pane, name, text string) (Line, error) {
 	// Read here, just before typing: a turn that ends earlier brings a report that isn't this line's.
 	// Nor is the end of the turn that a busy agent is in.
 	status, stamp := m.HookStatusStamp(name)
-	if status != "idle" {
-		stamp = ""
+	// Nor is a report that an earlier line still has to bring: pi's can take 25 s (D259).
+	owed, err := m.NoteTyped(name)
+	if err != nil {
+		return Line{}, err
 	}
-	return Line{m, pane, name, text, stamp}, pane.SendText(tmux.SessionName(name), text)
+	return Line{m, pane, name, text, stamp, owed || status != "idle"}, pane.SendText(tmux.SessionName(name), text)
 }
 
-// reported is whether a hook report shows that the line was taken, and the agent's status.
-func (l Line) reported() (status string, taken bool) {
+// reported is whether a hook report shows that the line was taken, and the agent's status. While
+// reports are owed to an earlier line, none does; the end of that line's turn is the last of them.
+func (l *Line) reported() (status string, taken bool) {
 	status, stamp := l.m.HookStatusStamp(l.agent)
-	return status, l.stamp != "" && (status != "idle" || stamp != l.stamp)
+	changed := status != "idle" || stamp != l.stamp
+	if !l.owed {
+		return status, changed
+	}
+	if status == "idle" && changed {
+		l.stamp, l.owed = stamp, false
+	}
+	return status, false
 }
 
 // inputLook is what the agent's input line says about a typed line.
@@ -86,11 +98,14 @@ const (
 // showing it, and pi scrolls it.
 var hidden = regexp.MustCompile(`\[Pastedtext#\d|[↑↓]\d+more`)
 
+// ErrUnsent is Confirm's when the line stays in the input.
+var ErrUnsent = errors.New("not sent")
+
 // Confirm waits until the line was taken, which empties the input: an agent in a turn queues it, and
 // shows it elsewhere. A line that stays gets Enter again, up to lineEnters times
 // and only when nothing else stands there; then, or beside other text, Confirm says that it wasn't
 // sent. Where aw finds no input line, nothing is known, and it says nothing.
-func (l Line) Confirm(sleep func(time.Duration)) error {
+func (l *Line) Confirm(sleep func(time.Duration)) error {
 	if !l.m.ShowsInput(l.agent) {
 		return nil
 	}
@@ -111,7 +126,7 @@ func (l Line) Confirm(sleep func(time.Duration)) error {
 			why = fmt.Sprintf("it stays in the input after %d more Enters", lineEnters)
 		}
 		if why != "" {
-			return fmt.Errorf("not sent to %s: %s (aw attach %s to send or clear it)", l.agent, why, l.agent)
+			return fmt.Errorf("%w to %s: %s (aw attach %s to send or clear it)", ErrUnsent, l.agent, why, l.agent)
 		}
 		if err := l.enter(); err != nil {
 			return err
@@ -120,7 +135,7 @@ func (l Line) Confirm(sleep func(time.Duration)) error {
 }
 
 // await looks at the line for confirmWait, or until it was taken. drawn: it was seen in the input before.
-func (l Line) await(sleep func(time.Duration), drawn bool) (in inputLook, taken bool, err error) {
+func (l *Line) await(sleep func(time.Duration), drawn bool) (in inputLook, taken bool, err error) {
 	for waited := time.Duration(0); ; waited += confirmPoll {
 		_, reported := l.reported() // before looking: a report that comes in between says nothing of the screen
 		if in, err = l.look(); err != nil {

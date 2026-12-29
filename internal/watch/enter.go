@@ -24,13 +24,13 @@ func (w *Watcher) typeLine(name string, as *agentState, line string, now time.Ti
 		return err
 	}
 	as.taken()
-	as.Typed, as.TypedStamp, as.TypedAt = l.text, l.stamp, now
+	as.Typed, as.TypedStamp, as.TypedOwed, as.TypedAt = l.text, l.stamp, l.owed, now
 	return nil
 }
 
 // taken forgets the line typed last.
 func (as *agentState) taken() {
-	as.Typed, as.TypedStamp, as.TypedTries, as.TypedAt, as.TypedTold = "", "", 0, time.Time{}, false
+	as.Typed, as.TypedStamp, as.TypedOwed, as.TypedTries, as.TypedAt, as.TypedTold = "", "", false, 0, time.Time{}, false
 }
 
 // input is what stands in the agent's input line, without its white space; seen is false when the
@@ -48,8 +48,10 @@ func (w *Watcher) confirmLine(name string, as *agentState, now time.Time, r *Rep
 	if as.Typed == "" {
 		return false, nil
 	}
-	l := Line{w.Manager, w.Tmux, name, as.Typed, as.TypedStamp}
+	l := Line{w.Manager, w.Tmux, name, as.Typed, as.TypedStamp,
+		as.TypedOwed || as.TypedStamp == ""} // "": how an older aw kept it
 	status, reported := l.reported()
+	as.TypedStamp, as.TypedOwed = l.stamp, l.owed
 	if reported {
 		as.taken()
 		return false, nil

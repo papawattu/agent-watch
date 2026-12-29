@@ -457,3 +457,34 @@ func TestNothingTypedBeforeTheLineIsDrawn(t *testing.T) {
 		t.Errorf("%d Enters, submitted %q", fx.box.enters, fx.box.submitted)
 	}
 }
+
+// pi can report a line many seconds late. That report, coming after the next line was typed, doesn't
+// say that this one was taken (T-57, D259).
+func TestLateReportOfTheLineBefore(t *testing.T) {
+	for _, rt := range []string{"claude-code", "pi"} {
+		t.Run(rt, func(t *testing.T) {
+			fx := enterSetup(t, rt, false, 0)
+			fx.box.onSubmit = func() {} // no report yet
+			time.Sleep(20 * time.Millisecond)
+			typing["mail"].do(t, fx)
+			if len(fx.box.submitted) != 1 {
+				t.Fatalf("submitted %q", fx.box.submitted)
+			}
+			fx.pass(lineWait)
+			fx.box.drop = 1
+			fx.mail("reviewer", "builder", "more")
+			fx.pass(time.Second)
+			line := fx.box.text
+			if line == "" {
+				t.Fatal("no second line typed")
+			}
+			fx.status("builder", "busy") // the first line's
+			fx.pass(time.Second)
+			fx.status("builder", "idle")
+			fx.pass(lineWait)
+			if fx.box.enters != 1 || len(fx.box.submitted) != 2 || fx.box.submitted[1] != line {
+				t.Errorf("%d Enters, submitted %q, input %q", fx.box.enters, fx.box.submitted, fx.box.text)
+			}
+		})
+	}
+}

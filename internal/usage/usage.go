@@ -695,11 +695,15 @@ const Heartbeat = "heartbeat"
 // line has a record of its own, and the turns are that one's.
 const Enter = "enter"
 
+// Unsent is the Wake.Kind that takes a prompt back: the one typed for the agent at the same time stayed
+// in its input (D259). ReadWakes gives neither.
+const Unsent = "unsent"
+
 // Wake is one line aw typed into an agent's pane (D75).
 type Wake struct {
 	At     time.Time `json:"at"`
 	Agent  string    `json:"agent"`
-	Kind   string    `json:"kind"` // kickoff | restart | mail | work | prompt | heartbeat (D249) | enter (D251); skip | batch (D204, not typed)
+	Kind   string    `json:"kind"` // kickoff | restart | mail | work | prompt | heartbeat (D249) | enter (D251) | unsent (D259); skip | batch (D204, not typed)
 	Detail string    `json:"detail,omitempty"`
 	Task   string    `json:"task,omitempty"`
 }
@@ -792,7 +796,8 @@ func LogWake(path string, w Wake) error {
 	return f.Close()
 }
 
-// ReadWakes reads the log, oldest first; a missing log is empty and junk lines are skipped.
+// ReadWakes reads the log, oldest first, without the prompts that weren't sent; a missing log is empty
+// and junk lines are skipped.
 func ReadWakes(path string) ([]Wake, error) {
 	raw, err := os.ReadFile(path)
 	if os.IsNotExist(err) {
@@ -804,9 +809,16 @@ func ReadWakes(path string) ([]Wake, error) {
 	var out []Wake
 	for _, l := range bytes.Split(raw, []byte("\n")) {
 		var w Wake
-		if len(bytes.TrimSpace(l)) > 0 && json.Unmarshal(l, &w) == nil && w.Agent != "" {
-			out = append(out, w)
+		if len(bytes.TrimSpace(l)) == 0 || json.Unmarshal(l, &w) != nil || w.Agent == "" {
+			continue
 		}
+		if w.Kind == Unsent {
+			out = slices.DeleteFunc(out, func(o Wake) bool {
+				return o.Kind == "prompt" && o.Agent == w.Agent && o.At.Equal(w.At)
+			})
+			continue
+		}
+		out = append(out, w)
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].At.Before(out[j].At) })
 	return out, nil
