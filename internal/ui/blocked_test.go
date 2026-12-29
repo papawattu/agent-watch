@@ -177,6 +177,13 @@ func TestBlockedDialogLongReason(t *testing.T) {
 						t.Fatalf("%s can't be read", x)
 					}
 				}
+				for range 3 { // past the end
+					h.key(tea.KeyPgDown)
+					h.framed()
+				}
+				if box := strings.Join(h.boxOf(), "\n"); !strings.Contains(box, "xxx") {
+					t.Fatalf("scrolled past the end:\n%s", box)
+				}
 				for range 300 {
 					h.key(tea.KeyPgUp)
 				}
@@ -187,6 +194,18 @@ func TestBlockedDialogLongReason(t *testing.T) {
 				h.last("from-blocked unblock T-2")
 			})
 		}
+	}
+}
+
+// With a wait as well, 16 lines still have every option and the keys.
+func TestBlockedDialogLowWait(t *testing.T) {
+	h := blockedH(t, 80, 16, func(_ *fake, k *task.Task) {
+		k.History = append(k.History, task.Event{At: t0, By: "human", From: task.Blocked, To: task.Blocked, Note: "waiting: a release"})
+	})
+	h.keys("b")
+	h.framed()
+	if box := strings.Join(h.boxOf(), "\n"); !strings.Contains(box, "5 Close") || !strings.Contains(box, "<esc> Cancel") || !strings.Contains(box, "needs the API key") {
+		t.Fatalf("cut:\n%s", box)
 	}
 }
 

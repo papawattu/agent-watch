@@ -199,15 +199,21 @@ func TestTUIBlockReason(t *testing.T) {
 			t.Fatal("looking marked the orchestrator's mail as read")
 		}
 	}
+	// Blocked again within the minute, by hand: that mail isn't the reason.
+	e.run("", "task", "unblock", "T-1")
+	e.run("", "task", "block", "T-1", "-m", "Something else")
+	reason("T-1", "")
 	// aw's own subject for a remote agent's task says only the title.
 	e.run("", "task", "unblock", "T-1")
 	e.later(time.Hour)
 	e.run("builder-1", "mail", "send", "-s", "T-1 blocked: Login", "--kind", "blocked", "--task", "T-1", "-m", "Loop 3 failed.")
 	reason("T-1", "Loop 3 failed.")
-	// Blocked again by hand, with no mail: the older mails aren't its reason.
+	// Blocked again with no mail, in the words of an older one, which isn't its reason.
 	e.run("", "task", "unblock", "T-1")
 	e.later(time.Hour)
-	e.run("", "task", "block", "T-1", "-m", "No key")
+	if _, err := e.project().Tasks.Block("builder-1", "T-1", "No key"); err != nil {
+		t.Fatal(err)
+	}
 	reason("T-1", "")
 	e.run("", "task", "new", "-s", "Never blocked")
 	reason("T-2", "")

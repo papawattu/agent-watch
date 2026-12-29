@@ -98,6 +98,17 @@ func TestAfterUnblockRounds(t *testing.T) {
 	if got := f.d.AfterUnblock(k, task.ChangesRequested, done(most+1)); !strings.Contains(got, "blocks it again") {
 		t.Errorf("no rounds left: %q", got)
 	}
+	busy := append(done(1), active("cox-builder-1-t-1-2", "cox-builder-1", k.ID, "Implementing"))
+	if got := f.d.AfterUnblock(k, task.ChangesRequested, busy); got != "" {
+		t.Errorf("its Loop still runs: %q", got)
+	}
+	// The newest round counts, wherever it is in the list.
+	failed, paused := active("cox-builder-1-t-1-1", "cox-builder-1", k.ID, "Failed"), active("cox-builder-1-t-1-2", "cox-builder-1", k.ID, "Paused")
+	for _, ls := range [][]coxswain.Loop{{failed, paused}, {paused, failed}} {
+		if got := f.d.AfterUnblock(k, task.InProgress, ls); got != "aw resumes its Loop" {
+			t.Errorf("two rounds: %q", got)
+		}
+	}
 	if got := f.d.AfterUnblock(k, task.InQA, nil); got != "" {
 		t.Errorf("in QA: %q", got)
 	}
