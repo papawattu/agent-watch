@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"agent-watch/internal/agent"
+	"agent-watch/internal/config"
 	"agent-watch/internal/mail"
 	"agent-watch/internal/task"
 	"agent-watch/internal/tmux/tmuxtest"
@@ -419,5 +420,40 @@ func TestLineNotInTheInput(t *testing.T) {
 				t.Errorf("%d Enters, want %d", fx.box.enters, x.enter)
 			}
 		})
+	}
+}
+
+// The mail about a stuck line wakes an idle manager, though its kind doesn't by default: the stuck
+// agent hears of nothing until someone acts.
+func TestStuckLineWakesTheManager(t *testing.T) {
+	fx := enterSetup(t, "claude-code", false, 1000)
+	fx.w.NudgeSkip = config.DefaultNudgeSkip
+	fx.spawn("orchestrator")
+	fx.ready("orchestrator")
+	typing["mail"].do(t, fx)
+	for range lineEnters + 6 {
+		fx.pass(lineWait)
+	}
+	line := one(t, "lines to the manager", fx.sent("orchestrator"))
+	if m := one(t, "mail to the manager", fx.managerMail()); !strings.HasPrefix(line, "📬") || !strings.Contains(line, m.ID) {
+		t.Errorf("typed %q for mail %s", line, m.ID)
+	}
+}
+
+// Nothing is typed after a line that may not be drawn yet: with both in the input, neither is alone.
+func TestNothingTypedBeforeTheLineIsDrawn(t *testing.T) {
+	fx := enterSetup(t, "claude-code", false, 1)
+	typing["mail"].do(t, fx)
+	line := fx.box.text
+	fx.box.text = "" // not drawn
+	fx.mail("reviewer", "builder", "more")
+	fx.pass(lineWait - time.Second)
+	if fx.box.text != "" || len(fx.box.submitted) != 0 {
+		t.Fatalf("typed: input %q, submitted %q", fx.box.text, fx.box.submitted)
+	}
+	fx.box.text = line
+	fx.pass(time.Second)
+	if fx.box.enters != 1 || len(fx.box.submitted) != 1 || fx.box.submitted[0] != line {
+		t.Errorf("%d Enters, submitted %q", fx.box.enters, fx.box.submitted)
 	}
 }

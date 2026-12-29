@@ -74,10 +74,13 @@ func (w *Watcher) confirmLine(name string, as *agentState, now time.Time, r *Rep
 	}
 	due, line := now.Sub(as.TypedAt) >= lineWait, squash(as.Typed)
 	if !seen || !strings.Contains(text, line) {
-		if due { // before that it may not be drawn yet
+		if due {
 			as.taken()
+			return false, nil
 		}
-		return false, nil
+		// It may not be drawn yet, and a line typed after it would stand behind it. With no input line
+		// to look at, nothing is known, and nothing held.
+		return seen, nil
 	}
 	alone := text == line
 	if !due || as.TypedTold || !alone && w.attached[name] { // attached: they are at it
@@ -109,7 +112,8 @@ func (w *Watcher) tellUnsent(name, line string, alone bool) error {
 		why = "There is other text in the input with it, which may be a person's, so the watcher doesn't press Enter."
 	}
 	_, err := w.Store.Send(&mail.Message{From: mail.Watcher, To: w.managers(name), Kind: "status",
-		Subject: fmt.Sprintf("%s isn't woken: a line from aw stays in its input", name),
+		Priority: "urgent", // status mail waits for the next wake (D204); this is the wake
+		Subject:  fmt.Sprintf("%s isn't woken: a line from aw stays in its input", name),
 		Body: fmt.Sprintf("The watcher typed this line for %s, and it wasn't sent:\n\n    %s\n\n%s\n\n"+
 			"Until the input is sent or cleared, the watcher types nothing more to %s, so it isn't told of new mail either. "+
 			"Look with: aw peek %s. To send or clear it: aw attach %s. To start it afresh: aw restart %s. This is said once.\n",
