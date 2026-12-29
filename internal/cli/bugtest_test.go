@@ -56,6 +56,7 @@ func TestReviewRequestForBug(t *testing.T) {
 		"checks that nobody will run": {body: checks, files: []string{"login.go"}, want: true},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			e := gitProject(t)
 			e.team("[team]\norchestrator = 1\nbuilder = 2\nreviewer = 1\nqa = 1\n[[agent]]\nname = \"cox\"\npersona = \"builder\"\nruntime = \"coxswain\"\n" +
 				"[coxswain]\ncontext = \"kc\"\nnamespaces = [\"samples\"]\nrepo = \"http://gitea/x.git\"\ngit_remote = \"cox\"\n")

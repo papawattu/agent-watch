@@ -188,6 +188,7 @@ func TestPushAfterRevertOrDrop(t *testing.T) {
 	} {
 		for _, seen := range []bool{true, false} { // whether the watcher runs before the push
 			t.Run(name, func(t *testing.T) {
+				t.Parallel()
 				e, _ := pushProject(t, "", "")
 				e.approvedTask("T-1", "builder-1", "one.go")
 				e.run("devops", "merge", "T-1")

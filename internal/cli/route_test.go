@@ -79,6 +79,7 @@ func TestRouteFullTeam(t *testing.T) {
 		{"blocked", "builder-1", "orchestrator", "blocked", nil},
 	} {
 		t.Run(tc.kind+" by "+tc.by, func(t *testing.T) {
+			t.Parallel()
 			told := tc.want
 			if told == "" {
 				told = "nobody"

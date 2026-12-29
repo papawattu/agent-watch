@@ -58,6 +58,7 @@ func TestMailPurgeCriteria(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
 			e := purgeEnv(t)
 			out := e.run("qa", append([]string{"mail", "purge"}, c.flags...)...)
 			if out != c.want {

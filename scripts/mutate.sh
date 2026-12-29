@@ -24,7 +24,7 @@ PY
 if ! go vet ./... >/dev/null 2>&1; then
   echo "$label => INVALID (does not compile)"; exit 3
 fi
-caught=$(go test -count=1 ./... 2>&1 | grep -E '^--- FAIL' | sed 's/--- FAIL: //;s/ (.*//' | tr '\n' ' ')
+caught=$(go test -count=1 -timeout 20m ./... 2>&1 | grep -E '^--- FAIL' | sed 's/--- FAIL: //;s/ (.*//' | tr '\n' ' ')
 if [ -z "$caught" ]; then
   echo "$label => NOT CAUGHT (missing test)"; exit 1
 fi
