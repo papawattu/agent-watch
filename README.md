@@ -72,6 +72,11 @@ aw backlog --kind decision  # deferred, decision, risk, limitation items across 
 aw usage             # tokens, cost, tool calls and errors per agent (--by model|wake|task, --since
                      #   today|hour|7d|24h, --json), read from the transcripts of the sessions aw started;
                      #   wake = what aw typed before the turn (kickoff, mail kinds, work nudge, your prompt).
+                     #   A second table shows each agent's prompt cache: CACHE is how long it lives without use, as the
+                     #   transcript says (5m, 1h or unknown), COLD the cold starts, turns that came later than that and
+                     #   wrote the context again, and REWRITTEN the tokens they wrote again. OTHER REBUILDS have another
+                     #   cause: compaction, a switched model, or unknown. A new session is none of these. "-": the
+                     #   lifetime isn't known, so cold starts can't be told. --json has it with every --by
                      #   TUI: TOKENS/COST on :agents (T sorts; "burning" past burn_alert), TOKENS on :tasks
                      #   (… until the transcripts are read),
                      #   ACTIVITY on :agents from about 100 columns: tokens/min over [ui] activity_window (15m, 1h, 6h,
