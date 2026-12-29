@@ -412,3 +412,31 @@ func TestHeartbeatsDontBurn(t *testing.T) {
 		fx.clk.Add(time.Minute)
 	}
 }
+
+// T-45: a hand-off asked for while a heartbeat's answer is still to come: that answer isn't the answer
+// to the request, so notes written before the request don't count yet.
+func TestHeartbeatIsNoHandoffAnswer(t *testing.T) {
+	fx := warmSetup(t, warmerOn, 5*time.Minute)
+	if fx.beat(4*time.Minute) != 1 {
+		t.Fatal("no heartbeat")
+	}
+	fx.clk.Add(time.Second)
+	fx.writeNotes("builder", "hand-off\n")
+	fx.clk.Add(time.Second)
+	fx.w.ContextHandoff, fx.w.ContextWindow = 50, func(string) int64 { return 100_000 }
+	if r := fx.tick(); r.Handoff["builder"] == "" {
+		t.Fatalf("no hand-off asked: %+v", r.Handoff)
+	}
+	before := fx.session("builder")
+	fx.clk.Add(time.Second)
+	fx.answer(true) // the heartbeat's
+	if fx.session("builder") != before {
+		t.Fatal("restarted on the heartbeat's answer")
+	}
+	fx.writeNotes("builder", "hand-off, looked at again\n")
+	fx.clk.Add(time.Second)
+	fx.answer(true)
+	if fx.session("builder") == before {
+		t.Fatal("not restarted once the notes changed")
+	}
+}

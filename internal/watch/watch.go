@@ -322,7 +322,7 @@ type agentState struct {
 	KickTry      time.Time `json:"kick_try,omitempty"`
 	HandoffAsked string    `json:"handoff_asked,omitempty"` // the session asked for a hand-off
 	HandoffAt    time.Time `json:"handoff_at,omitempty"`    // when it was asked
-	HandoffStamp string    `json:"handoff_stamp,omitempty"` // the idle report it was asked on; "" = asked while it wasn't idle (T-45)
+	HandoffStamp string    `json:"handoff_stamp,omitempty"` // the idle report it was asked on; "" = its next idle report is no answer (T-45)
 	HandoffPct   int       `json:"handoff_pct,omitempty"`   // how full its context was
 	HandoffLate  bool      `json:"handoff_late,omitempty"`  // the human was told it hasn't come
 	HandedOff    int       `json:"handed_off,omitempty"`    // restarted for a hand-off at this %; its next session gets the hand-off line
@@ -1287,9 +1287,8 @@ func (w *Watcher) handoff(name, sess string, as *agentState, now time.Time, r *R
 		if !w.mayNudge(name) {
 			return false, nil
 		}
-		line := fmt.Sprintf("🧠 Your harness couldn't compact your context. Write a hand-off in your notes (%s): "+
-			"task, state, next steps, open questions. "+handoffThere+"Then stop: aw restarts you afresh.", w.notes(name))
-		stamp := w.idleStamp(name)
+		line := w.compactRequest(name)
+		stamp := w.idleStamp(name, as)
 		if err := w.Tmux.SendText(tmux.SessionName(name), oneLine(line, maxLine)); err != nil {
 			return true, err
 		}
@@ -1306,9 +1305,8 @@ func (w *Watcher) handoff(name, sess string, as *agentState, now time.Time, r *R
 	if pct < 0 || pct < w.ContextHandoff || !w.mayNudge(name) {
 		return false, nil
 	}
-	line := fmt.Sprintf("🧠 Your context is %d%% full. Write a hand-off in your notes (%s): task, state, next steps, "+
-		"decisions, open questions. "+handoffThere+"Then stop: aw restarts you with a fresh context.", pct, w.notes(name))
-	stamp := w.idleStamp(name)
+	line := w.contextRequest(name, pct)
+	stamp := w.idleStamp(name, as)
 	if err := w.Tmux.SendText(tmux.SessionName(name), oneLine(line, maxLine)); err != nil {
 		return true, err
 	}
@@ -1338,13 +1336,36 @@ func (as *agentState) clearHandoff() {
 	as.HandoffStamp = ""
 }
 
+// The requests for a hand-off. What the agent must do comes first: a long path or harness name makes
+// the line longer than maxLine, and then the end is cut (T-45).
+
+func (w *Watcher) contextRequest(name string, pct int) string {
+	return fmt.Sprintf("🧠 Your context is %d%% full. Write a hand-off in your notes (%s), then stop: "+
+		"aw restarts you with a fresh context. Put in: task, state, next steps, decisions, open questions. "+handoffThere, pct, w.notes(name))
+}
+
+func (w *Watcher) compactRequest(name string) string { // D206
+	return fmt.Sprintf("🧠 Your harness couldn't compact your context. Write a hand-off in your notes (%s), then stop: "+
+		"aw restarts you with a fresh context. Put in: task, state, next steps, open questions. "+handoffThere, w.notes(name))
+}
+
+func (w *Watcher) switchRequest(name, to string, remote bool) string { // D136
+	if remote { // D137
+		return fmt.Sprintf("🔀 The human is moving your work to coxswain: Loops take over your task branches. "+
+			"Commit your work there, note what's done and next in your notes (%s), then stop. "+handoffThere, w.notes(name))
+	}
+	return fmt.Sprintf("🔀 The human is moving you to %s. Write a hand-off in your notes (%s), then stop: "+
+		"aw restarts you on the new harness. Put in: task, state, next steps, decisions, open questions. "+handoffThere, to, w.notes(name))
+}
+
 // handoffThere is the part of each request for an agent that has just written its hand-off (T-45).
-const handoffThere = "Already there? Check it's current and add a line with the time. "
+const handoffThere = "Already there? Check it's current, and add the time."
 
 // idleStamp is the marker of the idle report a request is typed on, "" when the agent isn't idle
-// (nudge = "always"): then its next idle report may be of the turn it is in, not of an answer.
-func (w *Watcher) idleStamp(name string) string {
-	if status, stamp := w.Manager.HookStatusStamp(name); status == "idle" {
+// (nudge = "always") or a heartbeat's answer is still to come (D249): then its next idle report may be
+// of that turn, not of an answer to the request.
+func (w *Watcher) idleStamp(name string, as *agentState) string {
+	if status, stamp := w.Manager.HookStatusStamp(name); status == "idle" && !as.Beating {
 		return stamp
 	}
 	return ""
@@ -1395,13 +1416,8 @@ func (w *Watcher) switchHandoff(name, sess string, as *agentState, now time.Time
 		return false, nil
 	}
 	to := agent.HarnessText(p.Override)
-	line := fmt.Sprintf("🔀 The human is moving you to %s. Write a hand-off in your notes (%s): task, state, next steps, "+
-		"decisions, open questions. "+handoffThere+"Then stop: aw restarts you on the new harness.", to, w.notes(name))
-	if p.Override != nil && p.Override.Runtime == agent.Coxswain { // D137
-		line = fmt.Sprintf("🔀 The human is moving your work to coxswain: Loops take over your task branches. "+
-			"Commit your work there, then note what's done and next in your notes (%s). "+handoffThere+"Then stop.", w.notes(name))
-	}
-	stamp := w.idleStamp(name)
+	line := w.switchRequest(name, to, p.Override != nil && p.Override.Runtime == agent.Coxswain)
+	stamp := w.idleStamp(name, as)
 	if err := w.Tmux.SendText(tmux.SessionName(name), oneLine(line, maxLine)); err != nil {
 		return true, err
 	}

@@ -551,3 +551,25 @@ func TestHandoffOldTurnIsNoAnswer(t *testing.T) {
 		t.Fatalf("answered: %+v", r.Handoff)
 	}
 }
+
+// T-45: a typed line is cut at maxLine. With a long path and a long harness name, each request still
+// says where the notes go and to stop, and what happens then.
+func TestHandoffRequestsKeepTheirEnd(t *testing.T) {
+	const harness = "claude-code vllm-pi6/qwen3-coder-next-80b-a3b-instruct-fp8"
+	w := &Watcher{Manager: &agent.Manager{Home: "/home/" + strings.Repeat("long-directory/", 6) + ".aw"}}
+	path := w.notes("cox-builder-1")
+	for name, line := range map[string]string{
+		"context":    w.contextRequest("cox-builder-1", 100),
+		"compaction": w.compactRequest("cox-builder-1"),
+		"switch":     w.switchRequest("cox-builder-1", harness, false),
+		"coxswain":   w.switchRequest("cox-builder-1", harness, true),
+	} {
+		got := oneLine(line, maxLine)
+		if !strings.Contains(got, path) || !strings.Contains(got, "hen stop") {
+			t.Errorf("%s: %q", name, got)
+		}
+		if name == "switch" && (!strings.Contains(got, harness) || !strings.Contains(got, "aw restarts you on the new harness.")) {
+			t.Errorf("%s: %q", name, got)
+		}
+	}
+}
