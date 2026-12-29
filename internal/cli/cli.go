@@ -172,7 +172,10 @@ func (d Deps) loadHome(home string) (*project, error) {
 		stateDir: d.stateDir(),
 		Personas: ps,
 	}
-	store.Route = p.route             // D232
+	store.Route = func(m *mail.Message) (bool, error) {
+		p.flagNoTest(m)   // D236
+		return p.route(m) // D232
+	}
 	tasks.MayAnnounce = p.mayAnnounce // D233
 	// D137: harness switches to and from coxswain are part of the config every command reads. An
 	// unreadable override is reported where it's used (aw harness, starting the agent).

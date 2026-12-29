@@ -239,7 +239,7 @@ human ──request──▶ product-owner ──spec──▶ orchestrator ─�
 Task states: `new → assigned → in-progress → in-review ⇄ changes-requested → approved → in-qa (on merged) → qa-passed → accepted` (+ `qa-failed`, `blocked`, `rejected`, `closed`). `accepted`, `rejected` and `closed` are final. `blocked` remembers where it came from, and `unblock` returns the task there. When a task fails QA it stays open, linked to the bug tasks qa files (`parent`/`bugs`), and goes back to `in-qa` once every bug is merged, closed or rejected. The full transition table is in `docs/tdd/LOG.md` (cycle 7).
 Mail kinds: `request, spec, design, task, question, answer, review-request, changes-requested, approved, merged, qa-passed, qa-failed, bug, done, accepted, rejected, blocked, status`, `groom` (the watcher's backlog findings to the orchestrator, D202), `lessons` (the watcher's daily digest to the coach; the weekly self-review and its proposals, D219) and `lesson` (a lesson filed, to the human) (D203).
 
-**Bugs** are tasks with `type: bug`. qa (and the product-owner) can file them with `aw task report` (the `task.report` capability). They start as `new`, with reproduction steps, expected vs actual behaviour and the failing test. The orchestrator triages and assigns them like any other task.
+**Bugs** are tasks with `type: bug`. qa (and the product-owner) can file them with `aw task report` (the `task.report` capability). They start as `new`, with reproduction steps, expected vs actual behaviour and the failing test. The orchestrator triages and assigns them like any other task. A fix leaves a regression test behind that fails without it, or the reviewer sends it back (D236); aw adds a line to the review-request when the branch changes no file that looks like a test.
 
 The harness itself never decides who does what. The orchestrator persona does, and the human can step in at any point by mail or from the TUI.
 
@@ -285,7 +285,7 @@ aw task list|mine|show <id>              # everyone
 aw task start <id>                       # the task's owner
 aw task note <id> -m "..."               # progress, no mail (D234): owner, reviewer, task.manage, merge, qa, accept
 aw task new|assign|block|unblock|close   # orchestrator (task.manage); assign mails the owner
-aw task report -s "..." --for T-7        # qa, product-owner (task.report): file a bug
+aw task report -s "..." --for T-7        # qa, product-owner (task.report): file a bug; --check "cmd" shows it
 aw review checkout <task>                # reviewer (review): detached checkout of the task branch
 aw merge <task>                          # devops (merge)
 aw check                                 # files changed outside writes globs

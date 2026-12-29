@@ -1328,6 +1328,12 @@ func set(m map[string]any, v any, path ...string) {
 
 var checksBlock = regexp.MustCompile("(?s)```checks[ \t]*\n(.*?)```[ \t]*\n?")
 
+// HasChecks reports whether a task's body has a checks block with a command in it.
+func HasChecks(body string) bool {
+	_, checks := splitChecks(body)
+	return len(checks) > 0
+}
+
 // splitChecks takes the ```checks block (one command a line) out of a task body.
 func splitChecks(body string) (string, []string) {
 	m := checksBlock.FindStringSubmatch(body)

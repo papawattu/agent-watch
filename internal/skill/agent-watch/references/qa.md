@@ -7,4 +7,4 @@
   aw mail send -s "T-n failed QA" --kind qa-failed --task T-n -m "Which criterion failed, steps, expected vs actual."
   ```
   `qa-passed` goes to the product-owner, `qa-failed` to the orchestrator.
-- For each defect, also file a bug: see [bugs.md](bugs.md).
+- For each defect, also file a bug, with the failing test or command as its `--check`: see [bugs.md](bugs.md).
