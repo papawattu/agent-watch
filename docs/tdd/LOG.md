@@ -4649,3 +4649,10 @@ The gap: when a remote task's Loop fails, D118 blocks the task. When the human u
   - **Not more often.** What was reported is kept per task in `watcher.json`, as before, so a restart sends nothing again. What is unread is read from the mailbox.
 - **Tests:** TestStaleTasksInOneMail (13 tasks, a restart), TestOneStaleTaskAsBefore, TestStaleTasksPerRecipient, TestStaleTasksRoll (each case also over a restart), TestStaleTasksRollPerManager, TestBlockedTaskLeavesTheHumansMail, TestOtherReminderLeavesTheRest, TestOtherReminderLeavesTheMail (watch); TestSeveralTopics (mail). TestRollingReminder now expects its two tasks in one first mail.
 - **Mutants caught:** 14, three of them only after tests were added. Two more showed conditions that did nothing, which are gone.
+
+## Cycle 156: the personas name only commands that exist (D254, T-51)
+
+- **Why.** The orchestrator's persona told it to run `aw team request scale builder <n>`. PLAN.md plans `aw team`, but nobody has built it.
+- **D254.** The orchestrator mails the human instead (`--kind question`), with how many builders it wants and why. The human sets the number in aw.toml. The check that every named command and flag exists, which the skills have had since D211, now also reads the built-in personas and the protocol every agent gets. It found nothing else. It is a little stricter too: a word after a command that has subcommands must be one of them, also when that command runs by itself (`aw schedule`).
+- **Limits.** Only what stands in backticks or on a line of a code block is read. A project's own `.aw/personas` aren't: `aw init` copies the built-ins there, so such a copy keeps the old line until someone changes it. The capability `team.scale` stays, though nothing uses it yet.
+- **Tests:** TestPersonasNameRealCommands, red on the old line; TestSkillsCoverEveryCommand uses the same check.
