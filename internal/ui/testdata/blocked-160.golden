@@ -1,7 +1,7 @@
  Project: acme                <enter> Open        <b> Block/Unblock  <:> Command                                                                       ┌─┐┬ ┬   
  Team:    3 (1 busy)          <o>     Owner pane  <D> Diff           <?> Help                                                                          ├─┤│││   
  Tasks:   2 (0 in review)     <d>     Describe    <m> Mail                                                                                             ┴ ┴└┴┘   
- Unread:  1   watcher: ok     <a>     Assign      </> Filter                                                                                           test     
+ Unread:  1   watcher: ok     <a>     Assign      </> Filter                                                                                           v0.2.0   
 ┌─────────────────────────────────────────────────────────────────────── Tasks(all)[2] ────────────────────────────────────────────────────────────────────────┐
 │ ID   TITLE       STATE        OWNER      REVIEWER  BRANCH            AGE  TOKENS  NOTE                                                                       │
 │ T-1  Login form  in-progress  builder-1  reviewer  aw/builder-1/T-1  1h   0       -                                                                          │

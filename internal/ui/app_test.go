@@ -264,7 +264,7 @@ func newH(t *testing.T, w, h int) *harness {
 
 func newWith(t *testing.T, f *fake, w, h int) *harness {
 	hs := &harness{t: t, f: f, now: t0, w: w, h: h}
-	hs.a = New(f, Options{Now: func() time.Time { return hs.now }, Version: "test"})
+	hs.a = New(f, Options{Now: func() time.Time { return hs.now }, Version: "v0.2.0"})
 	hs.send(tea.WindowSizeMsg{Width: w, Height: h})
 	hs.run(hs.a.Init())
 	hs.send(tickMsg{})
@@ -654,6 +654,23 @@ func TestPrompt(t *testing.T) {
 	h.has("agent builder-1 is not running")
 }
 
+// The line is looked at until the agent took it: the UI says so, and goes on meanwhile (D256).
+func TestPromptWaits(t *testing.T) {
+	h := newH(t, 100, 20)
+	h.keys("p")
+	h.keys("make test")
+	_, cmd := h.a.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	if n := h.f.count("prompt "); n != 0 || cmd == nil {
+		t.Fatalf("%d prompts sent on the UI's own goroutine, cmd %v", n, cmd != nil)
+	}
+	h.has("sending to builder-1…")
+	h.keys("?")
+	h.keys("?")
+	h.a.Update(actionMsg{done: "sent to builder-1", err: errors.New("not sent to builder-1: it stays")})
+	h.has("not sent to builder-1: it stays")
+	h.lacks("sending to builder-1…")
+}
+
 // V12 + D23
 func TestKillAndRestartAskFirst(t *testing.T) {
 	h := newH(t, 100, 20)
@@ -861,7 +878,7 @@ func TestAgentAlertShown(t *testing.T) {
 func TestSpinnerWhileDoing(t *testing.T) {
 	f := fixture()
 	hs := &harness{t: t, f: f, now: t0, w: 120, h: 20}
-	hs.a = New(f, Options{Now: func() time.Time { return hs.now }, Version: "test", Spin: time.Millisecond})
+	hs.a = New(f, Options{Now: func() time.Time { return hs.now }, Version: "v0.2.0", Spin: time.Millisecond})
 	hs.send(tea.WindowSizeMsg{Width: 120, Height: 20})
 	hs.run(hs.a.Init())
 	hs.send(tickMsg{})

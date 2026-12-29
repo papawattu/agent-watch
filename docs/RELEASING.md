@@ -2,7 +2,8 @@
 
 A release is a git tag on `main`, and a GitHub release with notes and a binary. Only the human makes one, with
 `make release`, which keeps to what is written here. Between releases `make install` stays the way to run
-`main`; its version then says it is a later build, such as `v0.2.0-3-gabc1234`.
+`main`; its version then says it is a later build, such as `v0.2.0-3-gabc1234`
+(`v0.2.0+3` in the TUI's header).
 
 ## When, and which number
 

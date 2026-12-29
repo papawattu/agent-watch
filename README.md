@@ -50,7 +50,7 @@ aw harness builder-1 --save
                       # model (comments kept), drop the switch, restart the watcher (H in the TUI)
 aw attach builder-1   # watch or steer an agent (C-q to come back)
 aw peek builder-1     # print the last lines of its screen
-aw prompt builder-1 "run the tests"   # type a line into its session
+aw prompt builder-1 "run the tests"   # type a line into its session; fails if it stays unsent in the input
 aw mail send orchestrator -s "New feature" -m "..."   # you are 'human'
 aw mail inbox
 aw mail purge         # mark stale unread mail read (nothing deleted): older than --older-than (72h; 7d;
@@ -346,19 +346,16 @@ aw restart [agent...] # stop and start the team or named agents; the watcher (an
 ```
 
 **Versions.** The git tag is the only source of aw's version. `make build` (so `make install` too) stamps in
-what `git describe` says of the newest `v*` tag. The TUI's header shows it, and `aw --version` prints it with
-the full commit:
+what `git describe` says of the newest `v*` tag. `aw --version` prints it with the full commit. The TUI's
+header, under the logo, names the release and never the commit:
 
-| Shown | The build |
-|---|---|
-| `v0.2.0` | on that tag |
-| `v0.2.0-3-gabc1234` | 3 commits after it, at abc1234 |
-| `abc1234` | no `v*` tag yet, or a plain `go build`, which only knows the commit |
-| `...-dirty` | with changed files |
-| `dev` | nothing is known (`go run`, or built outside git) |
-
-Where the header has no room for a long one without covering a key hint, it is shortened: `v0.2.0+3*` is 3
-commits after v0.2.0, and `*` stands for `-dirty`.
+| `aw --version` | Header | The build |
+|---|---|---|
+| `v0.2.0` | `v0.2.0` | on that tag |
+| `v0.2.0-3-gabc1234` | `v0.2.0+3` | 3 commits after it, at abc1234 |
+| `abc1234` | `dev` | no `v*` tag yet, or a plain `go build`, which only knows the commit |
+| `...-dirty` | `...*` | with changed files |
+| `dev` | `dev` | nothing is known (`go run`, or built outside git) |
 
 Releases are the human's, with `make release`: [docs/RELEASING.md](docs/RELEASING.md) has when, which number, and how.
 

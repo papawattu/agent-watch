@@ -7,9 +7,9 @@ import (
 )
 
 var (
-	// claudeGhost is text Claude Code shows in an empty input line, a suggestion: it is dim. The cursor
-	// may stand on its first letter.
-	claudeGhost = regexp.MustCompile(`(?:\x1b\[7m[^\x1b]\x1b\[(?:0|27)m)?\x1b\[2m[^\x1b\n]*`)
+	// claudeGhost is text Claude Code shows in an empty input line, a suggestion or, with a line queued,
+	// a hint: it is dim. The cursor may stand on its first letter.
+	claudeGhost = regexp.MustCompile(`(?:\x1b\[7m[^\x1b]\x1b\[(?:0|27)m)?\x1b\[2m(?:\x1b\[39m)?[^\x1b\n]*`)
 	// piRule is a rule above or below pi's input.
 	piRule  = regexp.MustCompile(`^─{3,}(?: ([↑↓] \d+ more)[ ─.]*)?$`)
 	inverse = regexp.MustCompile(`\x1b\[(?:\d;)*7(?:;\d)*m`)
@@ -54,6 +54,10 @@ func (pi) Input(screen string) (text string, seen bool) {
 
 // Input of a shell: aw doesn't know its prompt.
 func (shell) Input(string) (text string, seen bool) { return "", false }
+
+func (claudeCode) ShowsInput() bool { return true }
+func (pi) ShowsInput() bool         { return true }
+func (shell) ShowsInput() bool      { return false }
 
 // lastBox is what stands between the last two rules on a screen, without colours.
 func lastBox(screen string) (text string, seen bool) {

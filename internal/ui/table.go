@@ -802,6 +802,7 @@ func init() {
 			{hint{"p", "Prompt"}, func(a *App, _ *tableView, r row) tea.Cmd {
 				agent := r.key
 				a.startPrompt(prompt{label: "prompt " + agent + ">", run: func(text string) tea.Cmd {
+					a.doing = "sending to " + agent + "…" // it waits until the line was taken (D256)
 					return act("sent to "+agent, func() error { return a.b.Prompt(agent, text) })
 				}})
 				return nil

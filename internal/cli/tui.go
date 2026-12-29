@@ -504,17 +504,9 @@ func (b *tuiBackend) Capture(name string, lines int) (string, error) {
 }
 
 func (b *tuiBackend) Prompt(name, text string) error {
-	s, err := runningSession(b.p, name)
-	if err != nil {
-		return err
-	}
-	if err := b.p.Tmux.SendText(s, text); err != nil {
-		return err
-	}
 	quiet := b.d
 	quiet.Stderr = nil // the TUI owns the screen
-	b.p.logPrompt(quiet, name, text)
-	return nil
+	return b.p.prompt(quiet, name, text)
 }
 
 func (b *tuiBackend) Kill(name string) error {
