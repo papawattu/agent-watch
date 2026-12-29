@@ -119,6 +119,7 @@ func (e changeEvent) String() string {
 		return e.To + " by " + e.By
 	}
 	note, _, more := strings.Cut(e.Note, "\n")
+	note = strings.ReplaceAll(note, "\t", " ") // a tab would start the next column
 	if r := []rune(note); len(r) > 60 {
 		note = string(r[:59]) + "…"
 	} else if more {
