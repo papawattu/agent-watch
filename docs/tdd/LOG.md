@@ -4499,3 +4499,15 @@ The gap: when a remote task's Loop fails, D118 blocks the task. When the human u
 - **Cheaper:** the cases of six table tests run in parallel, each in a project of its own: TestRouteFullTeam, TestMailPurgeCriteria, TestPushAfterRevertOrDrop, TestReviewRequestForBug, TestMergeFixNothingToPutBack, TestMergeFixConflict. No other test runs meanwhile, and nothing they check has changed. Tests that set `checkGrace`, which the whole package shares, stay as they were.
 - **Measured** in turns, four times, at load 25 to 44 on 16 cores: those six took 44 to 80 s one after the other and 16 to 35 s in parallel. The whole package: 350 s before (load 26 to 28) and 305 s after (load 53 to 32).
 - **Left for later:** each command a test runs parses all personas, the built-in ones too, which is about 30% of the CPU time. Running whole tests in parallel needs `checkGrace` and `checkTimeout` to be the project's and not the package's.
+
+## Cycle 145: whole tests of internal/cli run in parallel (D243, T-36)
+
+- **Why.** Most of the package's time is waiting (Cycle 144), but its tests ran one after the other: `checkGrace` and `checkTimeout` were variables of the package, and some tests set them.
+- **D243.** Both limits are fields of the project now. `loadHome` sets the defaults, 30 minutes and 2 seconds as before, and only tests change them. aw behaves as it did, and aw.toml has no new setting.
+- **In parallel:** 218 of the 225 tests. None of them changes an environment variable, the working directory or a variable of the package, and those that need a project have their own. **One after the other,** with the reason above each test:
+  - TestTUICommand, TestTUIColorProfile, TestTUISkinAndUI and TestTUIUsageSaved: `aw tui` sets the skin and the colours, which the package shares.
+  - TestTUIBackendLoopsTimeout and TestExecRunner: they write a script and run it. A test that forks at that moment can still have it open for writing, and then it doesn't run (ETXTBSY).
+  - TestAutoMergeBeforeCheck: it sets environment variables for the check to read.
+- **A longer grace in four tests** (TestAutoMergeCheck, TestAutoMergeAfterRevert, TestAutoMergeWaitsForPush, TestAutoMergeFixAfterRevert): they expect the check's result on the same tick, and 2 seconds can be too short for that on a loaded machine. They give the check a minute. It is a limit, not a wait: a check that is done goes on at once.
+- **Measured** with -race on 16 cores, load in brackets: 362 s before (36 to 59); 160 s (59 to 76), 164 s (76 to 67), 143 s (67 to 61) after. All three green.
+- **Test:** TestCheckLimitsPerProject: the defaults, and one project's limit doesn't stop another's check.
