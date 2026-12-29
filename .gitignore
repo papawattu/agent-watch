@@ -1,3 +1,6 @@
 bin/
 cover.out
 .aw/
+
+# Evidence of eval runs, partly about credentials: never committed (T-55).
+.samples/
