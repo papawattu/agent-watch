@@ -322,6 +322,7 @@ type agentState struct {
 	KickTry      time.Time `json:"kick_try,omitempty"`
 	HandoffAsked string    `json:"handoff_asked,omitempty"` // the session asked for a hand-off
 	HandoffAt    time.Time `json:"handoff_at,omitempty"`    // when it was asked
+	HandoffStamp string    `json:"handoff_stamp,omitempty"` // the idle report it was asked on; "" = its next idle report is no answer (T-45)
 	HandoffPct   int       `json:"handoff_pct,omitempty"`   // how full its context was
 	HandoffLate  bool      `json:"handoff_late,omitempty"`  // the human was told it hasn't come
 	HandedOff    int       `json:"handed_off,omitempty"`    // restarted for a hand-off at this %; its next session gets the hand-off line
@@ -1190,9 +1191,7 @@ func (w *Watcher) handoff(name, sess string, as *agentState, now time.Time, r *R
 		return false, nil
 	}
 	if as.HandoffAsked != "" {
-		// Done: its notes changed after the request, and it went idle after that (the turn that
-		// wrote them ended).
-		if changed := w.notesChanged(name); w.Manager.HookStatus(name) == "idle" && changed.After(as.HandoffAt) && as.Since.After(changed) {
+		if w.handedOff(name, as) {
 			// D136: a switch waiting for this hand-off (asked for one, or requested meanwhile) is
 			// applied by this restart.
 			p, err := w.Manager.PendingHarness(name)
@@ -1288,13 +1287,14 @@ func (w *Watcher) handoff(name, sess string, as *agentState, now time.Time, r *R
 		if !w.mayNudge(name) {
 			return false, nil
 		}
-		line := fmt.Sprintf("🧠 Your harness couldn't compact your context and would retry after every turn. Write a hand-off in your notes (%s): "+
-			"your task, what's done, what's next, open questions. Then stop: aw restarts you with a fresh context.", w.notes(name))
+		line := w.compactRequest(name)
+		stamp := w.idleStamp(name, as)
 		if err := w.Tmux.SendText(tmux.SessionName(name), oneLine(line, maxLine)); err != nil {
 			return true, err
 		}
 		w.logWake(r, name, "handoff", compactWhy, "")
 		as.HandoffAsked, as.HandoffAt, as.HandoffPct, as.HandoffLate, as.HandoffWhy = sess, now, max(w.contextPct(name, as), 0), false, compactWhy
+		as.HandoffStamp = stamp
 		r.Handoff[name] = "asked (compaction failed)"
 		return true, nil
 	}
@@ -1305,13 +1305,13 @@ func (w *Watcher) handoff(name, sess string, as *agentState, now time.Time, r *R
 	if pct < 0 || pct < w.ContextHandoff || !w.mayNudge(name) {
 		return false, nil
 	}
-	line := fmt.Sprintf("🧠 Your context is %d%% full. Write a hand-off in your notes (%s): your task and its state, what's done, "+
-		"what's next, decisions, open questions. Then stop: aw restarts you with a fresh context.", pct, w.notes(name))
+	line := w.contextRequest(name, pct)
+	stamp := w.idleStamp(name, as)
 	if err := w.Tmux.SendText(tmux.SessionName(name), oneLine(line, maxLine)); err != nil {
 		return true, err
 	}
 	w.logWake(r, name, "handoff", fmt.Sprintf("%d%%", pct), "")
-	as.HandoffAsked, as.HandoffAt, as.HandoffPct, as.HandoffLate = sess, now, pct, false
+	as.HandoffAsked, as.HandoffAt, as.HandoffPct, as.HandoffLate, as.HandoffStamp = sess, now, pct, false, stamp
 	r.Handoff[name] = fmt.Sprintf("asked %d%%", pct)
 	return true, nil
 }
@@ -1324,9 +1324,66 @@ const compactWhy = "compact"
 // restarting won't help (D206).
 const compactAgain = time.Hour
 
+// handoffFresh is how long before the request a hand-off may have been written and still count
+// (T-45). The watcher asks at the first idle pass after the turn that filled the context, so a
+// hand-off that turn wrote is seconds old, or a few minutes when it did something more after it.
+// Older notes may lack the latest work.
+const handoffFresh = 5 * time.Minute
+
 // clearHandoff forgets a hand-off asked for (D131, D136, D206).
 func (as *agentState) clearHandoff() {
 	as.HandoffAsked, as.HandoffAt, as.HandoffPct, as.HandoffLate, as.HandoffTo, as.HandoffWhy = "", time.Time{}, 0, false, "", ""
+	as.HandoffStamp = ""
+}
+
+// The requests for a hand-off. What the agent must do comes first: a long path or harness name makes
+// the line longer than maxLine, and then the end is cut (T-45).
+
+func (w *Watcher) contextRequest(name string, pct int) string {
+	return fmt.Sprintf("🧠 Your context is %d%% full. Write a hand-off in your notes (%s), then stop: "+
+		"aw restarts you with a fresh context. Put in: task, state, next steps, decisions, open questions. "+handoffThere, pct, w.notes(name))
+}
+
+func (w *Watcher) compactRequest(name string) string { // D206
+	return fmt.Sprintf("🧠 Your harness couldn't compact your context. Write a hand-off in your notes (%s), then stop: "+
+		"aw restarts you with a fresh context. Put in: task, state, next steps, open questions. "+handoffThere, w.notes(name))
+}
+
+func (w *Watcher) switchRequest(name, to string, remote bool) string { // D136
+	if remote { // D137
+		return fmt.Sprintf("🔀 The human is moving your work to coxswain: Loops take over your task branches. "+
+			"Commit your work there, note what's done and next in your notes (%s), then stop. "+handoffThere, w.notes(name))
+	}
+	return fmt.Sprintf("🔀 The human is moving you to %s. Write a hand-off in your notes (%s), then stop: "+
+		"aw restarts you on the new harness. Put in: task, state, next steps, decisions, open questions. "+handoffThere, to, w.notes(name))
+}
+
+// handoffThere is the part of each request for an agent that has just written its hand-off (T-45).
+const handoffThere = "Already there? Check it's current, and add the time."
+
+// idleStamp is the marker of the idle report a request is typed on, "" when the agent isn't idle
+// (nudge = "always") or a heartbeat's answer is still to come (D249): then its next idle report may be
+// of that turn, not of an answer to the request.
+func (w *Watcher) idleStamp(name string, as *agentState) string {
+	if status, stamp := w.Manager.HookStatusStamp(name); status == "idle" && !as.Beating {
+		return stamp
+	}
+	return ""
+}
+
+// handedOff says whether the hand-off asked for is in the agent's notes, and the agent idle after it.
+// Its notes changed after the request, and the turn that wrote them has ended. Or (T-45) this session
+// wrote them at most handoffFresh before the request, and has finished a turn since: its answer.
+func (w *Watcher) handedOff(name string, as *agentState) bool {
+	changed := w.notesChanged(name)
+	if w.Manager.HookStatus(name) != "idle" || !as.Since.After(changed) {
+		return false
+	}
+	if changed.After(as.HandoffAt) {
+		return true
+	}
+	answered := as.HandoffStamp != "" && as.Stamp != as.HandoffStamp // idle now, by another report
+	return answered && changed.After(as.KickedAt) && !changed.Before(as.HandoffAt.Add(-handoffFresh))
 }
 
 // contextPct is how full the agent's context was at its last turn of this session, in percent
@@ -1359,17 +1416,13 @@ func (w *Watcher) switchHandoff(name, sess string, as *agentState, now time.Time
 		return false, nil
 	}
 	to := agent.HarnessText(p.Override)
-	line := fmt.Sprintf("🔀 The human is moving you to %s. Write a hand-off in your notes (%s): your task and its state, "+
-		"what's done, what's next, decisions, open questions. Then stop: aw restarts you on the new harness.", to, w.notes(name))
-	if p.Override != nil && p.Override.Runtime == agent.Coxswain { // D137
-		line = fmt.Sprintf("🔀 The human is moving your work to coxswain: a Loop takes over your open tasks from their branches. "+
-			"Commit your work in progress on your task branch, then note what's done and what's next in your notes (%s). Then stop.", w.notes(name))
-	}
+	line := w.switchRequest(name, to, p.Override != nil && p.Override.Runtime == agent.Coxswain)
+	stamp := w.idleStamp(name, as)
 	if err := w.Tmux.SendText(tmux.SessionName(name), oneLine(line, maxLine)); err != nil {
 		return true, err
 	}
 	w.logWake(r, name, "handoff", "switch", "")
-	as.HandoffAsked, as.HandoffAt, as.HandoffPct, as.HandoffLate, as.HandoffTo = sess, now, 0, false, to
+	as.HandoffAsked, as.HandoffAt, as.HandoffPct, as.HandoffLate, as.HandoffTo, as.HandoffStamp = sess, now, 0, false, to, stamp
 	r.Handoff[name] = "asked for switch"
 	return true, nil
 }

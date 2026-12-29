@@ -4594,3 +4594,16 @@ The gap: when a remote task's Loop fails, D118 blocks the task. When the human u
 - **Limits.** Mail that comes while a heartbeat is being answered waits for it, about two seconds. What an agent's table says is checked by itself when aw.toml is read; together with the endpoint's and the project's only by the watcher. `usage-offsets.json` has a new version, so the TUI reads the transcripts once in full.
 - **Tests:** TestCacheWarmer* and TestClusterRefusesCacheKeys (config), TestHeartbeatOwnsOneTurn and TestLastTurn (usage), TestClaudeCodeWarming, TestClaudeCodeDraft and TestOthersSayTheyCantWarm (runtime), and in internal/watch/warm_test.go each condition, the cap, 5 minutes and 1 hour, mail and reminders first, the clocks, work on a heartbeat, a lost one before a hand-off, and the mail to the human.
 - **Mutants caught:** 22, five of them only after tests were added.
+
+## Cycle 152: a hand-off written just before the request counts (D250, T-45)
+
+- **Why.** qa wrote its hand-off and went idle 1.3 seconds before the watcher asked for one. It answered that nothing had changed, and the watcher went on waiting, since only notes changed after the request counted. The agent got no nudges, and there would have been no restart until its notes changed.
+- **D250.** Notes written before the request count when all of this holds. It is the same for a full context (D131), a harness switch (D136, D137) and a failed compaction (D206).
+  - **They are at most 5 minutes older than the request.** The watcher asks at the first idle pass after the turn that filled the context, so a hand-off which that turn wrote is seconds old, or a few minutes when it did something more after it. Older notes may lack the latest work.
+  - **This session wrote them:** they changed after the watcher first saw it.
+  - **The agent has finished a turn since:** it is idle by another report than the one the request was typed on. The end of the turn before, which can come during the pass that asks, is no answer. When a busy agent is asked (`nudge = "always"`), its next idle report may be of the turn it was in, so then only notes changed after the request count, as before.
+  - **The request says so too:** "Already there? Check it's current, and add the time." A typed line is cut at 300 characters, and with a long path or harness name a request lost its end, "Then stop". So each request now has first where to write, to stop, and what aw does then. Only what to put in can be cut.
+  - **With the cache warmer** (D249): when the answer to a heartbeat is still to come as the hand-off is asked for, that answer is none to the request. Then only notes changed after the request count.
+- **Limits.** The watcher doesn't read the notes. Any change to them in those 5 minutes counts as the hand-off, as any change after the request always has.
+- **Tests:** TestHandoffWrittenBefore (each of the three: just before, at the limit, past it, from an earlier session, and no turn yet), TestHandoffWrittenByLastSession, TestHandoffOldTurnIsNoAnswer, TestHandoffAskedWhileBusy, TestHeartbeatIsNoHandoffAnswer, TestHandoffRequestsKeepTheirEnd. In TestContextHandoff, TestCompactFailedHandoff and TestSwitchHandoff the old notes were 0 to 2 minutes old at the request, which now counts. The clock moves on after them; what the tests check is unchanged.
+- **Mutants caught:** 11.

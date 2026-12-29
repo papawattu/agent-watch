@@ -108,6 +108,7 @@ aw usage             # tokens, cost, tool calls and errors per agent (--by model
                      #   [context_windows] "<model>" = tokens, which wins. Claude Code compacts such a 1M
                      #   model near 400k by default, before 80% of 1M: "claude-opus-5-6" = 400000 there
                      #   asks for the hand-off first, at 320k.
+                     #   A hand-off it wrote up to 5 minutes before counts, once it has answered.
                      #   No hand-off within handoff_wait (15m) mails you.
                      #   Last line: "Wakes saved: n (... mail not woken for: cc 1, status 2; ... by batching)"
 aw merge T-1         # devops: merge an approved task (conflicts go back to the builder)
