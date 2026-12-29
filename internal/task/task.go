@@ -298,6 +298,64 @@ type Board struct {
 	// MayAnnounce, if set, is asked before an agent or the watcher sends merged about a task whose
 	// merge waits for the push (D233).
 	MayAnnounce func(*Merge) error
+	check       func(*Task) error // see If
+}
+
+// If is the board, with every change of a task refused when ok returns an error for the task as it is.
+// ok is asked under the lock, so nothing happens to the task between it and the change (D244).
+func (b *Board) If(ok func(*Task) error) *Board {
+	c := *b
+	c.check = ok
+	return &c
+}
+
+// StillBlocked says why the task isn't as it was when it was blocked and its history had events
+// entries, or nil (D244).
+func (t *Task) StillBlocked(events int) error {
+	if err := blocked(t); err != nil {
+		return err
+	}
+	if len(t.History) != events {
+		return errors.New("it changed meanwhile (still blocked), so nothing was done: look at it again")
+	}
+	return nil
+}
+
+func blocked(t *Task) error {
+	if t.State != Blocked {
+		return fmt.Errorf("the task is not blocked (it is %s)", t.State)
+	}
+	return nil
+}
+
+// BlockedBy is the event that last blocked the task, and its reason, which may be "".
+func (t *Task) BlockedBy() (e Event, why string, ok bool) {
+	for i := len(t.History) - 1; i >= 0; i-- {
+		if e := t.History[i]; e.To == Blocked && e.From != Blocked {
+			why, _ := strings.CutPrefix(e.Note, "blocked")
+			return e, strings.TrimSpace(strings.TrimPrefix(why, ":")), true
+		}
+	}
+	return Event{}, "", false
+}
+
+// UnblocksTo is the state a blocked task goes back to when it is unblocked. state is another task's
+// state, false if it can't be read.
+func (t *Task) UnblocksTo(state func(id string) (string, bool)) string {
+	if t.BlockedFrom == "" {
+		return New
+	}
+	if t.BlockedFrom != QAFailed || len(t.Bugs) == 0 {
+		return t.BlockedFrom
+	}
+	// D188: a qa-failed task blocked to wait for its bugs goes back to qa if they were all
+	// resolved meanwhile: settleParent only moves a task that's in qa-failed.
+	for _, id := range t.Bugs {
+		if s, ok := state(id); !ok || !resolved(s) {
+			return QAFailed
+		}
+	}
+	return InQA
 }
 
 // Allowed says whether by may send a message of kind about t (D11, D12).
@@ -598,6 +656,11 @@ func (b *Board) update(id string, change func(*Task) error, after func() error) 
 	if err != nil {
 		return nil, err
 	}
+	if b.check != nil {
+		if err := b.check(t); err != nil {
+			return nil, fmt.Errorf("%s: %w", id, err)
+		}
+	}
 	events := len(t.History)
 	if err := change(t); err != nil {
 		return nil, fmt.Errorf("%s: %w", id, err)
@@ -866,27 +929,16 @@ func (b *Board) Block(by, id, note string) (*Task, error) {
 // Unblock returns a blocked task to the state it was blocked from.
 func (b *Board) Unblock(by, id string) (*Task, error) {
 	return b.update(id, func(t *Task) error {
-		if t.State != Blocked {
-			return fmt.Errorf("the task is not blocked (it is %s)", t.State)
+		if err := blocked(t); err != nil {
+			return err
 		}
-		to := t.BlockedFrom
-		if to == "" {
-			to = New
-		}
-		// D188: a qa-failed task blocked to wait for its bugs goes back to qa if they were all
-		// resolved meanwhile: settleParent only moves a task that's in qa-failed.
-		if to == QAFailed && len(t.Bugs) > 0 {
-			all := true
-			for _, id := range t.Bugs {
-				if bug, err := b.read(id); err != nil || !resolved(bug.State) {
-					all = false
-					break
-				}
+		to := t.UnblocksTo(func(id string) (string, bool) {
+			o, err := b.read(id)
+			if err != nil {
+				return "", false
 			}
-			if all {
-				to = InQA
-			}
-		}
+			return o.State, true
+		})
 		t.BlockedFrom = ""
 		b.record(t, by, to, "unblock")
 		return nil

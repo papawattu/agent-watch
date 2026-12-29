@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"cmp"
 	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -21,6 +22,7 @@ type form struct {
 	focus   int
 	sending bool
 	start   string                        // the field to focus first; "" = the first empty one
+	send    string                        // what ctrl-s does; "" = Send
 	submit  func(a *App, f *form) tea.Cmd // nil cmd: refused before sending (the form stays open)
 }
 
@@ -182,7 +184,7 @@ func (f *form) box(w, h int) []string {
 			ls = append(ls, "  "+l)
 		}
 	}
-	ls = append(ls, "", "<ctrl-s> Send   <tab> Next field   <esc> Cancel")
+	ls = append(ls, "", "<ctrl-s> "+cmp.Or(f.send, "Send")+"   <tab> Next field   <esc> Cancel")
 	title := "─ " + f.title + " "
 	if f.sending {
 		title += "(sending) "

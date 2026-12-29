@@ -182,7 +182,7 @@ func TestAssign(t *testing.T) {
 	h.has(`"bob" is not an agent`)
 }
 
-// F5 (D37): block with a reason (even empty); unblock a blocked task at once.
+// F5 (D37): block with a reason (even empty). b on a blocked task opens the dialog (D244).
 func TestBlock(t *testing.T) {
 	h := newH(t, 100, 30)
 	h.cmd("t")
@@ -207,7 +207,9 @@ func TestBlock(t *testing.T) {
 	h.send(tickMsg{}) // the real system reloads after a change (rule 28)
 	h.keys("j")
 	h.keys("b")
-	if h.last("unblock") != "unblock T-2" || h.a.mode != normal {
+	h.none("from-blocked")
+	h.key(tea.KeyEnter)
+	if h.last("from-blocked") != "from-blocked unblock T-2 events=0" || h.a.mode != normal {
 		t.Fatalf("unblock: %q mode %v", h.f.calls, h.a.mode)
 	}
 }

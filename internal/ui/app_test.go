@@ -35,10 +35,12 @@ type fake struct {
 	snap    Snapshot
 	loadErr error
 	actErr  error
-	screens map[string]string
-	capErr  map[string]error
-	texts   map[string]string
-	calls   []string
+	// reasonErr is BlockReason's error.
+	reasonErr error
+	screens   map[string]string
+	capErr    map[string]error
+	texts     map[string]string
+	calls     []string
 	// Turns waits for turnsGate when it is set (a slow transcript parse); turnsCalls counts the calls.
 	turnsGate  chan struct{}
 	turnsCalls atomic.Int32
@@ -172,7 +174,17 @@ func (f *fake) Block(id, note string) error {
 	f.calls = append(f.calls, fmt.Sprintf("block %s %q", id, note))
 	return f.actErr
 }
-func (f *fake) Unblock(id string) error { f.calls = append(f.calls, "unblock "+id); return f.actErr }
+func (f *fake) FromBlocked(x BlockedAction) (string, error) {
+	f.calls = append(f.calls, strings.TrimRight(fmt.Sprintf("from-blocked %s %s events=%d %s %s %s", x.Do, x.ID, x.Events, x.Text, x.Owner, x.Reviewer), " "))
+	if f.actErr != nil {
+		return "", f.actErr
+	}
+	return x.ID + " done: " + x.Do, nil
+}
+func (f *fake) BlockReason(id string) (string, error) {
+	f.calls = append(f.calls, "reason "+id)
+	return f.texts["reason "+id], f.reasonErr
+}
 func (f *fake) Diff(id string) (string, error) {
 	k := "diff " + id
 	f.calls = append(f.calls, k)

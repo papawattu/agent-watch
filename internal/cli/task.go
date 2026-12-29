@@ -182,6 +182,11 @@ func pickRemote(p *project, id string) (string, error) {
 // assignTask assigns a task and mails its new owner. aw task assign and the TUI's a share it (D37).
 // An owner of @remote is resolved to a remote agent first (D163).
 func assignTask(p *project, me, id, owner, reviewer string) (string, error) {
+	return assignOn(p, p.Tasks, me, id, owner, reviewer)
+}
+
+// assignOn is assignTask on b, the project's board or one that checks the task first (D244).
+func assignOn(p *project, b *task.Board, me, id, owner, reviewer string) (string, error) {
 	via := ""
 	if owner == Remote {
 		picked, err := pickRemote(p, id)
@@ -195,7 +200,7 @@ func assignTask(p *project, me, id, owner, reviewer string) (string, error) {
 			return "", fmt.Errorf("%q is not an agent in this project", who)
 		}
 	}
-	t, err := p.Tasks.Assign(me, id, owner, reviewer)
+	t, err := b.Assign(me, id, owner, reviewer)
 	if err != nil {
 		return "", err
 	}
@@ -271,28 +276,38 @@ func taskAmendCmd(d Deps) *cobra.Command {
 				}
 				pri += "; "
 			}
-			t, err := p.Tasks.Amend(me, args[0], text)
+			out, err := amendOn(p, p.Tasks, me, args[0], text)
 			if err != nil {
 				return "", err
 			}
-			out := pri + t.ID + " amended"
-			if t.Owner == "" || t.Owner == me {
-				return out, nil
-			}
-			if o, _ := p.Manager.HarnessOverride(t.Owner); p.Manager.RemoteAfter(t.Owner, o) {
-				// A remote agent reads no mail (D144): the task's text is what its next Loop is told.
-				return out + "; " + t.Owner + " is remote: its next Loop for " + t.ID + " is told this, a Loop already running isn't", nil
-			}
-			if _, err := p.Store.Send(&mail.Message{From: me, To: []string{t.Owner}, Kind: "task", Task: t.ID,
-				Subject: t.ID + " amended: " + t.Title,
-				Body:    "Amendment to " + t.ID + ", now part of its description (aw task show " + t.ID + "):\n\n" + strings.TrimSpace(text) + "\n"}); err != nil {
-				return "", fmt.Errorf("%s is amended, but mailing %s failed: %w", t.ID, t.Owner, err)
-			}
-			return out + ", and " + t.Owner + " told", nil
+			return pri + out, nil
 		})
 	c.Flags().StringVarP(&text, "message", "m", "", "the text to add")
 	c.Flags().StringVar(&priority, "priority", "", "set the priority: urgent, normal or low")
 	return c
+}
+
+// amendOn amends a task on b, the project's board or one that checks the task first, and tells its
+// owner. aw task amend and the TUI's answer to a blocked task share it (D145, D244).
+func amendOn(p *project, b *task.Board, me, id, text string) (string, error) {
+	t, err := b.Amend(me, id, text)
+	if err != nil {
+		return "", err
+	}
+	out := t.ID + " amended"
+	if t.Owner == "" || t.Owner == me {
+		return out, nil
+	}
+	if o, _ := p.Manager.HarnessOverride(t.Owner); p.Manager.RemoteAfter(t.Owner, o) {
+		// A remote agent reads no mail (D144): the task's text is what its next Loop is told.
+		return out + "; " + t.Owner + " is remote: its next Loop for " + t.ID + " is told this, a Loop already running isn't", nil
+	}
+	if _, err := p.Store.Send(&mail.Message{From: me, To: []string{t.Owner}, Kind: "task", Task: t.ID,
+		Subject: t.ID + " amended: " + t.Title,
+		Body:    "Amendment to " + t.ID + ", now part of its description (aw task show " + t.ID + "):\n\n" + strings.TrimSpace(text) + "\n"}); err != nil {
+		return "", fmt.Errorf("%s is amended, but mailing %s failed: %w", t.ID, t.Owner, err)
+	}
+	return out + ", and " + t.Owner + " told", nil
 }
 
 func taskCloseCmd(d Deps) *cobra.Command {
