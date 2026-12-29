@@ -90,6 +90,8 @@ func TestCacheWarmerRefusesBadValues(t *testing.T) {
 		"[cache_warmer]\nmargin = \"soon\"\n":                                                         {"cache_warmer.margin"},
 		"[cache_warmer]\nevery = 3\n":                                                                 {"unknown keys", "cache_warmer.every"},
 		"[cache_warmer]\nmin_context = 9\nmax_context = 8\n":                                          {"cache_warmer.min_context", "max_context"},
+		"[cache_warmer]\nmin_context = 9\nmax_context = 9\n":                                          {"cache_warmer.min_context", "max_context"},
+		"[[agent]]\nname = \"builder\"\n[agent.cache_warmer]\nmin_context = 9\nmax_context = 8\n":     {"agent builder", "min_context", "max_context"},
 		"[cache_warmer]\nmax_context = 40000\n":                                                       {"cache_warmer.min_context", "max_context"},
 		"[endpoints.x]\ncache_life = \"0s\"\n":                                                        {"endpoints.x.cache_life"},
 		"[endpoints.x.cache_warmer]\nmax_beats = -2\n":                                                {"endpoints.x.cache_warmer.max_beats"},
@@ -109,6 +111,14 @@ func TestCacheWarmerRefusesBadValues(t *testing.T) {
 				t.Errorf("%q doesn't name %q, for:\n%s", err, x, doc)
 			}
 		}
+	}
+}
+
+// An agent's table goes over others that aren't known when it is read: only what it says itself counts.
+func TestAgentWarmerLeansOnTheProjects(t *testing.T) {
+	c := parse(t, "[team]\nbuilder = 1\n[cache_warmer]\nmin_context = 30000\n[[agent]]\nname = \"builder\"\n[agent.cache_warmer]\nmax_context = 40000\n")
+	if w := c.CacheWarmer("builder", ""); w.MinContext != 30000 || w.MaxContext == nil || *w.MaxContext != 40000 {
+		t.Errorf("%+v", w)
 	}
 }
 

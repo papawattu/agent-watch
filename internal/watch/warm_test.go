@@ -201,7 +201,7 @@ func TestNoHeartbeat(t *testing.T) {
 }
 
 func TestHeartbeatForThoseWhoWillWorkAgain(t *testing.T) {
-	for _, x := range []struct{ name, owner, reviewer string }{{"reviewer", "builder-9", "builder"}, {"manager", "someone", ""}} {
+	for _, x := range []struct{ name, owner, reviewer string }{{"reviewer", "builder-9", "builder"}, {"manager", "someone", ""}, {"mover", "someone", "reviewer"}} {
 		t.Run(x.name, func(t *testing.T) {
 			fx := warmSetup(t, warmerOn, time.Hour)
 			if x.name == "manager" {
@@ -209,6 +209,13 @@ func TestHeartbeatForThoseWhoWillWorkAgain(t *testing.T) {
 			}
 			tk := fx.task("T-1", task.InProgress, x.owner, 0)
 			tk.Reviewer = x.reviewer
+			if x.name == "mover" { // nothing but the next move, a merge, is the builder's
+				tk.State = task.Approved
+				a, _ := fx.m.Config.Agent("builder")
+				p := *a.Persona
+				p.Capabilities = []string{"merge"}
+				a.Persona = &p
+			}
 			fx.setTasks(tk)
 			if fx.beat(56*time.Minute) != 1 {
 				t.Fatal("no heartbeat")
@@ -339,6 +346,25 @@ func TestSetLifetimeWins(t *testing.T) {
 	fx = warmSetup(t, warmerOn+"[endpoints.anthropic]\ncache_life = \"20m\"\n[[agent]]\nname = \"builder\"\ncache_life = \"10m\"\n", 0)
 	if fx.beat(8*time.Minute) != 0 || fx.beat(time.Minute) != 1 {
 		t.Error("not by the agent's 10m")
+	}
+}
+
+// Claude Code goes by the cache it has, whatever cache_life says; only an unknown one is taken from there.
+func TestIdleCompactionGoesByTheRealCache(t *testing.T) {
+	for _, x := range []struct {
+		real, set string
+		life      time.Duration
+		want      int
+	}{{"1h", "55m", time.Hour, 0}, {"unknown", "1h", 0, 0}, {"5m", "1h", 5 * time.Minute, 1}} {
+		fx := warmSetup(t, warmerOn+"[endpoints.anthropic]\ncache_life = \""+x.set+"\"\n", x.life)
+		fx.used(250_000)
+		set, err := time.ParseDuration(x.set)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n := fx.beat(set - time.Minute); n != x.want {
+			t.Errorf("cache %s, cache_life %s: %d heartbeats, want %d", x.real, x.set, n, x.want)
+		}
 	}
 }
 

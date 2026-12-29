@@ -369,12 +369,12 @@ func Parse(data []byte, personas map[string]*persona.Persona) (*Config, error) {
 			return nil, fmt.Errorf("prices: %s has a negative price", model)
 		}
 	}
-	if err := checkWarmer("cache_warmer", f.Warmer, CacheWarmer{}, 0, ""); err != nil { // D249
+	if err := checkWarmer("cache_warmer", f.Warmer, &CacheWarmer{}, 0, ""); err != nil { // D249
 		return nil, err
 	}
 	for name, e := range f.Endpoints {
 		key := "endpoints." + name
-		if err := checkWarmer(key+".cache_warmer", e.Warmer, f.Warmer, e.CacheLife.D, key+".cache_life"); err != nil {
+		if err := checkWarmer(key+".cache_warmer", e.Warmer, &f.Warmer, e.CacheLife.D, key+".cache_life"); err != nil {
 			return nil, err
 		}
 		if e.Slots != nil && *e.Slots < 0 {
@@ -586,7 +586,7 @@ func Parse(data []byte, personas map[string]*persona.Persona) (*Config, error) {
 		a.Cmd = s.Cmd
 		// Only what the table itself says: which endpoint's lies under it isn't known here. The watcher
 		// tells the human about a margin that turns out too long.
-		if err := checkWarmer("cache_warmer", s.Warmer, CacheWarmer{}, s.CacheLife.D, "cache_life"); err != nil {
+		if err := checkWarmer("cache_warmer", s.Warmer, nil, s.CacheLife.D, "cache_life"); err != nil {
 			return nil, fmt.Errorf("agent %s: %w", s.Name, err)
 		}
 		a.CacheLife, a.Warmer = s.CacheLife.D, s.Warmer

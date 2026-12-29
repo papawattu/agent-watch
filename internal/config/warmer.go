@@ -115,8 +115,8 @@ func (c *Config) WarmerOn() bool {
 }
 
 // checkWarmer refuses w, the table at key, when a value makes no sense by itself, or with the wider
-// table's: base. life is the cache_life beside it, at lifeKey; 0 = none.
-func checkWarmer(key string, w, base CacheWarmer, life time.Duration, lifeKey string) error {
+// table's: base, nil when that isn't known. life is the cache_life beside it, at lifeKey; 0 = none.
+func checkWarmer(key string, w CacheWarmer, base *CacheWarmer, life time.Duration, lifeKey string) error {
 	if w.MaxBeats != nil && *w.MaxBeats < 1 {
 		return fmt.Errorf("%s.max_beats must be at least 1 (on = false turns it off), got %d", key, *w.MaxBeats)
 	}
@@ -126,9 +126,12 @@ func checkWarmer(key string, w, base CacheWarmer, life time.Duration, lifeKey st
 	if w.MaxContext != nil && *w.MaxContext < 0 {
 		return fmt.Errorf("%s.max_context is a number of tokens, or 0 for no limit; got %d", key, *w.MaxContext)
 	}
-	all := base.over(w)
-	if m := all.MaxContext; m != nil && *m > 0 && all.minContext() > *m {
-		return fmt.Errorf("%s.min_context (%d) is above max_context (%d): no context would be kept warm", key, all.minContext(), *m)
+	all, minKnown := w, w.MinContext != nil
+	if base != nil {
+		all, minKnown = base.over(w), true
+	}
+	if m := all.MaxContext; m != nil && *m > 0 && minKnown && all.minContext() >= *m {
+		return fmt.Errorf("%s.min_context (%d) is not below max_context (%d): no context would be kept warm", key, all.minContext(), *m)
 	}
 	if life > 0 && all.Margin.D >= life {
 		if w.Margin.D == 0 {

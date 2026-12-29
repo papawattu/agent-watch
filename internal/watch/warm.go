@@ -92,7 +92,11 @@ func (w *Watcher) warm(name string, as *agentState, tasks []*task.Task, now time
 		w.cantWarm(name, as, fmt.Sprintf("its margin (%s) isn't shorter than its cache's lifetime (%s)", margin, life), r)
 		return nil
 	}
-	most := can.CompactsAt(life)
+	real := last.CacheLife // the harness goes by the cache it has, not by a cache_life the human set
+	if real == 0 {
+		real = life
+	}
+	most := can.CompactsAt(real)
 	if s.MaxContext != nil {
 		most = *s.MaxContext
 	}

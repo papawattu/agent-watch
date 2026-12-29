@@ -47,7 +47,7 @@ func buckets(turns []usage.Turn, now time.Time, window time.Duration) map[string
 	from := now.Truncate(width).Add(-time.Duration(n-1) * width)
 	out := map[string][]float64{}
 	for _, t := range turns {
-		if t.Time.Before(from) || t.Time.After(now) {
+		if t.Time.Before(from) || t.Time.After(now) || t.Wake == usage.Heartbeat { // D249: not activity, as in usage.Rate
 			continue
 		}
 		if out[t.Agent] == nil {

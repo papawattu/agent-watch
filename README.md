@@ -412,7 +412,7 @@ on = false
   its endpoint is full, in `[schedule] quiet` hours, with `nudge = "off"`, and once the lifetime is over. Mail
   and reminders that are due go first.
 - **It isn't work:** `idle_after`, reminders and hand-offs go on as if it hadn't happened, and it doesn't
-  count for `burn_alert`. It does count for `daily_budget`. `aw usage --by wake` shows what heartbeats cost, as `heartbeat`.
+  count for `burn_alert` or the TUI's ACTIVITY meter. It does count for `daily_budget`. `aw usage --by wake` shows what heartbeats cost, as `heartbeat`.
 - **Is it worth it?** Each heartbeat reads the whole context from the cache, whether or not the agent works
   again. By Claude's list prices (read 2026-12-29) a read costs 0.1x the input price or less, and writing
   1.25x for 5 minutes and 2x for 1 hour. Measured with a context of 19.6k tokens on 5 minutes: with one
