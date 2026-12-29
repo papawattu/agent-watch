@@ -4527,3 +4527,8 @@ The gap: when a remote task's Loop fails, D118 blocks the task. When the human u
 - **Tests:** TestBlockedDialog (goldens at 80 and 160 columns), TestBlockedDialogSays, TestBlockedDialogLongReason (60 to 160 columns, 16 to 40 lines), TestBlockedDialogLowWait, TestBlockedDialogOptions, TestBlockedDialogOnPage, TestTUIFromBlocked, TestTUIFromBlockedChanged, TestTUIAnswerFails, TestTUIFromBlockedBugs, TestTUIBlockReason, TestTUIAfterUnblock, TestAfterUnblock, TestAfterUnblockRounds, TestAfterUnblockReview, TestUnblocksTo, TestBlockedBy, TestIf.
 - **Mutants caught:** 25, in the checks for a changed task, where unblock goes, the rounds, which mail is the reason, the room and the scrolling, and the page's keys. Nine only after tests were added or the mutant was made to compile.
 - **Seen live** in a scratch project at 80 and 160 columns: a reason of several paragraphs, an answer from the task's page, and a second TUI whose dialog was older than that answer, which changed nothing.
+
+## Cycle 148: TestHealthCommand on a full disk (D246, T-42)
+
+- **Why.** The test ran `aw health` with the default `disk_min` (5GB) against the real disk, so `make test` was red on any branch while the temp dir had less than that free.
+- **D246.** Only the test was wrong. It sets `disk_min = "1B"`, so the free space is still read and shown, but doesn't decide the result. The levels themselves are tested in TestChecks with a free space of its own, and the default in internal/config. No other test runs the health checks on the real disk.
