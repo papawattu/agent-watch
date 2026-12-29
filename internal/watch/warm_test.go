@@ -265,6 +265,30 @@ func TestReminderGoesBeforeTheHeartbeat(t *testing.T) {
 	}
 }
 
+// A reminder whose Enter was lost (D251) holds the heartbeat only until its turn has come.
+func TestHeartbeatAfterALostEnter(t *testing.T) {
+	fx := warmSetup(t, warmerOn, time.Hour)
+	fx.w.IdleAfter = 50 * time.Minute
+	fx.clk.Add(56 * time.Minute)
+	if r := fx.tick(); r.Worked["builder"] != "T-1" {
+		t.Fatalf("worked %v", r.Worked)
+	}
+	sent := fx.f.Sent["aw-builder"]
+	fx.f.Screens["aw-builder"] = "──────\n❯ " + sent[len(sent)-1] + "\n──────\n"
+	if fx.beat(10*time.Second) != 0 {
+		t.Fatal("a heartbeat behind the line")
+	}
+	if now := fx.f.Sent["aw-builder"]; len(now) != len(sent)+1 || now[len(sent)] != "" {
+		t.Fatalf("no Enter: %q", now[len(sent):])
+	}
+	fx.f.Screens["aw-builder"] = inputLine
+	fx.answer(true)
+	fx.w.IdleAfter = 1000 * time.Hour
+	if fx.beat(56*time.Minute) != 1 {
+		t.Error("none after the reminder's turn")
+	}
+}
+
 // The idle clock, and with it the reminder, goes on as if there had been no heartbeat.
 func TestHeartbeatMovesNoClock(t *testing.T) {
 	for _, passBetween := range []bool{true, false} {
@@ -331,6 +355,7 @@ func TestLostHeartbeatThenHandoff(t *testing.T) {
 	if fx.beat(56*time.Minute) != 1 {
 		t.Fatal("no heartbeat")
 	}
+	fx.clk.Add(lineWait) // until then nothing is typed after the heartbeat (D251)
 	fx.w.ContextHandoff, fx.w.ContextWindow = 50, func(string) int64 { return 100_000 }
 	if r := fx.tick(); r.Handoff["builder"] == "" {
 		t.Fatalf("no hand-off asked: %+v", r.Handoff)
@@ -438,6 +463,7 @@ func TestHeartbeatIsNoHandoffAnswer(t *testing.T) {
 	fx.clk.Add(time.Second)
 	fx.writeNotes("builder", "hand-off\n")
 	fx.clk.Add(time.Second)
+	fx.clk.Add(lineWait) // until then nothing is typed after the heartbeat (D251)
 	fx.w.ContextHandoff, fx.w.ContextWindow = 50, func(string) int64 { return 100_000 }
 	if r := fx.tick(); r.Handoff["builder"] == "" {
 		t.Fatalf("no hand-off asked: %+v", r.Handoff)

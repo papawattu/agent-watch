@@ -691,11 +691,15 @@ func Money(cost float64, known bool) string {
 // isn't a wake where those are judged.
 const Heartbeat = "heartbeat"
 
+// Enter is the Wake.Kind of Enter pressed again for a line that stayed in the input (D141, D251). The
+// line has a record of its own, and the turns are that one's.
+const Enter = "enter"
+
 // Wake is one line aw typed into an agent's pane (D75).
 type Wake struct {
 	At     time.Time `json:"at"`
 	Agent  string    `json:"agent"`
-	Kind   string    `json:"kind"` // kickoff | restart | mail | work | prompt | heartbeat (D249); skip | batch (D204, not typed)
+	Kind   string    `json:"kind"` // kickoff | restart | mail | work | prompt | heartbeat (D249) | enter (D251); skip | batch (D204, not typed)
 	Detail string    `json:"detail,omitempty"`
 	Task   string    `json:"task,omitempty"`
 }
@@ -824,7 +828,7 @@ func Attribute(turns []Turn, wakes []Wake, windows []Window) { attribute(turns, 
 func attribute(turns []Turn, from int, wakes []Wake, windows []Window) {
 	byAgent := map[string][]Wake{}
 	for _, w := range wakes {
-		if w.Typed() { // D204: a saved wake isn't one
+		if w.Typed() && w.Kind != Enter { // D204: a saved wake isn't one
 			byAgent[w.Agent] = append(byAgent[w.Agent], w)
 		}
 	}

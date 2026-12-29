@@ -9,7 +9,6 @@ import (
 	"agent-watch/internal/capacity"
 	"agent-watch/internal/mail"
 	"agent-watch/internal/task"
-	"agent-watch/internal/tmux"
 	"agent-watch/internal/usage"
 )
 
@@ -115,27 +114,22 @@ func (w *Watcher) warm(name string, as *agentState, tasks []*task.Task, now time
 	case as.Beats >= s.Beats(life):
 	case !as.BeatAt.Before(last.Time): // one was typed since; it is on its way, or was lost
 	case !as.Woken.Before(last.Time): // so is mail or a reminder, and its turn will use the cache
-	case w.Nudge == "off" || w.Manager.HookStatus(name) != "idle" || as.KickLine != "" || as.HandoffAsked != "" || w.attached[name]:
+	case w.Nudge == "off" || w.Manager.HookStatus(name) != "idle" || as.Typed != "" || as.HandoffAsked != "" || w.attached[name]:
 	case cfg.Schedule.InQuiet(now) || !w.willWork(name, tasks):
 	default:
-		return w.sendBeat(name, as, can.Line, can.Draft, now, r)
+		return w.sendBeat(name, as, can.Line, now, r)
 	}
 	return nil
 }
 
-func (w *Watcher) sendBeat(name string, as *agentState, line string, draft func(string) (typed, seen bool), now time.Time, r *Report) error {
+func (w *Watcher) sendBeat(name string, as *agentState, line string, now time.Time, r *Report) error {
 	if _, full := w.full(name, capacity.Normal); full {
 		return nil
 	}
-	sess := tmux.SessionName(name)
-	screen, err := w.Tmux.Capture(sess, 0, true)
-	if err != nil {
+	if text, seen, err := w.input(name); err != nil || !seen || text != "" {
 		return err
 	}
-	if typed, seen := draft(screen); typed || !seen {
-		return nil
-	}
-	if err := w.Tmux.SendText(sess, oneLine(line, maxLine)); err != nil {
+	if err := w.typeLine(name, as, oneLine(line, maxLine), now); err != nil {
 		return err
 	}
 	w.took(name, capacity.Normal)

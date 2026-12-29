@@ -47,6 +47,9 @@ type Adapter interface {
 	Program() string // the program it runs when aw.toml sets no cmd
 	// Warming is how its prompt cache is kept from running out, or why aw can't do that (D249).
 	Warming() (Warming, error)
+	// Input finds the input line on a screen captured with its colours, and what stands in it (D251).
+	// seen: there is one; without, the screen shows something else, such as a dialog.
+	Input(screen string) (text string, seen bool)
 }
 
 // ToolNames are the harness-neutral tool names, in canonical order (D32).

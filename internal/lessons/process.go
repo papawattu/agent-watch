@@ -334,7 +334,7 @@ func (p *Process) wakes(in_ Inputs) {
 	}
 	byAgent := map[string][]usage.Wake{}
 	for _, w := range in_.Wakes {
-		if w.Typed() && w.Kind != "enter" && w.Kind != usage.Heartbeat && w.At.Before(in_.Now) { // enter only sends the line typed before it
+		if w.Typed() && w.Kind != usage.Enter && w.Kind != usage.Heartbeat && w.At.Before(in_.Now) { // enter only sends the line typed before it
 			byAgent[w.Agent] = append(byAgent[w.Agent], w)
 		}
 	}
