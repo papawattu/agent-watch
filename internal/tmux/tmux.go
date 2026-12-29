@@ -48,6 +48,7 @@ type Session struct {
 	ExitStatus int
 	Activity   time.Time
 	PID        int
+	Attached   bool // someone has it open in a terminal
 }
 
 const prefix = "aw-"
@@ -158,7 +159,7 @@ func (c *Client) HasSession(name string) bool {
 	return err == nil
 }
 
-const listFormat = "#{session_name}\t#{pane_dead}\t#{pane_dead_status}\t#{session_activity}\t#{pane_pid}"
+const listFormat = "#{session_name}\t#{pane_dead}\t#{pane_dead_status}\t#{session_activity}\t#{pane_pid}\t#{session_attached}"
 
 // ListSessions returns every session on the server; none if the server isn't running.
 func (c *Client) ListSessions() ([]Session, error) {
@@ -172,7 +173,7 @@ func (c *Client) ListSessions() ([]Session, error) {
 	var ss []Session
 	for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
 		f := strings.Split(line, "\t")
-		if len(f) != 5 {
+		if len(f) != 6 {
 			continue
 		}
 		s := Session{Name: f[0], Dead: f[1] == "1"}
@@ -181,6 +182,7 @@ func (c *Client) ListSessions() ([]Session, error) {
 			s.Activity = time.Unix(sec, 0)
 		}
 		s.PID, _ = strconv.Atoi(f[4])
+		s.Attached = f[5] != "0"
 		ss = append(ss, s)
 	}
 	return ss, nil

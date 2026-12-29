@@ -62,12 +62,12 @@ func TestSendTextIsLiteral(t *testing.T) {
 // T3
 func TestListSessionsParses(t *testing.T) {
 	c, r := fake()
-	r.out = "aw-qa\t0\t\t1764800000\t4242\naw-dev\t1\t3\t1764800100\t4243\n"
+	r.out = "aw-qa\t0\t\t1764800000\t4242\t0\naw-dev\t1\t3\t1764800100\t4243\t2\n"
 	ss, err := c.ListSessions()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(ss) != 2 || ss[0].Name != "aw-qa" || ss[0].Dead || ss[0].PID != 4242 ||
+	if len(ss) != 2 || ss[0].Name != "aw-qa" || ss[0].Dead || ss[0].PID != 4242 || ss[0].Attached || !ss[1].Attached ||
 		!ss[0].Activity.Equal(time.Unix(1764800000, 0)) || !ss[1].Dead || ss[1].ExitStatus != 3 {
 		t.Fatalf("parsed: %+v", ss)
 	}

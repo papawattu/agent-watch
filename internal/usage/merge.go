@@ -73,7 +73,7 @@ func (r *Reader) Attributed(srcs []Source, wakes []Wake, windows []Window) ([]Tu
 	for i := range redone {
 		r.price(&redone[i])
 	}
-	Attribute(redone, wakes, windows)
+	attribute(out, keep, wakes, windows)
 	r.Redone += len(redone)
 	is.turns, is.spare, is.same = out, was.turns, keep
 	r.merged = is
@@ -142,7 +142,7 @@ func From(turns []Turn, t time.Time) []Turn {
 func Rates(turns []Turn, now time.Time) map[string]float64 {
 	out := map[string]float64{}
 	for _, t := range From(turns, now.Add(-RateWindow)) {
-		if !t.Time.After(now) {
+		if !t.Time.After(now) && t.Wake != Heartbeat { // D249, as in Rate
 			out[t.Agent] += float64(t.Tokens()) / RateWindow.Minutes()
 		}
 	}

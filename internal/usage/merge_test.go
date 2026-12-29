@@ -74,7 +74,11 @@ func TestAttributedAsAfresh(t *testing.T) {
 				appendTo(t, src.Path, failed(tools[rnd.Intn(len(tools))]))
 			case k == 9:
 				sec++
-				wakes = append(wakes[:len(wakes):len(wakes)], Wake{At: base.Add(time.Duration(sec) * time.Second), Agent: "a0", Kind: fmt.Sprint("k", sec), Task: "T-1"})
+				w := Wake{At: base.Add(time.Duration(sec) * time.Second), Agent: "a0", Kind: fmt.Sprint("k", sec), Task: "T-1"}
+				if rnd.Intn(2) == 0 { // D249: which turn answers it depends on the turns before
+					w.Kind, w.Task = Heartbeat, ""
+				}
+				wakes = append(wakes[:len(wakes):len(wakes)], w)
 			case k == 10:
 				windows = []Window{{Task: fmt.Sprint("T-", sec), Agent: "a1", From: base.Add(time.Duration(rnd.Intn(sec+1)) * time.Second)}}
 			case k == 11:
@@ -86,6 +90,8 @@ func TestAttributedAsAfresh(t *testing.T) {
 					last = kept{} // its second call after comes below
 				}
 				os.WriteFile(src.Path, nil, 0o644)
+			case k == 13 && rnd.Intn(2) == 0: // D249: said on the turn before it
+				appendTo(t, src.Path, `{"type":"system","subtype":"compact_boundary"}`+"\n")
 			case k == 13 && len(srcs) < 5:
 				add()
 			}
@@ -184,6 +190,26 @@ func TestAttributedWork(t *testing.T) {
 	did("a wake", append(wakes, Wake{At: base.Add(4995 * time.Second), Agent: "a", Kind: "mail"}), 6)
 }
 
+// D249, T-44: when a heartbeat has its answer, a turn that comes later isn't another one, also when only
+// that turn is new. And a compaction changes a turn that was read before.
+func TestAttributedHeartbeat(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "c.jsonl")
+	os.WriteFile(path, []byte(line("m1", 0)+line("beat", 101)), 0o644)
+	srcs := []Source{{Agent: "a", Runtime: "claude-code", Path: path}}
+	wakes := []Wake{{At: base, Agent: "a", Kind: "work"}, {At: base.Add(100 * time.Second), Agent: "a", Kind: Heartbeat}}
+	r := &Reader{}
+	attributed(t, r, srcs, wakes, nil)
+	appendTo(t, path, line("m3", 200))
+	ts := attributed(t, r, srcs, wakes, nil)
+	if ts[1].Wake != Heartbeat || ts[2].Wake != "work" {
+		t.Errorf("wakes %q, %q", ts[1].Wake, ts[2].Wake)
+	}
+	appendTo(t, path, `{"type":"system","subtype":"compact_boundary"}`+"\n")
+	if ts = attributed(t, r, srcs, wakes, nil); !ts[2].Compacted {
+		t.Error("the compaction isn't said")
+	}
+}
+
 // T-44: From and Rates on turns in time order give what Rate gives on all of them.
 func TestRates(t *testing.T) {
 	now := base.Add(time.Hour)
@@ -191,6 +217,7 @@ func TestRates(t *testing.T) {
 	for m := range 70 { // the last ones are after now
 		turns = append(turns, Turn{Agent: fmt.Sprint("a", m%2), Time: base.Add(time.Duration(m) * time.Minute), In: int64(m)})
 	}
+	turns[55].Wake = Heartbeat // D249: in neither
 	byAgent := map[string][]Turn{}
 	for _, x := range turns {
 		byAgent[x.Agent] = append(byAgent[x.Agent], x)

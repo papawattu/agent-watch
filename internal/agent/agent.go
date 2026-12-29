@@ -233,6 +233,7 @@ type Status struct {
 	State          State
 	ExitStatus     int
 	Activity       time.Time
+	Attached       bool // someone has its session open in a terminal
 }
 
 // Spawn starts one agent. A dead session is replaced; a live one gives ErrRunning.
@@ -594,7 +595,7 @@ func (m *Manager) Status() ([]Status, error) {
 			continue
 		}
 		if s, ok := bySession[tmux.SessionName(a.Name)]; ok {
-			st.State, st.ExitStatus, st.Activity = Running, s.ExitStatus, s.Activity
+			st.State, st.ExitStatus, st.Activity, st.Attached = Running, s.ExitStatus, s.Activity, s.Attached
 			if s.Dead {
 				st.State = Exited
 			}

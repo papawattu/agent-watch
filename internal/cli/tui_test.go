@@ -332,6 +332,7 @@ func TestTUIBackendTeamData(t *testing.T) {
 	ws, _ := json.Marshal(map[string]any{"agents": map[string]any{"architect": map[string]any{"nudged": ids[:1]}}})
 	os.WriteFile(filepath.Join(state, "watcher.json"), ws, 0o644)
 	usage.LogWake(filepath.Join(state, "typed.jsonl"), usage.Wake{At: e.clk, Agent: "architect", Kind: "mail", Detail: "-"})
+	usage.LogWake(filepath.Join(state, "typed.jsonl"), usage.Wake{At: e.clk.Add(time.Second), Agent: "architect", Kind: usage.Heartbeat}) // D249: no wake
 	b, err := newTUIBackend(e.deps("", &bytes.Buffer{}, &bytes.Buffer{}, ""))
 	if err != nil {
 		t.Fatal(err)
