@@ -189,7 +189,7 @@ func bigMail(b *testing.B, n int) *App {
 			Subject: fmt.Sprintf("T-%d: tests are green, and the branch is ready for a review", i), Kind: "review-request", Task: fmt.Sprintf("T-%d", i%500),
 			Date: t0.Add(-time.Duration(i) * time.Minute), Seen: true})
 	}
-	a := New(f, Options{Now: func() time.Time { return t0 }, Version: "bench"})
+	a := New(f, Options{Now: func() time.Time { return t0 }, Version: "v0.2.0"})
 	a.Update(tea.WindowSizeMsg{Width: 160, Height: 50})
 	a.Update(loadedMsg{snap: f.snap})
 	a.run("mail")

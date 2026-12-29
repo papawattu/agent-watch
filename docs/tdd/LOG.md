@@ -4665,3 +4665,11 @@ The gap: when a remote task's Loop fails, D118 blocks the task. When the human u
 - **Limits.** An agent's rate limit counts each id as a message, as it would by mail. The same id twice is accepted once and then refused as finished, so the command fails.
 - **Tests:** TestTaskAccept, TestTaskAcceptHistory (against the mail form), TestTaskAcceptSeveral, TestTaskAcceptRefused.
 - **Mutants caught:** 5.
+
+## Cycle 160: the header names the release, never the commit (D258, T-56)
+
+- **Why.** Where there was room, the header under the logo showed `v0.1.1-2-g8870731`, or only a hash for a build without a tag. The human wants the release there.
+- **D258,** which changes D230 for the header. It always shows `version.Short`, at any width: `v0.1.1` on the release's commit, `v0.1.1+2` for a build 2 commits after it, so that this isn't taken for the release, and `*` behind it with changed files. A version that doesn't begin with v and a digit names no release, and is `dev` or `dev*`. The choice by width (`versionIn`) is gone. `aw --version` still has the whole version and the commit.
+- **Limits.** A version too long for the free cells is still cut, with `…`, rather than covering a hint (D230). A release candidate has room at every width that shows the logo; a build many commits after a long tag may not.
+- **Red:** TestShort said `abc1234` for `dev`; TestHeaderVersion found the hash from 59 columns on.
+- **Tests:** TestShort (candidates, hashes, a hash of digits only, nothing at all); TestHeaderVersion (`:agents` and `:usage`, 40 to 200 columns, with colours and in ascii); TestVersion.

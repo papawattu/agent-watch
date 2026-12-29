@@ -19,7 +19,7 @@ type staged struct {
 func newStaged(t *testing.T, f *fake) *staged {
 	f.turnsGate = make(chan struct{})
 	s := &staged{harness: &harness{t: t, f: f, now: t0, w: 160, h: 30}, msgs: make(chan tea.Msg, 100)}
-	s.a = New(f, Options{Now: func() time.Time { return s.now }, Version: "test"})
+	s.a = New(f, Options{Now: func() time.Time { return s.now }, Version: "v0.2.0"})
 	s.a.Update(tea.WindowSizeMsg{Width: 160, Height: 30})
 	return s
 }

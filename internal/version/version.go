@@ -58,13 +58,19 @@ func (i Info) String() string {
 	return "aw " + i.Version + " (commit " + i.Commit + ")"
 }
 
+var release = regexp.MustCompile(`^v\d`)
+
 var later = regexp.MustCompile(`-(\d+)-g[0-9a-f]+$`)
 
-// Short is a version for a narrow place: v0.2.0-3-gabc1234-dirty is v0.2.0+3*, and * alone is a
-// build with changed files.
+// Short names the release and never the commit, for the TUI's header (D258): v0.2.0-3-gabc1234-dirty
+// is v0.2.0+3*, 3 commits after v0.2.0 and with changed files. A build with no release to name is dev.
 func Short(v string) string {
 	v, dirty := strings.CutSuffix(v, "-dirty")
-	v = later.ReplaceAllString(v, "+$1")
+	if release.MatchString(v) {
+		v = later.ReplaceAllString(v, "+$1")
+	} else {
+		v = "dev"
+	}
 	if dirty {
 		v += "*"
 	}
