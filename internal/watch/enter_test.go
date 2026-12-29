@@ -478,6 +478,7 @@ func TestLateReportOfTheLineBefore(t *testing.T) {
 			if line == "" {
 				t.Fatal("no second line typed")
 			}
+			fx.pass(time.Second) // a look before any report
 			fx.status("builder", "busy") // the first line's
 			fx.pass(time.Second)
 			fx.status("builder", "idle")

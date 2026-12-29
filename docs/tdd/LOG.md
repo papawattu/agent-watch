@@ -4696,4 +4696,4 @@ The gap: when a remote task's Loop fails, D118 blocks the task. When the human u
 - **Limits.** One turn is skipped, not one for each line: of two lines sent before pi has reported either, the second's late report can still pass for a third's. A line that someone typed by hand isn't known. A prompt that someone sends later by pressing Enter in the pane isn't counted. After a line that brought no report, such as one that stayed unsent, the next `aw prompt` can take the full 3 s.
 - **Tests:** TestLateReportOfTheLineBefore (watch); TestPromptLateReportBeforeTheLineIsDrawn, TestUnsentPromptIsNoWake (cli, both ways and both harnesses). Those of D251 and D256 are unchanged.
 - **Found by a test:** the first version trusted no report at all after such a line. The watcher then held the agent up to 10 s longer, and TestHeartbeatIsNoHandoffAnswer (D250) failed.
-- **Mutants caught:** MUT.
+- **Mutants caught:** 10, one of them only after a test was changed.
