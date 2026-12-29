@@ -32,11 +32,15 @@ type changeEvent struct {
 	Note string    `json:"note,omitempty"`
 }
 
+// unseen marks a task that was on the board at the first look, and that a filter hid.
+const unseen = -1
+
 // printChanged prints the tasks of ts that others changed since me last asked, with what happened
 // (D232): how a manager keeps up without a mail per transition. What it has shown is kept as the
 // number of events per task, not a time, so an event written while it runs isn't missed. Only the
-// tasks in ts count as shown.
-func printChanged(w io.Writer, p *project, me string, ts []*task.Task, asJSON bool) error {
+// tasks in ts count as shown: one that a filter kept out of the first look has its first look when it
+// is shown (D234). all is the whole board.
+func printChanged(w io.Writer, p *project, me string, all, ts []*task.Task, asJSON bool) error {
 	path := filepath.Join(p.Home, "state", "task-seen", me+".json")
 	seen, first := map[string]int{}, false
 	raw, err := os.ReadFile(path)
@@ -48,15 +52,22 @@ func printChanged(w io.Writer, p *project, me string, ts []*task.Task, asJSON bo
 	case json.Unmarshal(raw, &seen) != nil || seen == nil: // damaged: start over
 		seen, first = map[string]int{}, true
 	}
+	if first {
+		for _, t := range all {
+			seen[t.ID] = unseen
+		}
+	}
 	rows := []changedRow{}
 	for _, t := range ts {
-		from := min(seen[t.ID], len(t.History))
-		seen[t.ID] = len(t.History)
+		notes := t.ID + " notes" // how many of its notes were shown
+		first := seen[t.ID] < 0
+		since := t.Since(max(seen[t.ID], 0), max(seen[notes], 0))
+		seen[t.ID], seen[notes] = len(t.History), len(t.Notes)
 		if first && !t.Open() {
 			continue
 		}
 		r := changedRow{ID: t.ID, Title: t.Title, State: t.State, Owner: t.Owner}
-		for _, e := range t.History[from:] {
+		for _, e := range since {
 			if first || e.By != me {
 				r.Events = append(r.Events, changeEvent(e))
 			}
@@ -101,14 +112,20 @@ func writeChanged(w io.Writer, p *project, rows []changedRow, asJSON bool) error
 	return tw.Flush()
 }
 
-// String is the event in a few words: "in-review by builder-1", or its note where nothing moved.
+// String is the event in a few words: "in-review by builder-1", or the first line of its note where
+// nothing moved.
 func (e changeEvent) String() string {
 	if e.From != e.To {
 		return e.To + " by " + e.By
 	}
-	note, _, _ := strings.Cut(e.Note, "\n")
+	note, _, more := strings.Cut(e.Note, "\n")
 	if r := []rune(note); len(r) > 60 {
 		note = string(r[:59]) + "…"
+	} else if more {
+		note += "…"
+	}
+	if task.Event(e).IsNote() {
+		note = "note: " + note
 	}
 	return note + " (" + e.By + ")"
 }

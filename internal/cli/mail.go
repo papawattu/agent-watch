@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -73,7 +74,7 @@ out. Other agents you name don't get it, and the output says so. The human gets 
 			if err != nil {
 				return err
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "sent %s to %s\n", m.ID, sentTo(m))
+			fmt.Fprintf(cmd.OutOrStdout(), "sent %s to %s\n%s", m.ID, sentTo(m), noteHint(p, m))
 			return nil
 		},
 	}
@@ -85,6 +86,19 @@ out. Other agents you name don't get it, and the output says so. The human gets 
 	f.StringVar(&priority, "priority", "", "low | normal | urgent")
 	f.StringSliceVar(&cc, "cc", nil, "cc recipients")
 	return c
+}
+
+// noteHint tells an agent that mailed another one the status of a task that a note would do (D234), or
+// is "": where the human is the only one told, or the sender can't write one.
+func noteHint(p *project, m *mail.Message) string {
+	if m.Kind != "status" || m.Task == "" || m.From == mail.Human ||
+		!slices.ContainsFunc(slices.Concat(m.To, m.Cc), func(n string) bool { return n != mail.Human }) {
+		return ""
+	}
+	if t, err := p.Tasks.Get(m.Task); err != nil || p.Tasks.MayNote(t, m.From) != nil {
+		return ""
+	}
+	return fmt.Sprintf("Next time a note would do, if nobody has to act on it: aw task note %s -m \"...\" (no mail, and it stays with the task)\n", m.Task)
 }
 
 type inboxRow struct {
@@ -236,7 +250,7 @@ func replyCmd(d Deps) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "sent %s to %s\n", m.ID, sentTo(m))
+			fmt.Fprintf(cmd.OutOrStdout(), "sent %s to %s\n%s", m.ID, sentTo(m), noteHint(p, m))
 			return nil
 		},
 	}

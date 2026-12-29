@@ -42,6 +42,8 @@ aw run -- 'make setup && go test ./internal/controller/...'
 
 Whoever else you name doesn't get it, except the human. With nobody on the team to act, the human does.
 
+Progress on a task that nobody has to act on isn't mail: `aw task note T-n -m "…"`.
+
 Other kinds (`request`, `spec`, `design`, `task`, `question`, `answer`, `bug`, `done`, `status`) don't move tasks.
 
 ## References

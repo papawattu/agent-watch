@@ -30,7 +30,7 @@ func taskGuard(b *task.Board) func(*mail.Message, func() error) error {
 func taskCmd(d Deps) *cobra.Command {
 	c := &cobra.Command{Use: "task", Short: "Create, assign and track tasks"}
 	c.AddCommand(taskNewCmd(d), taskReportCmd(d), taskListCmd(d), taskMineCmd(d), taskShowCmd(d),
-		taskAssignCmd(d), taskStartCmd(d), taskBlockCmd(d), taskUnblockCmd(d), taskCloseCmd(d), taskAmendCmd(d), taskWaitCmd(d))
+		taskAssignCmd(d), taskStartCmd(d), taskBlockCmd(d), taskUnblockCmd(d), taskCloseCmd(d), taskAmendCmd(d), taskWaitCmd(d), taskNoteCmd(d))
 	return c
 }
 
@@ -330,6 +330,30 @@ func taskWaitCmd(d Deps) *cobra.Command {
 	return c
 }
 
+func taskNoteCmd(d Deps) *cobra.Command {
+	var msg string
+	c := &cobra.Command{
+		Use: "note <id>", Short: "Write progress on a task without mail (its owner, its reviewer, and task.manage, merge, qa, accept)", Args: cobra.ExactArgs(1),
+		Long: `Adds a progress note to an open task, for whoever looks at it: aw task show has it whole, aw task
+list --changed and the TUI's :tasks cut to a line. Nobody gets mail or is woken, and the task doesn't
+move: one that stays still is still reported. A question, a request or a hand-off is mail.`,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			p, me, err := d.caller()
+			if err != nil {
+				return err
+			}
+			t, err := p.Tasks.Note(me, args[0], msg)
+			if err != nil {
+				return err
+			}
+			fmt.Fprintf(cmd.OutOrStdout(), "noted on %s\n", t.ID)
+			return nil
+		},
+	}
+	c.Flags().StringVarP(&msg, "message", "m", "", "the note")
+	return c
+}
+
 type taskRow struct {
 	ID       string    `json:"id"`
 	Title    string    `json:"title"`
@@ -428,7 +452,7 @@ lists every open task.`,
 				if err != nil {
 					return err
 				}
-				return printChanged(cmd.OutOrStdout(), p, me, out, asJSON)
+				return printChanged(cmd.OutOrStdout(), p, me, all, out, asJSON)
 			}
 			return printTasks(cmd.OutOrStdout(), d, p, out, asJSON)
 		},
@@ -516,7 +540,11 @@ func showTask(w io.Writer, p *project, t *task.Task) {
 		fmt.Fprintf(w, "\n%s", t.Body)
 	}
 	fmt.Fprintln(w, "\nHistory:")
-	for _, e := range t.History {
+	for _, e := range t.Since(0, 0) {
+		if e.IsNote() { // D234
+			fmt.Fprintf(w, "  %s  %-14s note: %s\n", e.At.Format(time.RFC3339), e.By, strings.ReplaceAll(e.Note, "\n", "\n        "))
+			continue
+		}
 		move := e.To
 		if e.From != "" && e.From != e.To {
 			move = e.From + " → " + e.To
