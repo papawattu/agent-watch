@@ -114,6 +114,7 @@ func (p *project) readTurns(claudeHome string, agents []string, r *usage.Reader,
 	if err != nil {
 		return nil, err
 	}
+	r.Lives = p.Config.CacheLives()
 	return r.Attributed(srcs, wakes, taskWindows(tasks))
 }
 

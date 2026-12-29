@@ -1,6 +1,7 @@
 package watch
 
 import (
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -21,16 +22,21 @@ type warmFixture struct {
 	life  time.Duration
 }
 
-func warmSetup(t *testing.T, cfg string, life time.Duration) *warmFixture {
+func warmSetup(t *testing.T, cfg string, life time.Duration, before ...func(*warmFixture)) *warmFixture {
 	t.Helper()
 	fx := &warmFixture{fixture: setup(t, "[team]\nbuilder = 1\nreviewer = 1\norchestrator = 1\n"+cfg), life: life}
 	fx.w.Usage = func() ([]usage.Turn, error) { return fx.turns, nil }
 	fx.w.WakeLog = filepath.Join(fx.m.Home, "state", "typed.jsonl")
 	fx.w.ReportTo = []string{"orchestrator"}
 	fx.w.IdleAfter = 1000 * time.Hour // reminders have tests of their own
+	for _, f := range before {
+		f(fx)
+	}
 	fx.spawn("builder")
 	fx.ready("builder")
-	fx.f.Screens["aw-builder"] = inputLine
+	if fx.f.Screens["aw-builder"] == "" {
+		fx.f.Screens["aw-builder"] = inputLine
+	}
 	fx.setTasks(fx.task("T-1", task.InProgress, "builder", 0))
 	fx.clk.Add(time.Minute)
 	fx.status("builder", "idle")
@@ -248,6 +254,14 @@ func TestReminderGoesBeforeTheHeartbeat(t *testing.T) {
 	if r := fx.tick(); r.Worked["builder"] != "T-1" || len(r.Heartbeats) != 0 {
 		t.Fatalf("worked %v, heartbeats %v", r.Worked, r.Heartbeats)
 	}
+	// D252: pi reports busy only when its extensions have let the line through, half a minute later at times.
+	if fx.beat(3*time.Second) != 0 {
+		t.Fatal("a heartbeat behind the reminder, before its turn began")
+	}
+	fx.answer(true)
+	if fx.beat(56*time.Minute) != 1 {
+		t.Error("none after the reminder's turn")
+	}
 }
 
 // The idle clock, and with it the reminder, goes on as if there had been no heartbeat.
@@ -438,5 +452,106 @@ func TestHeartbeatIsNoHandoffAnswer(t *testing.T) {
 	fx.answer(true)
 	if fx.session("builder") == before {
 		t.Fatal("not restarted once the notes changed")
+	}
+}
+
+// onPi is a builder on pi, with an endpoint of the LAN and a hosted one.
+func onPi(model string) (cfg string, before func(*warmFixture)) {
+	return "[[agent]]\nname = \"builder\"\nruntime = \"pi\"\nmodel = \"" + model + "\"\n", func(fx *warmFixture) {
+		fx.t.Helper()
+		fx.m.PiHome = fx.t.TempDir()
+		if err := os.WriteFile(filepath.Join(fx.m.PiHome, "models.json"), []byte(`{"providers":{"vllm":{"baseUrl":"http://192.168.1.20:8000/v1"}}}`), 0o644); err != nil {
+			fx.t.Fatal(err)
+		}
+		fx.f.Screens["aw-builder"] = " ok\n\n" + piInput
+	}
+}
+
+const piInput = "\x1b[38;5;6m──────────\n\x1b[7m\x1b[39m \x1b[0m\n\x1b[38;5;6m──────────\n~/work\n0.0%/131k (auto)\n"
+
+// T-46 (D252): pi's transcript seldom says how long a cache lives, so aw.toml does, for each provider.
+func TestPiHeartbeat(t *testing.T) {
+	const lives = warmerOn + "[endpoints.openai]\ncache_life = \"30m\"\n[endpoints.other]\ncache_life = \"10m\"\n[endpoints.vllm]\ncache_life = \"1h\"\n"
+	for _, x := range []struct {
+		model    string
+		tooEarly time.Duration // the margin is a twelfth of the lifetime
+	}{{"openai/gpt", 27 * time.Minute}, {"other/m", 8*time.Minute + 59*time.Second}, {"vllm/qwen", 54 * time.Minute}} {
+		t.Run(x.model, func(t *testing.T) {
+			cfg, before := onPi(x.model)
+			fx := warmSetup(t, lives+cfg, 0, before)
+			if fx.beat(x.tooEarly) != 0 {
+				t.Fatal("too early")
+			}
+			if fx.beat(time.Minute) != 1 {
+				t.Fatal("no heartbeat")
+			}
+			lines := fx.f.Sent["aw-builder"]
+			if !strings.Contains(lines[len(lines)-1], "Heartbeat from the aw watcher") {
+				t.Errorf("typed %q", lines)
+			}
+			fx.answer(true)
+			if fx.state().Beats != 1 || len(fx.humanMail()) != 0 {
+				t.Errorf("%d in a row, mail %v", fx.state().Beats, fx.humanMail())
+			}
+		})
+	}
+}
+
+func TestNoPiHeartbeat(t *testing.T) {
+	const vllm = "[endpoints.vllm]\ncache_life = \"1h\"\n"
+	for name, x := range map[string]struct {
+		cfg string
+		do  func(*warmFixture)
+	}{
+		"another agent works there": {warmerOn + vllm, func(fx *warmFixture) { // a local endpoint has 1 slot by default
+			fx.w.OtherBusy = func() map[string]int { return map[string]int{"vllm": 1} }
+		}},
+		"text typed": {warmerOn + vllm, func(fx *warmFixture) {
+			fx.f.Screens["aw-builder"] = strings.Replace(piInput, "\x1b[7m", "wait\x1b[7m", 1)
+		}},
+		"off for the provider": {warmerOn + vllm + "[endpoints.vllm.cache_warmer]\non = false\n", nil},
+		"pi used the cache itself": {warmerOn + vllm, func(fx *warmFixture) {
+			fx.turns[len(fx.turns)-1].Warmed = fx.clk.Now().Add(30 * time.Minute)
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			cfg, before := onPi("vllm/qwen")
+			fx := warmSetup(t, x.cfg+cfg, 0, before)
+			if x.do != nil {
+				x.do(fx)
+			}
+			if fx.beat(56*time.Minute) != 0 {
+				t.Fatal("a heartbeat went out")
+			}
+			if ms := fx.humanMail(); len(ms) != 0 {
+				t.Errorf("mail to the human: %+v", ms[0])
+			}
+			switch name {
+			case "another agent works there": // it waits, and goes when there is room
+				fx.w.OtherBusy = nil
+				if fx.beat(time.Minute) != 1 {
+					t.Error("none once there was room")
+				}
+			case "pi used the cache itself":
+				if fx.beat(30*time.Minute) != 1 {
+					t.Error("none before the end of the lifetime that pi began")
+				}
+			}
+		})
+	}
+}
+
+// Without a lifetime nothing is typed. For a local server that is as it should be, and the mail says so.
+func TestPiWithoutLifetime(t *testing.T) {
+	for model, local := range map[string]bool{"vllm/qwen": true, "openai/gpt": false} {
+		cfg, before := onPi(model)
+		fx := warmSetup(t, warmerOn+cfg, 0, before)
+		if fx.beat(4*time.Minute)+fx.beat(50*time.Minute) != 0 {
+			t.Fatalf("%s: a heartbeat went out", model)
+		}
+		ms := fx.humanMail()
+		if len(ms) != 1 || !strings.Contains(ms[0].Body, "cache_life") || strings.Contains(ms[0].Body, "local server") != local {
+			t.Errorf("%s: mail %+v", model, ms)
+		}
 	}
 }

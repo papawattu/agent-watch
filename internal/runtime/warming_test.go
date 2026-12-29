@@ -49,14 +49,57 @@ func TestClaudeCodeDraft(t *testing.T) {
 	}
 }
 
-func TestOthersSayTheyCantWarm(t *testing.T) {
-	for _, name := range []string{"pi", "shell"} {
-		a, err := For(name)
-		if err != nil {
-			t.Fatal(err)
+func TestPiWarming(t *testing.T) {
+	w, err := pi{}.Warming()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w.Line != heartbeatLine || w.Draft == nil {
+		t.Errorf("warming = %+v", w)
+	}
+	for _, life := range []time.Duration{5 * time.Minute, time.Hour} { // it compacts by size only
+		if n := w.CompactsAt(life); n != 0 {
+			t.Errorf("on %s it compacts at %d", life, n)
 		}
-		if _, err := a.Warming(); err == nil || !strings.Contains(err.Error(), name) {
-			t.Errorf("%s: err = %v", name, err)
+	}
+}
+
+// Screens as pi 1.12.0 draws them (tmux capture-pane -e): the input stands between two rules, without an
+// arrow, and the cursor is drawn.
+func TestPiDraft(t *testing.T) {
+	const (
+		rule   = "\x1b[38;5;6m──────────────────────────────\n"
+		cursor = "\x1b[7m\x1b[39m \x1b[0m\n"
+		foot   = rule + "\x1b[38;5;8m~/work\n0.0%/131k (auto)      (vllm) qwen\x1b[39m\n"
+	)
+	for name, x := range map[string]struct {
+		screen      string
+		typed, seen bool
+	}{
+		"empty":              {" hi\n\n ok\n\n" + rule + cursor + foot, false, true},
+		"a rule in the chat": {rule + " some answer\n" + rule + cursor + foot, false, true},
+		"text":               {rule + "\x1b[39mhello" + cursor + foot, true, true},
+		"cursor on text":     {rule + "\x1b[7m\x1b[39mh\x1b[0mello\n" + foot, true, true},
+		"second line":        {rule + "\n" + "and this" + cursor + foot, true, true},
+		"scrolled down":      {"──────── ↑ 12 more ────────\n" + cursor + foot, true, true},
+		"scrolled up":        {rule + cursor + "──────── ↓ 3 more ────────\n~/work\n", true, true},
+		"narrow, scrolled":   {"─── ↑ 12 more \n" + cursor + foot, true, true},
+		"completion list":    {rule + "/mo" + cursor + rule + "→ model  Select a model\n~/work\n", true, true},
+		"model selector":     {rule + "\n  Only showing models with keys\n\n> \x1b[7m \x1b[0m\n→ qwen\n" + foot, true, true},
+		"no cursor":          {rule + "\n" + foot, false, false},
+		"no input":           {"Trust this project?\n  Yes\n  No\n", false, false},
+		"one rule":           {cursor + foot, false, false},
+		"nothing":            {"", false, false},
+	} {
+		typed, seen := piDraft(x.screen)
+		if typed != x.typed || seen != x.seen {
+			t.Errorf("%s: typed %v, seen %v; want %v, %v", name, typed, seen, x.typed, x.seen)
 		}
+	}
+}
+
+func TestShellSaysItCantWarm(t *testing.T) {
+	if _, err := (shell{}).Warming(); err == nil || !strings.Contains(err.Error(), "shell") {
+		t.Errorf("err = %v", err)
 	}
 }

@@ -3,6 +3,8 @@ package config
 import (
 	"fmt"
 	"time"
+
+	"agent-watch/internal/usage"
 )
 
 // CacheWarmer is a [cache_warmer] table (D249): how an idle agent's prompt cache is kept from running
@@ -93,6 +95,23 @@ func (c *Config) CacheWarmer(agent, endpoint string) Warmth {
 		w.maxBeats = *s.MaxBeats
 	}
 	return w
+}
+
+// CacheLives are the cache lifetimes set in aw.toml, for the usage: it judges by them which turns
+// were cold starts, with the cache warmer off too (D252).
+func (c *Config) CacheLives() usage.Lives {
+	l := usage.Lives{Agents: map[string]time.Duration{}, Endpoints: map[string]time.Duration{}}
+	for _, a := range c.Agents {
+		if a.CacheLife > 0 {
+			l.Agents[a.Name] = a.CacheLife
+		}
+	}
+	for name, e := range c.Endpoints {
+		if e.CacheLife.D > 0 {
+			l.Endpoints[name] = e.CacheLife.D
+		}
+	}
+	return l
 }
 
 // WarmerOn says whether the cache warmer is on for any agent or endpoint.

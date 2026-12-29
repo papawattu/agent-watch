@@ -167,16 +167,160 @@ func TestSumCache(t *testing.T) {
 		{Agent: "b", Time: at(12), CacheWrite: 9, Rebuild: Unknown, Rewritten: 5},
 		{Agent: "c", Time: at(12), CacheWrite: 9, CacheLife: time.Hour},
 		{Agent: "d", Time: at(1), CacheWrite: 9, CacheLife: time.Hour},
-		{Agent: "e", Time: at(12), CacheWrite: 9, Rebuild: Expired, Rewritten: 6}, // the lifetime was the turn before's
+		{Agent: "e", Time: at(12), CacheWrite: 9, Rebuild: Expired, Rewritten: 6},                  // the lifetime was the turn before's
+		{Agent: "f", Time: at(12), CacheRead: 9, CacheSet: 90 * time.Minute, CacheLife: time.Hour}, // D252: any other, shortest first
+		{Agent: "f", Time: at(12), CacheRead: 9, CacheSet: 30 * time.Minute},
+		{Agent: "f", Time: at(12), CacheRead: 9},
 	}
 	n := func(i int) *int { return &i }
 	want := map[string]CacheRow{
 		"a": {Lifetimes: []string{"5m", "1h"}, ColdStarts: n(2), ColdTokens: 230, Rebuilds: map[string]int{Compaction: 1}},
 		"b": {Lifetimes: []string{"unknown"}, Rebuilds: map[string]int{Unknown: 1}},
 		"c": {Lifetimes: []string{"1h"}, ColdStarts: n(0), Rebuilds: map[string]int{}},
+		"f": {Lifetimes: []string{"30m", "1h30m", "unknown"}, ColdStarts: n(0), Rebuilds: map[string]int{}},
 		"e": {Lifetimes: []string{"unknown"}, ColdStarts: n(1), ColdTokens: 6, Rebuilds: map[string]int{}},
 	}
 	if got := SumCache(turns, at(10), ByAgent); !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %+v\nwant %+v", got, want)
+	}
+}
+
+// piTurn is one answer in pi's transcript, at minutes after nine; its request began 10 seconds before.
+func piTurn(min int, provider string, in, read, write int) string {
+	at := time.Date(2026, 12, 5, 9, min, 0, 0, time.UTC)
+	return fmt.Sprintf(`{"type":"message","timestamp":%q,"message":{"role":"assistant","provider":%q,"model":"m","content":[],"timestamp":%d,"usage":{"input":%d,"output":1,"cacheRead":%d,"cacheWrite":%d}}}`,
+		at.Format(time.RFC3339Nano), provider, at.Add(-10*time.Second).UnixMilli(), in, read, write) + "\n"
+}
+
+func piWarm(min int, provider string) string {
+	return fmt.Sprintf(`{"type":"usage","kind":"cache_warm","timestamp":%q,"provider":%q,"model":"m","usage":{"input":1,"output":1,"cacheRead":50000,"cacheWrite":0}}`,
+		time.Date(2026, 12, 5, 9, min, 0, 0, time.UTC).Format(time.RFC3339Nano), provider) + "\n"
+}
+
+func piTranscript(t *testing.T, lines ...string) Source {
+	src := transcript(t, lines...)
+	src.Runtime = "pi"
+	return src
+}
+
+// T-46 (D252): a lifetime from aw.toml wins over the transcript's, the agent's over the endpoint's, and
+// the turn still has its own.
+func TestSetLives(t *testing.T) {
+	ep := func(name string, d time.Duration) Lives {
+		return Lives{Endpoints: map[string]time.Duration{name: d}}
+	}
+	both := ep("anthropic", 2*time.Hour)
+	both.Agents = map[string]time.Duration{"a": 20 * time.Minute, "b": time.Minute}
+	claude := func(life string, min float64) Source {
+		return transcript(t, cacheTurn("m1", 0, opus, life, 0, 100_000), cacheTurn("m2", min, opus, life, 0, 100_000))
+	}
+	for name, x := range map[string]struct {
+		src         Source
+		lives       Lives
+		set, itself time.Duration
+		cause       string
+	}{
+		"none":               {claude("1h", 30), Lives{}, 0, time.Hour, Unknown},
+		"shorter":            {claude("1h", 30), ep("anthropic", 20*time.Minute), 20 * time.Minute, time.Hour, Expired},
+		"longer":             {claude("5m", 30), ep("anthropic", time.Hour), time.Hour, 5 * time.Minute, Unknown},
+		"another endpoint":   {claude("1h", 30), ep("openai", 20*time.Minute), 0, time.Hour, Unknown},
+		"the agent's":        {claude("1h", 30), both, 20 * time.Minute, time.Hour, Expired},
+		"pi, not said":       {piTranscript(t, piTurn(0, "p", 1, 0, 50_000), piTurn(30, "p", 1, 0, 50_000)), ep("p", 20*time.Minute), 20 * time.Minute, 0, Expired},
+		"pi, other provider": {piTranscript(t, piTurn(0, "p", 1, 0, 50_000), piTurn(30, "p", 1, 0, 50_000)), ep("q", 20*time.Minute), 0, 0, Unknown},
+	} {
+		got := read(t, &Reader{Lives: x.lives}, x.src)[1]
+		if got.CacheSet != x.set || got.CacheLife != x.itself || got.Rebuild != x.cause {
+			t.Errorf("%s: set %s, its own %s, %q", name, got.CacheSet, got.CacheLife, got.Rebuild)
+		}
+	}
+}
+
+// A lifetime that changes while aw runs, or while it doesn't, counts for the turns already read.
+func TestSetLivesChange(t *testing.T) {
+	src := transcript(t, cacheTurn("m1", 0, opus, "1h", 0, 100_000), cacheTurn("m2", 30, opus, "1h", 0, 100_000))
+	set := Lives{Endpoints: map[string]time.Duration{"anthropic": 20 * time.Minute}}
+	r := &Reader{}
+	cause := func(r *Reader) string {
+		t.Helper()
+		turns, err := r.Attributed([]Source{src}, nil, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return turns[1].Rebuild
+	}
+	if c := cause(r); c != Unknown {
+		t.Fatalf("without one: %q", c)
+	}
+	r.Lives = set
+	if c := cause(r); c != Expired {
+		t.Fatalf("set: %q", c)
+	}
+	n := r.BytesRead
+	if cause(r); r.BytesRead != n {
+		t.Error("read again with nothing changed")
+	}
+	state := filepath.Join(t.TempDir(), "s.json")
+	if err := r.Save(state, 1); err != nil {
+		t.Fatal(err)
+	}
+	same, other := &Reader{Lives: set}, &Reader{}
+	same.Restore(state)
+	other.Restore(state)
+	if c := cause(same); c != Expired || same.BytesRead != 0 {
+		t.Errorf("restored: %q, %d bytes read again", c, same.BytesRead)
+	}
+	if c := cause(other); c != Unknown {
+		t.Errorf("restored without one: %q", c)
+	}
+}
+
+// T-46: many providers report what was read from the cache, but not what was written.
+func TestColdStartsWithoutWrites(t *testing.T) {
+	warm := []string{piTurn(0, "p", 50_000, 0, 0), piTurn(1, "p", 1000, 50_000, 0)}
+	lives := Lives{Endpoints: map[string]time.Duration{"p": 10 * time.Minute, "q": 10 * time.Minute}}
+	for name, x := range map[string]struct {
+		lines []string
+		cause string
+		again int64
+	}{
+		"expired":                  {append(warm[:2:2], piTurn(20, "p", 52_000, 0, 0)), Expired, 51_000},
+		"part still there":         {append(warm[:2:2], piTurn(20, "p", 42_000, 10_000, 0)), Expired, 41_000},
+		"too early":                {append(warm[:2:2], piTurn(5, "p", 52_000, 0, 0)), Unknown, 51_000},
+		"warm":                     {append(warm[:2:2], piTurn(20, "p", 1000, 51_000, 0)), "", 0},
+		"never reported a read":    {[]string{piTurn(0, "p", 50_000, 0, 0), piTurn(20, "p", 52_000, 0, 0)}, "", 0},
+		"another endpoint's reads": {append(warm[:2:2], piTurn(2, "q", 51_000, 0, 0), piTurn(20, "q", 52_000, 0, 0)), "", 0},
+		"it does report writes":    {[]string{piTurn(0, "p", 1, 0, 50_000), piTurn(1, "p", 1, 50_000, 0), piTurn(20, "p", 52_000, 0, 0)}, "", 0},
+		"pi kept it warm":          {append(warm[:2:2], piWarm(12, "p"), piTurn(20, "p", 52_000, 0, 0)), Unknown, 51_000},
+		"pi warmed another's":      {append(warm[:2:2], piWarm(12, "q"), piTurn(20, "p", 52_000, 0, 0)), Expired, 51_000},
+	} {
+		turns := read(t, &Reader{Lives: lives}, piTranscript(t, x.lines...))
+		last := turns[len(turns)-1]
+		if last.Rebuild != x.cause || last.Rewritten != x.again {
+			t.Errorf("%s: %q, %d; want %q, %d", name, last.Rebuild, last.Rewritten, x.cause, x.again)
+		}
+	}
+}
+
+// The lifetime counts from the request, or from pi's own last use of the cache.
+func TestCacheUsed(t *testing.T) {
+	at := func(min, sec int) time.Time { return time.Date(2026, 12, 5, 9, min, sec, 0, time.UTC) }
+	src := piTranscript(t, piWarm(0, "p"), piTurn(1, "p", 50_000, 0, 0))
+	r := &Reader{}
+	used := func() time.Time {
+		turns, err := r.Attributed([]Source{src}, nil, nil)
+		if err != nil || len(turns) != 1 {
+			t.Fatalf("%v, %v", turns, err)
+		}
+		return turns[0].CacheUsed()
+	}
+	if got := used(); !got.Equal(at(0, 50)) {
+		t.Errorf("used at %s", got)
+	}
+	appendTo(t, src.Path, piWarm(5, "p"))
+	if got := used(); !got.Equal(at(5, 0)) {
+		t.Errorf("after pi's own: used at %s", got)
+	}
+	if got := (Turn{Time: at(3, 0)}).CacheUsed(); !got.Equal(at(3, 0)) {
+		t.Errorf("with no request's time: %s", got)
 	}
 }

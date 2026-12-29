@@ -34,7 +34,9 @@ func (claudeCode) Warming() (Warming, error) {
 }
 
 func (pi) Warming() (Warming, error) {
-	return Warming{}, errors.New("aw can't send runtime pi a heartbeat yet")
+	// pi compacts by the size of the context only, never because time has passed
+	// (docs/compaction.md of pi 1.12.0, read 2026-12-29).
+	return Warming{Line: heartbeatLine, Draft: piDraft, CompactsAt: func(time.Duration) int64 { return 0 }}, nil
 }
 
 func (shell) Warming() (Warming, error) {
@@ -45,7 +47,9 @@ var (
 	// claudeGhost is text Claude Code shows in an empty input line, a suggestion: it is dim. The cursor
 	// may stand on its first letter.
 	claudeGhost = regexp.MustCompile(`(?:\x1b\[7m[^\x1b]\x1b\[(?:0|27)m)?\x1b\[2m[^\x1b\n]*`)
-	sgr         = regexp.MustCompile(`\x1b\[[0-9;:]*m`)
+	// piRule is a rule above or below pi's input; with a count when lines of the text are scrolled away.
+	piRule = regexp.MustCompile(`^(?:─{3,}|─{3,} [↑↓] (\d+) more[ ─.]*)$`)
+	sgr    = regexp.MustCompile(`\x1b\[[0-9;:]*m`)
 )
 
 // claudeDraft is Claude Code's Draft. Its input is the last "❯" on the screen, down to the rule
@@ -70,6 +74,29 @@ func claudeDraft(screen string) (typed, seen bool) {
 			}
 		}
 		return false, true
+	}
+	return false, false
+}
+
+// piDraft is pi's Draft. Its input stands between the last two rules on the screen, with a drawn
+// cursor. A selector or a question takes its place there: that has text, or no cursor.
+func piDraft(screen string) (typed, seen bool) {
+	lines := strings.Split(screen, "\n")
+	rules := 0
+	for i := len(lines) - 1; i >= 0; i-- {
+		l := strings.TrimSpace(sgr.ReplaceAllString(lines[i], ""))
+		if m := piRule.FindStringSubmatch(l); m != nil {
+			rules++
+			typed = typed || m[1] != ""
+			if rules == 2 {
+				return typed, typed || seen
+			}
+			continue
+		}
+		if rules == 1 {
+			typed = typed || l != ""
+			seen = seen || strings.Contains(lines[i], "\x1b[7m")
+		}
 	}
 	return false, false
 }

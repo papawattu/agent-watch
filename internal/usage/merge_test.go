@@ -83,6 +83,7 @@ func TestAttributedAsAfresh(t *testing.T) {
 				windows = []Window{{Task: fmt.Sprint("T-", sec), Agent: "a1", From: base.Add(time.Duration(rnd.Intn(sec+1)) * time.Second)}}
 			case k == 11:
 				r.Prices = map[string]Price{"m": {Input: float64(rnd.Intn(3))}}
+				r.Lives = Lives{Agents: map[string]time.Duration{"a0": time.Duration(rnd.Intn(3)) * time.Second}} // D252
 			case k == 12:
 				if rnd.Intn(2) == 0 { // gone, and begun anew after a refresh
 					os.Remove(src.Path)
@@ -96,7 +97,7 @@ func TestAttributedAsAfresh(t *testing.T) {
 				add()
 			}
 			got := attributed(t, r, srcs, wakes, windows)
-			want := attributed(t, &Reader{Prices: r.Prices}, srcs, wakes, windows)
+			want := attributed(t, &Reader{Prices: r.Prices, Lives: r.Lives}, srcs, wakes, windows)
 			if !reflect.DeepEqual(got, want) {
 				t.Fatalf("seed %d:\n%+v\nwant\n%+v", seed, got, want)
 			}
@@ -114,7 +115,7 @@ func TestAttributedAsAfresh(t *testing.T) {
 				if err := r.Save(state, 1); err != nil {
 					t.Fatal(err)
 				}
-				r = &Reader{Prices: r.Prices}
+				r = &Reader{Prices: r.Prices, Lives: r.Lives}
 				r.Restore(state)
 			}
 		}

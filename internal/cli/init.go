@@ -58,6 +58,10 @@ devops        = 1
 # margin      = "5m"    # before the lifetime ends; default a twelfth of it, 1m to 5m
 # [endpoints.anthropic]
 # cache_life = "1h"     # only to override what the transcript says
+# [endpoints.openai]    # a provider used through pi: by its own documentation
+# cache_life = "30m"    # GPT-5.6 and later (developers.openai.com, prompt caching, read 2026-12-29)
+# [endpoints.my-llama]  # a local server: only when it forgets by time, as llama.cpp does with
+# cache_life = "15m"    #   --sleep-idle-seconds; most drop a prompt only when they need the room
 #
 # A pool spreads agents over interchangeable models: a persona harness with model "pool:qwen"
 # starts on the member with the fewest agents.

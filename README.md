@@ -75,7 +75,7 @@ aw usage             # tokens, cost, tool calls and errors per agent (--by model
                      #   today|hour|7d|24h, --json), read from the transcripts of the sessions aw started;
                      #   wake = what aw typed before the turn (kickoff, mail kinds, work nudge, your prompt).
                      #   A second table shows each agent's prompt cache: CACHE is how long it lives without use, as the
-                     #   transcript says (5m, 1h or unknown), COLD the cold starts, turns that came later than that and
+                     #   transcript or cache_life in aw.toml says (else unknown), COLD the cold starts, turns that came later than that and
                      #   wrote the context again, and REWRITTEN the tokens they wrote again. OTHER REBUILDS have another
                      #   cause: compaction, a switched model, or unknown. A new session is none of these. "-": the
                      #   lifetime isn't known, so cold starts can't be told. --json has it with every --by
@@ -422,13 +422,46 @@ on = false
   Look at COLD in `aw usage` first: a team that is seldom idle that long has nothing to gain. (The one that
   builds aw had 5 cold starts in about 12,750 turns.) What a subscription counts for a cache read isn't
   documented, so this says nothing about its limits.
+- **Other providers, through pi:** its transcript says a lifetime only for 1-hour writes, so set
+  `cache_life` for the provider, by the name pi gives it and with the lifetime in its own documentation:
+
+  ```toml
+  [endpoints.openai]
+  cache_life = "30m"    # GPT-5.6 and later, unless prompt_cache_options.ttl says 12h; earlier models keep
+                        #   5 to 10 minutes (developers.openai.com/api/docs/guides/prompt-caching, read 2026-12-29)
+  [endpoints.openai.cache_warmer]
+  max_beats = 2
+  ```
+
+  Some providers promise nothing a heartbeat could rely on: DeepSeek clears a cache "usually within a few
+  hours to a few days" (api-docs.deepseek.com/guides/kv_cache, read 2026-12-29).
+- **pi has a cache warmer of its own** (`cacheWarming` in its settings, `"idle"` by default; pi 1.12.0). It
+  works for models whose lifetime pi knows, for up to 30 minutes of idling. aw counts the lifetime from pi's
+  last request, so the two don't pay for the same stretch. aw goes on where pi stops.
+- **Local servers** get no heartbeats unless you set a `cache_life`, and most need none. vLLM has no time
+  limit: it drops the prompts used longest ago when it needs the room
+  (docs.vllm.ai/en/latest/design/prefix_caching, read 2026-12-29). llama.cpp's server keeps idle prompts in
+  a RAM cache of limited size, and forgets by time only with `--sleep-idle-seconds`
+  (tools/server/README.md in its repository, read 2026-12-29). For that one, or a proxy that unloads idle
+  models:
+
+  ```toml
+  [endpoints.my-llama]
+  cache_life = "15m"    # below the server's --sleep-idle-seconds
+  ```
+
+  A heartbeat waits while all of the endpoint's `slots` are taken, and a local one has 1 unless you set more.
+- **Cold starts** in `aw usage` go by a set `cache_life` too, also with the warmer off, and for turns from
+  before you set it. Where a provider reports only what was read from its cache, a turn that suddenly reads
+  little of it counts as a rebuild. A server that reports neither (vLLM without
+  `--enable-prompt-tokens-details`) shows none.
 - **Claude Code compacts idle conversations itself** on the 1-hour lifetime, after about an hour, from
   200,000 tokens of context. A heartbeat would prevent that and keep the large context, so without
   `max_context` aw leaves those agents alone. aw doesn't read Claude Code's settings: with
   `idleCompaction = false` there, set `max_context = 0`; with `CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS`, set
   `max_context` to the same number.
 - **Where it can't work,** you get one mail that says why: no lifetime is known, the margin is as long as the
-  lifetime, or the harness can't take a heartbeat. So far only claude-code can.
+  lifetime, or the harness can't take a heartbeat (`shell`). claude-code and pi can.
 
 Run the real pi check with `AW_E2E_PI=1 go test -run TestE2EPiStatus ./e2e` (needs pi and a reachable model).
 

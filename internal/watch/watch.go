@@ -349,6 +349,7 @@ type agentState struct {
 	Beating   bool      `json:"beating,omitempty"`
 	BeatSince time.Time `json:"beat_since,omitzero"`
 	CantWarm  []string  `json:"cant_warm,omitempty"`
+	Woken     time.Time `json:"woken,omitzero"` // when mail or a reminder was last typed (D252)
 }
 
 type workRec struct {
@@ -1002,6 +1003,7 @@ func (w *Watcher) keep(name string, as *agentState, tasks []*task.Task, now time
 	}
 	if sent {
 		as.worked()
+		as.Woken = now
 	} else if err == nil && as.Held == "" {
 		err = w.warm(name, as, tasks, now, r)
 	}
