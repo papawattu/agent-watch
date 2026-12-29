@@ -8,6 +8,7 @@
   2. `git reset --keep <merge>^1`, with the commit `aw merge` printed (or find it with `git log --merges`). It keeps uncommitted changes, or refuses. Only for a merge that isn't pushed.
   3. Everything after that merge is dropped too. Those tasks are `approved` again: run `aw merge` for each, in the same order. Leave out one whose branch has the dropped work in it, until the first task is approved again. Commits of your own from after the merge: `git cherry-pick` them back.
 
-  Never revert an unpushed merge and then send the task back. Git takes the reverted commits as merged, so the next `aw merge` would bring in only the fix, with no conflict and no message.
+  A revert would work too, but the broken merge and its revert would then be pushed for good, and a branch that takes the integration branch in loses the work until the next `aw merge`.
+- **After a revert** (a pushed merge, or a failed check after merging), `aw merge T-n` puts the reverted work back and merges the fix with it, as one commit. You revert nothing by hand.
 - **A conflict stops the merge:** nothing is merged, and the task goes back to its owner as `changes-requested` with the conflicting files. You don't resolve it yourself.
 - `aw check` lists files worktree agents changed outside their persona's `writes`. Tell the orchestrator about anything surprising.
