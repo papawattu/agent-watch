@@ -8,7 +8,7 @@ One line each. `aw <command> --help` has the flags and the detail; most lists ta
 - `aw attach <agent>`: attach your terminal to it (C-q comes back).
 - `aw prompt <agent> <text>`: type a line into its session. Prefer mail: a prompt interrupts, and leaves no record in the thread.
 - `aw up [agent...]`: start the team, or the named agents, and the watcher.
-- `aw down`: stop every agent session, and the watcher.
+- `aw down`: stop every agent session, and the watcher. The human's own terminal (`!` in `aw tui`) stays open while something runs in it.
 - `aw restart [agent...]`: stop and start agents; the watcher is left alone. A persona edit takes effect here. **Human.**
 - `aw harness <agent> [<runtime> [model]]`: show an agent's runtime and model, or switch it (claude-code, pi, shell, coxswain). `--handoff` waits for its notes first, `--clear` undoes the switch, `--save` writes it to aw.toml. An agent on coxswain can't come back while one of its tasks is in progress. **Human** for a switch.
 - `aw tui`: the full-screen view of all of this.

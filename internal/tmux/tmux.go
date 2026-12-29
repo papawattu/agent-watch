@@ -55,6 +55,13 @@ const prefix = "aw-"
 // WatcherSession runs `aw watch`. It is not an agent.
 const WatcherSession = prefix + "watcher"
 
+// TerminalSession is the human's shell, opened from aw tui (D247). It is not an agent, and without
+// the prefix no agent's session can have its name.
+const TerminalSession = "terminal"
+
+// TerminalEnv is set in the terminal's shell, to the server's socket name.
+const TerminalEnv = "AW_TERMINAL"
+
 // New returns a client for the real tmux on the given socket name.
 func New(socket string) *Client { return &Client{Socket: socket, R: ExecRunner{}} }
 
@@ -70,7 +77,7 @@ func AgentName(session string) string {
 }
 
 func checkSession(name string) error {
-	if AgentName(name) == "" && name != WatcherSession {
+	if AgentName(name) == "" && name != WatcherSession && name != TerminalSession {
 		return fmt.Errorf("invalid session name %q (want %s<agent>)", name, prefix)
 	}
 	return nil
@@ -82,7 +89,8 @@ func (c *Client) run(args ...string) (string, error) {
 
 // NewSession starts cmd (a shell command string) in a detached session, with extended keys in
 // csi-u format on the server. Dead panes are kept
-// (remain-on-exit) so a crashed agent stays visible with its exit status.
+// (remain-on-exit) so a crashed agent stays visible with its exit status; the terminal ends with
+// its shell, whatever ~/.tmux.conf says.
 func (c *Client) NewSession(name, dir string, env map[string]string, cmd string) error {
 	if err := checkSession(name); err != nil {
 		return err
@@ -101,7 +109,11 @@ func (c *Client) NewSession(name, dir string, env map[string]string, cmd string)
 		args = append(args, "-e", k+"="+env[k])
 	}
 	// Set remain-on-exit in the same command queue, before a fast-exiting command can be reaped.
-	args = append(args, cmd, ";", "set-option", "-w", "-t", name, "remain-on-exit", "on")
+	remain := "on"
+	if name == TerminalSession {
+		remain = "off"
+	}
+	args = append(args, cmd, ";", "set-option", "-w", "-t", name, "remain-on-exit", remain)
 	_, err := c.run(args...)
 	return err
 }
@@ -114,12 +126,27 @@ const DetachKey = "C-q"
 // in the watcher session on this same server, and its client sees keys first, so a client in
 // the watcher session passes the key on to the nested client instead of detaching itself.
 func AttachArgs(socket, agent string) []string {
-	s := "=" + SessionName(agent)
-	return []string{"-L", socket,
+	return attachArgs(socket, SessionName(agent))
+}
+
+// TerminalArgs are AttachArgs for the human's shell (D247). Its status line is always on: it is
+// where DetachKey is named, and ~/.tmux.conf may have turned it off. unset are variables of the
+// server's that no window the human opens in it later may get.
+func TerminalArgs(socket string, unset []string) []string {
+	more := []string{"set-option", "-t", "=" + TerminalSession + ":", "status", "on", ";"}
+	for _, k := range unset {
+		more = append(more, "set-environment", "-t", "="+TerminalSession, "-r", k, ";")
+	}
+	return attachArgs(socket, TerminalSession, more...)
+}
+
+func attachArgs(socket, session string, more ...string) []string {
+	s := "=" + session
+	args := []string{"-L", socket,
 		"bind-key", "-n", DetachKey, "if-shell", "-F", "#{==:#{client_session}," + WatcherSession + "}",
 		"send-keys " + DetachKey, "detach-client", ";",
-		"set-option", "-t", s + ":", "status-right", DetachKey + ": back to aw ", ";",
-		"attach-session", "-t", s}
+		"set-option", "-t", s + ":", "status-right", DetachKey + ": back to aw ", ";"}
+	return append(append(args, more...), "attach-session", "-t", s)
 }
 
 // HasSession reports whether the session exists.
@@ -157,6 +184,27 @@ func (c *Client) ListSessions() ([]Session, error) {
 		ss = append(ss, s)
 	}
 	return ss, nil
+}
+
+// PanePIDs are the processes tmux started in the session's panes, in all its windows; Session has
+// only the active pane's.
+func (c *Client) PanePIDs(name string) ([]int, error) {
+	if err := checkSession(name); err != nil {
+		return nil, err
+	}
+	out, err := c.run("list-panes", "-s", "-t", "="+name, "-F", "#{pane_pid}")
+	if err != nil {
+		return nil, err
+	}
+	var pids []int
+	for _, f := range strings.Fields(out) {
+		pid, err := strconv.Atoi(f)
+		if err != nil {
+			return nil, fmt.Errorf("tmux list-panes: pid %q", f)
+		}
+		pids = append(pids, pid)
+	}
+	return pids, nil
 }
 
 // enterPause is the wait between typing a line and pressing Enter (D141).

@@ -76,7 +76,7 @@ func startAgents(out io.Writer, p *project, names []string) error {
 func downCmd(d Deps) *cobra.Command {
 	return &cobra.Command{
 		Use:   "down",
-		Short: "Stop every agent session",
+		Short: "Stop every agent session and the watcher, and close the terminal of aw tui if nothing runs in it",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			p, err := d.load()
@@ -91,6 +91,13 @@ func downCmd(d Deps) *cobra.Command {
 			stopped, err := p.Manager.Down()
 			if len(stopped) > 0 {
 				fmt.Fprintf(cmd.OutOrStdout(), "stopped: %s\n", strings.Join(stopped, ", "))
+			}
+			if err != nil {
+				return err
+			}
+			said, err := closeTerminal(d, p) // D247
+			if said != "" {
+				fmt.Fprintln(cmd.OutOrStdout(), said)
 			}
 			return err
 		},
@@ -363,11 +370,16 @@ func attachArgv(d Deps, p *project, name string) ([]string, error) {
 	if err := hasPane(p, name); err != nil {
 		return nil, err
 	}
-	argv := append([]string{"tmux"}, tmux.AttachArgs(p.Socket, name)...)
+	return nested(d, tmux.AttachArgs(p.Socket, name)), nil
+}
+
+// nested is the tmux command with args, in a form that also attaches from inside a tmux.
+func nested(d Deps, args []string) []string {
+	argv := append([]string{"tmux"}, args...)
 	if d.Getenv("TMUX") != "" {
 		argv = append([]string{"env", "-u", "TMUX"}, argv...) // nested attach to our private server
 	}
-	return argv, nil
+	return argv
 }
 
 // remoteStatuses lists Loops once and gives each remote agent's status from them (D108):

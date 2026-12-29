@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"cmp"
 	"fmt"
 	"sort"
 	"strconv"
@@ -156,7 +157,11 @@ type switchedMsg struct {
 	loadErr error // the switch happened, but its first load failed
 }
 
-type attachedMsg struct{ err error }
+// attachedMsg comes back when an agent's session or the terminal is left.
+type attachedMsg struct {
+	what string // for the error; "" = attach
+	err  error
+}
 
 // editedMsg comes back when the editor exits (D88).
 type editedMsg struct {
@@ -172,7 +177,7 @@ type actionMsg struct {
 
 var globalKeys = []hint{
 	{":", "Command"}, {"/", "Filter"}, {"esc", "Back"}, {"?", "Help"},
-	{"j/k", "Down/Up"}, {"g/G", "Top/Bottom"}, {"pgup/pgdn", "Page"}, {"tab", "Agents/Loops"}, {"ctrl+r", "Refresh"}, {"ctrl+c", "Quit"},
+	{"j/k", "Down/Up"}, {"g/G", "Top/Bottom"}, {"pgup/pgdn", "Page"}, {"tab", "Agents/Loops"}, {"!", "Terminal (ctrl-q or exit comes back)"}, {"ctrl+r", "Refresh"}, {"ctrl+c", "Quit"},
 }
 
 func New(b Backend, o Options) *App {
@@ -301,7 +306,17 @@ func (a *App) attach(agent string) tea.Cmd {
 		a.flashError(err.Error())
 		return nil
 	}
-	return tea.ExecProcess(c, func(err error) tea.Msg { return attachedMsg{err} })
+	return tea.ExecProcess(c, func(err error) tea.Msg { return attachedMsg{err: err} })
+}
+
+// terminal opens the human's shell in place of the TUI (D247).
+func (a *App) terminal() tea.Cmd {
+	c, err := a.b.Terminal()
+	if err != nil {
+		a.flashError(err.Error())
+		return nil
+	}
+	return tea.ExecProcess(c, func(err error) tea.Msg { return attachedMsg{what: "terminal", err: err} })
 }
 
 // edit runs the editor on a persona or the config and reloads after (D88).
@@ -498,7 +513,7 @@ func (a *App) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return a, a.load()
 	case attachedMsg:
 		if m.err != nil {
-			a.flashError("attach: " + m.err.Error())
+			a.flashError(cmp.Or(m.what, "attach") + ": " + m.err.Error())
 		}
 		return a, a.load()
 	case editedMsg:
@@ -589,6 +604,8 @@ func (a *App) keyMsg(k tea.KeyMsg) tea.Cmd {
 			hs = t.helpHints()
 		}
 		return a.push(newHelp(a.top().crumb(), hs, globalKeys))
+	case "!":
+		return a.terminal()
 	case "ctrl+r":
 		return a.load() // D45: now, not at the next tick
 	case "tab": // D125: toggle the agents and Loops views
@@ -719,6 +736,7 @@ var cmdList = []struct{ name, alias, help string }{
 	{"decisions", "de", "what only you can decide, with the command for each"},
 	{"lessons", "le", "lessons the coach filed: proposed, accepted, rejected, applied"},
 	{"projects", "pj", "agent-watch projects on this machine; enter switches"},
+	{"terminal", "sh", "your shell in the project; ctrl-q or exit comes back"},
 	{"quit", "q", "leave aw tui"},
 }
 
@@ -919,6 +937,8 @@ func (a *App) run(line string) tea.Cmd {
 	switch f[0] {
 	case "q", "quit":
 		return tea.Quit
+	case "terminal", "sh":
+		return a.terminal()
 	case "agents", "ag":
 		v = newTable(agentsRes, "", "")
 		if arg != "" {

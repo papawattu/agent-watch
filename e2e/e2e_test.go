@@ -361,11 +361,12 @@ type tuiServer struct {
 	sock string
 }
 
-func (p *project) startTUI() *tuiServer {
+// env are NAME=value settings for it.
+func (p *project) startTUI(env ...string) *tuiServer {
 	p.t.Helper()
 	s := &tuiServer{t: p.t, sock: fmt.Sprintf("aw-tui-%d", time.Now().UnixNano())}
 	p.t.Cleanup(func() { s.tmux("kill-server") })
-	cmd := fmt.Sprintf("env -u AW_AGENT -u AW_HOME %s tui", awBin)
+	cmd := fmt.Sprintf("env -u AW_AGENT -u AW_HOME %s %s tui", strings.Join(env, " "), awBin)
 	if out, err := s.tmux("new-session", "-d", "-s", "tui", "-x", "120", "-y", "30", "-c", p.dir, cmd); err != nil {
 		p.t.Fatalf("starting tui: %v\n%s", err, out)
 	}

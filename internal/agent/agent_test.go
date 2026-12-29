@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -97,6 +98,29 @@ func TestSpawnRunningAndDead(t *testing.T) {
 	}
 	if len(f.Killed) != 1 || len(f.Created) != 2 {
 		t.Fatalf("killed %v created %d", f.Killed, len(f.Created))
+	}
+}
+
+// D247: every variable an agent gets is in EnvKeys, so the human's shell can be kept free of them.
+func TestEnvKeys(t *testing.T) {
+	m, f := setup(t, mainOnlyTeam)
+	sh := *m.Config.Agents[0].Persona // one of them on the shell runtime, which sets variables of its own
+	sh.Runtime, sh.Harnesses = "shell", []persona.Harness{{Runtime: "shell"}}
+	m.Config.Agents[0].Persona = &sh
+	if _, err := m.Up(); err != nil {
+		t.Fatal(err)
+	}
+	seen := 0
+	for _, c := range f.Created {
+		seen += len(c.Env)
+		for k := range c.Env {
+			if !slices.Contains(EnvKeys, k) {
+				t.Errorf("%s gets %s, which isn't in EnvKeys", c.Name, k)
+			}
+		}
+	}
+	if seen < 7 { // 3 for the one, and 2 more for the shell runtime
+		t.Fatalf("only %d variables seen", seen)
 	}
 }
 
