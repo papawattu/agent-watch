@@ -255,7 +255,8 @@ func TestReminderGoesBeforeTheHeartbeat(t *testing.T) {
 		t.Fatalf("worked %v, heartbeats %v", r.Worked, r.Heartbeats)
 	}
 	// D252: pi reports busy only when its extensions have let the line through, half a minute later at times.
-	if fx.beat(3*time.Second) != 0 {
+	// By then the line has left the input, so it counts as taken (D251).
+	if fx.beat(25*time.Second) != 0 {
 		t.Fatal("a heartbeat behind the reminder, before its turn began")
 	}
 	fx.answer(true)
