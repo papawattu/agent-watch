@@ -79,7 +79,8 @@ func (r *Reader) Restore(path string) {
 			f.Cache.Last < 0 || f.Cache.Last > len(f.Turns) {
 			continue
 		}
-		r.files[p] = &file{offset: f.Offset, turns: f.Turns, byMsg: orEmpty(f.Msgs), byTool: orEmpty(f.Tools), state: f.Cache}
+		// dirty: to Attributed its turns are all new (T-44).
+		r.files[p] = &file{offset: f.Offset, turns: f.Turns, byMsg: orEmpty(f.Msgs), byTool: orEmpty(f.Tools), state: f.Cache, dirty: true}
 	}
 }
 

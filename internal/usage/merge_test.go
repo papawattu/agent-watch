@@ -37,7 +37,7 @@ func attributed(t *testing.T, r *Reader, srcs []Source, wakes []Wake, windows []
 }
 
 // T-44: however the transcripts, the wakes, the windows, the prices and the sources change, the turns
-// are those of a reader that starts afresh. The turns returned last stay as they were while the next
+// are those of a reader that starts afresh, also after a restart. The turns returned last stay as they were while the next
 // ones are made, and those before them for ever after Forget.
 func TestAttributedAsAfresh(t *testing.T) {
 	for seed := range int64(40) {
@@ -102,6 +102,15 @@ func TestAttributedAsAfresh(t *testing.T) {
 				forgotten = append(forgotten, last)
 			}
 			last = kept{got, deepCopy(got)}
+			if rnd.Intn(8) == 0 { // the TUI ends and starts again
+				state := filepath.Join(dir, "state.json")
+				r.unsaved = 1 // also with nothing new, so that state is as r is
+				if err := r.Save(state, 1); err != nil {
+					t.Fatal(err)
+				}
+				r = &Reader{Prices: r.Prices}
+				r.Restore(state)
+			}
 		}
 		for _, p := range forgotten {
 			if !reflect.DeepEqual(p.got, p.copy) {
@@ -119,6 +128,28 @@ func deepCopy(ts []Turn) []Turn {
 		}
 	}
 	return out
+}
+
+// T-44: after a restart, a change that goes back in time (a tool call that fails late) keeps the later
+// turns of a transcript that has had nothing new since.
+func TestAttributedAfterRestore(t *testing.T) {
+	dir := t.TempDir()
+	busy, idle := filepath.Join(dir, "busy.jsonl"), filepath.Join(dir, "idle.jsonl")
+	os.WriteFile(busy, []byte(line("m1", 0, "tb")), 0o644)
+	os.WriteFile(idle, []byte(line("m2", 300)), 0o644)
+	srcs := []Source{{Agent: "busy", Runtime: "claude-code", Path: busy}, {Agent: "idle", Runtime: "claude-code", Path: idle}}
+	r, state := &Reader{}, filepath.Join(dir, "state.json")
+	attributed(t, r, srcs, nil, nil)
+	if err := r.Save(state, 1); err != nil {
+		t.Fatal(err)
+	}
+	r = &Reader{}
+	r.Restore(state)
+	attributed(t, r, srcs, nil, nil)
+	appendTo(t, busy, failed("tb"))
+	if ts := attributed(t, r, srcs, nil, nil); len(ts) != 2 || ts[0].ToolErrors != 1 || ts[1].Agent != "idle" {
+		t.Errorf("the idle agent's turn is gone: %+v", ts)
+	}
 }
 
 // T-44: the work follows what is new, not how much there is. With nothing new it is none.
