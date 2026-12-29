@@ -35,11 +35,20 @@ func (p *project) autoMerge(t *task.Task) remote.MergeResult {
 	if id := p.otherPre(t); id != "" {
 		return remote.MergeResult{Wait: fmt.Sprintf("%s's check before merging is running", id)}
 	}
-	out, err := exec.Command("git", "-C", p.Root, "diff", "--name-only", integ+"...refs/heads/"+t.Branch, "--").CombinedOutput()
+	out, err := exec.Command("git", "-C", p.Root, "diff", "--name-only", "--no-renames", integ+"...refs/heads/"+t.Branch, "--").CombinedOutput()
 	if err != nil {
 		return remote.MergeResult{Err: fmt.Errorf("listing %s's changes: %v: %s", t.Branch, err, strings.TrimSpace(string(out)))}
 	}
-	for _, f := range strings.Fields(string(out)) {
+	files := strings.Fields(string(out))
+	reverts, err := p.takenOut(t, "refs/heads/"+integ)
+	if err != nil {
+		return remote.MergeResult{Err: err}
+	}
+	back, err := p.putBackFiles(reverts) // D239: merged too, though the diff doesn't show them
+	if err != nil {
+		return remote.MergeResult{Err: err}
+	}
+	for _, f := range append(files, back...) {
 		for _, g := range p.Config.Auto.Protect {
 			if auto.Match(g, f) {
 				p.noteRefusal(t, f, g) // D198: a decision in the summary

@@ -120,6 +120,8 @@ Why: pixme's T-226 and T-229 merged with tests that a run on the cluster had alr
 
 **Waiting for the push (D233):** with `[settings] merged_after_push`, a merge by rules is recorded once its check passed, and `aw queue` shows it as `merged as …, not pushed`. The `merged` mail, and with no qa agent `qa-passed` and `accepted`, follow once the push is seen. A merge that somebody reverts or drops before the push blocks the task and tells the human, or the rules would merge it straight back.
 
+**After a revert (D190, D239):** git counts the commits of a reverted merge as merged, so merging the branch again would bring in only what is new on it. aw puts the reverted work back first. With new commits on the branch, all of it is one merge commit, and its message names the revert it undoes. With none it is a commit `Reapply T-n: …`. The check before merging, `protect` and the check after merging judge all of it. A conflict leaves the integration branch as it was, and the owner gets the commands that put the work back on their branch.
+
 **Not automatic:** pushing the integration branch, and closing PRs on the forge, stay outside aw as today. GitHub marks the PRs merged when the branch is pushed.
 
 ### A6. Failures with no one watching

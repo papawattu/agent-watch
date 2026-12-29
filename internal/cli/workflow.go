@@ -2,7 +2,6 @@ package cli
 
 import (
 	"fmt"
-	"os/exec"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -179,36 +178,42 @@ func mergeBranch(p *project, me string, t *task.Task) (string, error) {
 	if err := workspace.Clean(p.Root); err != nil {
 		return "", err
 	}
-	// D190: a branch already in the integration branch merges as nothing. After aw reverted its
-	// merge, re-merging means reverting that revert; otherwise there's nothing to merge.
-	if exec.Command("git", "-C", p.Root, "merge-base", "--is-ancestor", "refs/heads/"+t.Branch, "HEAD").Run() == nil {
-		rev, err := revertOf(p.Root, t.ID)
-		if err != nil {
-			return "", err
-		}
-		if rev == "" {
+	// D190, D239: after a revert, git counts the branch's old commits as merged. That work is put
+	// back first; with nothing to put back and nothing new, there's nothing to merge.
+	reverts, err := p.takenOut(t, "HEAD")
+	if err != nil {
+		return "", err
+	}
+	subject := fmt.Sprintf("Merge %s: %s (%s)", t.ID, t.Title, t.Branch)
+	merged := p.gitOK("merge-base", "--is-ancestor", "refs/heads/"+t.Branch, "HEAD")
+	if merged {
+		if len(reverts) == 0 {
 			return "", fmt.Errorf("%s's branch %s is already in %s: there's nothing to merge", t.ID, t.Branch, integ)
 		}
-		msg := fmt.Sprintf("Reapply %s: %s (revert %.10s)", t.ID, t.Title, rev)
-		if out, err := exec.Command("git", "-C", p.Root, "revert", "--no-edit", rev).CombinedOutput(); err != nil {
-			exec.Command("git", "-C", p.Root, "revert", "--abort").Run()
-			return "", fmt.Errorf("re-applying %s by reverting its revert %.10s failed: %v: %s", t.ID, rev, err, strings.TrimSpace(string(out)))
-		}
-		if out, err := exec.Command("git", "-C", p.Root, "commit", "--amend", "-q", "--no-verify", "-m", msg).CombinedOutput(); err != nil {
-			return "", fmt.Errorf("re-applied %s, but naming the commit failed: %v: %s", t.ID, err, strings.TrimSpace(string(out)))
-		}
-		head, _ := workspace.Head(p.Root, "HEAD")
-		return head, nil
+		subject = fmt.Sprintf("Reapply %s: %s (revert %.10s)", t.ID, t.Title, reverts[0])
 	}
-	conflicts, err := workspace.Merge(p.Root, t.Branch, fmt.Sprintf("Merge %s: %s (%s)", t.ID, t.Title, t.Branch))
+	var conflicts []string
+	if len(reverts) == 0 {
+		conflicts, err = workspace.Merge(p.Root, t.Branch, subject)
+	} else {
+		conflicts, err = p.putBackAndMerge(t, reverts, subject)
+	}
 	if err != nil {
 		return "", err
 	}
 	if len(conflicts) > 0 {
+		how := fmt.Sprintf("Rebase or merge %s into your branch, resolve the conflicts, and ask for review again.", integ)
+		if len(reverts) > 0 {
+			how = fmt.Sprintf("An earlier merge of %s was reverted, so its work has to be put back too. On your branch, run\n  git merge %s\n", t.ID, integ)
+			for _, r := range reverts {
+				how += fmt.Sprintf("  git revert %.10s\n", r)
+			}
+			how += "in this order, resolve the conflicts, and ask for review again."
+		}
 		_, err := p.Store.Send(&mail.Message{From: me, To: []string{t.Owner}, Kind: "changes-requested", Task: t.ID,
 			Subject: fmt.Sprintf("%s: merge conflict with %s", t.ID, integ),
-			Body: fmt.Sprintf("Merging %s into %s conflicts in:\n  %s\nRebase or merge %s into your branch, resolve the conflicts, and ask for review again.\n",
-				t.Branch, integ, strings.Join(conflicts, "\n  "), integ)})
+			Body: fmt.Sprintf("Merging %s into %s conflicts in:\n  %s\n%s\n",
+				t.Branch, integ, strings.Join(conflicts, "\n  "), how)})
 		if err != nil {
 			return "", fmt.Errorf("merge conflict in %s, and telling %s failed: %w", strings.Join(conflicts, ", "), t.Owner, err)
 		}
@@ -216,25 +221,6 @@ func mergeBranch(p *project, me string, t *task.Task) (string, error) {
 	}
 	head, _ := workspace.Head(p.Root, "HEAD")
 	return head, nil
-}
-
-// revertOf is the newest commit on HEAD that reverts task id's merge and hasn't been re-applied
-// since (D190), or "".
-func revertOf(root, id string) (string, error) {
-	out, err := exec.Command("git", "-C", root, "log", "--format=%H %s", "HEAD").Output()
-	if err != nil {
-		return "", fmt.Errorf("reading the history: %w", err)
-	}
-	for _, line := range strings.Split(string(out), "\n") {
-		sha, subject, _ := strings.Cut(line, " ")
-		switch {
-		case strings.HasPrefix(subject, "Reapply "+id+":"), strings.HasPrefix(subject, `Revert "Revert "Merge `+id+":"):
-			return "", nil // re-applied after its newest revert
-		case strings.HasPrefix(subject, `Revert "Merge `+id+":"), strings.HasPrefix(subject, `Revert "Reapply `+id+":"):
-			return sha, nil
-		}
-	}
-	return "", nil
 }
 
 // announceMerge tells qa (the human with none) that t is merged as head and what is next, with the
