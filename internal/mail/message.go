@@ -28,6 +28,8 @@ type Message struct {
 
 	// Topic, if set, makes the message rolling (D235): it replaces what its sender sent before with
 	// the same topic in each recipient's inbox, while that is unread. The watcher's reminders set it.
+	// Several, with spaces between them, replace what has any of them (D253): the sender says again
+	// what else that said.
 	Topic string
 
 	// Dropped are the recipients the sender named that Store.Route left out (D232). Only Send's

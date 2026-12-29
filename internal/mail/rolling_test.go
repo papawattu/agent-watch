@@ -143,3 +143,25 @@ func TestReplaceRace(t *testing.T) {
 	close(stop)
 	wg.Wait()
 }
+
+// T-50 (D253): a message can have several topics. It replaces what shares one with it.
+func TestSeveralTopics(t *testing.T) {
+	s := newTestStore(t)
+	a := rolling(t, s, "stale task:T-1 task:T-2", "a", "human")
+	rolling(t, s, "task:T-3", "b", "human")
+	rolling(t, s, "task:T-12", "c", "human")
+	if got := inBox(t, s, "human"); got != "a,b,c" {
+		t.Fatalf("no topic shared: %s", got)
+	}
+	d := rolling(t, s, "task:T-2", "d", "human")
+	if got := inBox(t, s, "human"); got != "b,c,d" {
+		t.Fatalf("one shared: %s", got)
+	}
+	if e, err := s.Read("human", a.ID); err != nil || e.Message.ID != d.ID {
+		t.Fatalf("by the old ID: %+v, %v", e.Message, err)
+	}
+	rolling(t, s, "stale task:T-3 task:T-12", "e", "human")
+	if got := inBox(t, s, "human"); got != "d,e" {
+		t.Fatalf("two replaced: %s", got)
+	}
+}

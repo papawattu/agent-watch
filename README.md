@@ -135,7 +135,9 @@ aw watch --once       # one watcher pass: restart crashed agents, start new sess
                       #   A line whose Enter got lost stays in the agent's input: the watcher presses Enter
                       #   again, up to 3 times, 10s apart, when nothing else stands there, then mails the
                       #   manager once. It types nothing more to that agent while the line is there
-                      #   Reminders: a newer one about a task replaces the unread older one. Nobody is
+                      #   Reminders: a newer one about a task replaces the unread older one. Tasks that
+                      #   haven't moved for task_stale are one mail per recipient, a line for each; a
+                      #   newer one takes over what still holds from the unread one before it. Nobody is
                       #   reminded of new tasks while every running builder has one; when a builder
                       #   frees up, whoever assigns is told at once, with the new tasks; also when every
                       #   T-n that aw task wait --until names is approved (or merged, when the text

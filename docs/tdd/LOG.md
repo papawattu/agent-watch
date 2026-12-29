@@ -4638,6 +4638,18 @@ The gap: when a remote task's Loop fails, D118 blocks the task. When the human u
 - **Tests:** TestPiWarming, TestPiInput, TestShellSaysItCantWarm (runtime); TestSetLives, TestSetLivesChange, TestColdStartsWithoutWrites, TestCacheUsed, more in TestSumCache and TestAttributedAsAfresh (usage); TestCacheLives (config); TestPiHeartbeat (hosted, another provider's own lifetime, local), TestNoPiHeartbeat (a full endpoint, typed text, off, pi's own warming), TestPiWithoutLifetime, more in TestReminderGoesBeforeTheHeartbeat, TestHeartbeatAfterALostEnter (watch); TestUsagePiCache (cli).
 - **Mutants caught:** 28, one of them only after a test was changed.
 
+## Cycle 155: one reminder for all tasks that haven't moved (D253, T-50)
+
+- **Why.** On 2026-12-29 the watcher sent one recipient 13 mails at once, for 13 tasks in QA. Reminders rolled per recipient and task (D235), not across tasks.
+- **D253.** Tasks that reach `task_stale` in the same pass are one mail per recipient: the subject has the count and the states, the body a line per task with its title, state, age and whose move it is. One due task gives the mail it always gave.
+  - **When the set changes.** Only a newly due task sends a mail. It replaces the recipient's unread one and takes over the tasks in that which still haven't moved; one that moved on, was blocked or closed, or is another recipient's now is left out. So no task is dropped, and none is in two unread ones. When a task only leaves, nothing is sent, and the unread mail still lists it until the next one.
+  - **What was read, flagged or answered** stays, and its tasks aren't said again. Each recipient's mail goes by what that one has read.
+  - **How.** `X-Aw-Topic` can hold several topics, with spaces between them; a mail replaces the sender's unread ones that share one with it. A combined mail has `stale` and `task:T-n` for each task.
+  - **Other reminders about one task** (an escalation, a review with no reviewer) replace an unread mail that lists it, by D235. The other tasks in that are first said again in a mail of their own.
+  - **Not more often.** What was reported is kept per task in `watcher.json`, as before, so a restart sends nothing again. What is unread is read from the mailbox.
+- **Tests:** TestStaleTasksInOneMail (13 tasks, a restart), TestOneStaleTaskAsBefore, TestStaleTasksPerRecipient, TestStaleTasksRoll (each case also over a restart), TestStaleTasksRollPerManager, TestBlockedTaskLeavesTheHumansMail, TestOtherReminderLeavesTheRest, TestOtherReminderLeavesTheMail (watch); TestSeveralTopics (mail). TestRollingReminder now expects its two tasks in one first mail.
+- **Mutants caught:** 14, three of them only after tests were added. Two more showed conditions that did nothing, which are gone.
+
 ## Cycle 156: the personas name only commands that exist (D254, T-51)
 
 - **Why.** The orchestrator's persona told it to run `aw team request scale builder <n>`. PLAN.md plans `aw team`, but nobody has built it.
