@@ -26,6 +26,7 @@ One line each. `aw <command> --help` has the flags and the detail; most lists ta
 - `aw task note T-n -m "…"`: progress on a task, without mail (its owner and reviewer; task.manage, merge, qa, accept).
 - `aw task new -s "…" -m "…"`, `aw task assign T-n <agent> [--reviewer r]`, `aw task amend T-n -m "…"` [task.manage].
 - `aw task block T-n -m "why"`, `aw task unblock T-n`, `aw task close T-n -m "why"` [task.manage].
+- `aw task accept T-n... [-m "why"]`: accept tasks that passed QA. Nobody is mailed [accept].
 - `aw task wait T-n --until "what"`: stop the nudges while it waits for something outside the team. Start the text with "human" when it's the human's to do [task.manage].
 - `aw task report --for T-n -s "…" -m "…" [--check "command"]`: file a bug, with the command that shows it [task.report].
 - `aw review checkout T-n`: the task's branch in your worktree [review].
