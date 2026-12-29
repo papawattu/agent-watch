@@ -30,14 +30,13 @@ type Line struct {
 
 // TypeLine types a line into an agent's pane and presses Enter.
 func TypeLine(m *agent.Manager, pane Pane, name, text string) (Line, error) {
+	// A report that an earlier line still has to bring isn't this line's: pi's can take 25 s (D259).
+	// Asked before the status is read: that report may come in between. This way round it is still owed;
+	// the other way it would be taken for this line's.
+	owed := m.NoteTyped(name)
 	// Read here, just before typing: a turn that ends earlier brings a report that isn't this line's.
 	// Nor is the end of the turn that a busy agent is in.
 	status, stamp := m.HookStatusStamp(name)
-	// Nor is a report that an earlier line still has to bring: pi's can take 25 s (D259).
-	owed, err := m.NoteTyped(name)
-	if err != nil {
-		return Line{}, err
-	}
 	return Line{m, pane, name, text, stamp, owed || status != "idle"}, pane.SendText(tmux.SessionName(name), text)
 }
 

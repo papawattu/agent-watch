@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -51,6 +52,27 @@ func TestUnsentPromptIsNoWake(t *testing.T) {
 		wakes, err := usage.ReadWakes(e.root + "/.aw/state/typed.jsonl")
 		if err != nil || len(wakes) != 2 || wakes[0].Detail != "run the tests" || wakes[1].Detail != "and the linter" {
 			t.Errorf("wakes %+v, %v", wakes, err)
+		}
+	})
+}
+
+// A note that can't be written doesn't stop the line: its Enter is looked after without reports.
+func TestPromptWithoutTheNote(t *testing.T) {
+	eachPrompt(t, 1, func(t *testing.T, e *env, b *promptPane, send func(string) error) {
+		note := e.root + "/.aw/state/devops.typed"
+		if err := os.RemoveAll(note); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Mkdir(note, 0o755); err != nil { // no file can be put there
+			t.Fatal(err)
+		}
+		b.late = 1
+		b.onEnter = func() { e.run("devops", "status", "busy") }
+		if err := send("run the tests"); err != nil {
+			t.Fatal(err)
+		}
+		if b.enters != 1 || len(b.submitted) != 1 {
+			t.Errorf("%d Enters, submitted %q", b.enters, b.submitted)
 		}
 	})
 }
