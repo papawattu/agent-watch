@@ -417,7 +417,7 @@ spec:
   #                              # where the proxy redirects large module zips (coxswain's go-toolchain sample)
   agent:
     # harness: claude-code   # an adapter the operator lists; empty = the reference runner
-    model: qwen3.8-27b
+    model: qwen4-35b-a3b-pool
     modelEndpoint: 192.168.1.20:8000
     endpointSecretRef: aw-model
   verify:

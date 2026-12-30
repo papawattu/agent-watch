@@ -376,7 +376,7 @@ A persona can list harnesses in order of preference, and the MCP servers and too
 ```yaml
 harnesses:                 # the first whose program is on PATH starts; a fallback mails you
   - runtime: pi            # claude-code | pi | shell
-    model: vllm/qwen3.8-27b
+    model: vllm/qwen4-35b-a3b-pool
   - runtime: claude-code
     model: claude-sonnet-5-5
 mcp: [honcho]              # names from .aw/mcp.json {"mcpServers": {...}}; [] = none; absent = harness default

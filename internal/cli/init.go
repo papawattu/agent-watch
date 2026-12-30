@@ -66,7 +66,7 @@ devops        = 1
 # A pool spreads agents over interchangeable models: a persona harness with model "pool:qwen"
 # starts on the member with the fewest agents.
 # [pools]
-# qwen = ["vllm/qwen3.8-27b", "vllm-pi6/qwen3.8-27b"]
+# qwen = ["vllm/qwen4-35b-a3b-pool", "vllm-pi6/qwen4-35b-a3b-pi6"]
 #
 # aw run sends heavy commands (e2e suites, load tests, browser tests) to a Job on the cluster's
 # sandbox nodes instead of this machine: aw run -- make test-e2e. Context, namespace, repo,
