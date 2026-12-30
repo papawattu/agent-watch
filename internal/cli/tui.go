@@ -781,7 +781,7 @@ func tuiCmd(d Deps) *cobra.Command {
 }
 
 func (b *tuiBackend) PlanTask(name, id string) error {
-	_, err := planTask(b.p, mail.Human, name, id)
+	_, _, err := planTask(b.p, mail.Human, name, id)
 	return err
 }
 

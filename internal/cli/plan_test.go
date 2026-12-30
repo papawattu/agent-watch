@@ -114,3 +114,99 @@ func TestPlanTask(t *testing.T) {
 		t.Fatalf("progress:\n%s", out)
 	}
 }
+
+// A new plan is listed with slices that become tasks, and an existing file is never written over.
+func TestPlanNew(t *testing.T) {
+	t.Parallel()
+	e := initialised(t)
+	if out := e.run("", "plan", "new", "docs/beta"); !strings.Contains(out, "docs/PLAN-BETA.md") {
+		t.Fatalf("plan new: %s", out)
+	}
+	if out := e.run("", "plan", "list"); !strings.Contains(out, "PLAN-BETA") || !strings.Contains(out, "0/2") || strings.Contains(out, "No slices") {
+		t.Fatalf("plan list:\n%s", out)
+	}
+	e.run("orchestrator", "plan", "task", "PLAN-BETA", "A1")
+	f := filepath.Join(e.root, "docs", "PLAN-BETA.md")
+	if err := os.WriteFile(f, []byte("mine"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	e.fails("", "exists", "plan", "new", "docs/beta")
+	if b, _ := os.ReadFile(f); string(b) != "mine" {
+		t.Fatalf("plan new wrote over a plan: %s", b)
+	}
+	e.fails("", "name", "plan", "new", "../beta")
+}
+
+// A plan without a slice aw can read is named, with the layout; a backlog and a plan with slices aren't.
+func TestPlanWithoutSlices(t *testing.T) {
+	t.Parallel()
+	e := planEnv(t)
+	for n, s := range map[string]string{"PLAN-LOOSE.md": "# Loose\n\n## Steps\n1. Do this\n", "BACKLOG.md": "# Later\n"} {
+		if err := os.WriteFile(filepath.Join(e.root, n), []byte(s), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	out := e.run("", "plan", "list")
+	_, note, ok := strings.Cut(out, "No slices found in ")
+	if !ok || !strings.HasPrefix(note, "PLAN-LOOSE.") || !strings.Contains(note, "### A1. Title") {
+		t.Fatalf("plan list:\n%s", out)
+	}
+	if out := e.run("", "plan", "show", "PLAN-LOOSE"); !strings.Contains(out, "### A1. Title") {
+		t.Fatalf("plan show:\n%s", out)
+	}
+	if out := e.run("", "plan", "show", "PLAN-BETA"); strings.Contains(out, "### A1. Title") {
+		t.Fatalf("plan show:\n%s", out)
+	}
+	var rows []map[string]any
+	if err := json.Unmarshal([]byte(e.run("", "plan", "list", "--json")), &rows); err != nil {
+		t.Fatalf("the note is in the JSON: %v", err)
+	}
+}
+
+// The plan names the task made from its slice, and is committed alone, so that aw merge still runs.
+func TestPlanNamesItsTask(t *testing.T) {
+	t.Parallel()
+	e := gitProject(t)
+	e.commit(e.root, "docs/PLAN-BETA.md", betaPlan, "plan")
+	file := filepath.Join(e.root, "docs", "PLAN-BETA.md")
+	read := func() string { b, _ := os.ReadFile(file); return string(b) }
+	os.WriteFile(filepath.Join(e.root, "other.txt"), []byte("x"), 0o644)
+	e.git(e.root, "add", "other.txt")
+
+	e.run("orchestrator", "plan", "task", "PLAN-BETA", "B1")
+	if !strings.Contains(read(), "**Task:** T-1\n") {
+		t.Fatalf("the plan doesn't name the task:\n%s", read())
+	}
+	if got := e.git(e.root, "show", "--format=%s", "--name-only", "HEAD"); got != "PLAN-BETA B1 is T-1\n\ndocs/PLAN-BETA.md" {
+		t.Fatalf("committed: %s", got)
+	}
+	if got := e.git(e.root, "status", "--porcelain", "--untracked-files=no"); got != "A  other.txt" {
+		t.Fatalf("status: %s", got)
+	}
+
+	// Someone's own edits are never committed for them.
+	os.WriteFile(file, []byte(read()+"\nmy edit\n"), 0o644)
+	head := e.git(e.root, "rev-parse", "HEAD")
+	out := e.run("orchestrator", "plan", "task", "PLAN-BETA", "B2")
+	if !strings.Contains(out, "commit") || !strings.Contains(read(), "**Task:** T-2") || !strings.Contains(read(), "my edit") {
+		t.Fatalf("%s\n%s", out, read())
+	}
+	if e.git(e.root, "rev-parse", "HEAD") != head {
+		t.Fatal("aw committed someone's edits")
+	}
+}
+
+// When git won't commit, the plan is put back and the task is still made.
+func TestPlanPutBackWhenNotCommitted(t *testing.T) {
+	t.Parallel()
+	e := gitProject(t)
+	e.commit(e.root, "PLAN-BETA.md", betaPlan, "plan")
+	os.WriteFile(filepath.Join(e.root, ".git", "index.lock"), nil, 0o644)
+	out := e.run("orchestrator", "plan", "task", "PLAN-BETA", "B1")
+	if b, _ := os.ReadFile(filepath.Join(e.root, "PLAN-BETA.md")); string(b) != betaPlan {
+		t.Fatalf("not put back:\n%s", b)
+	}
+	if !strings.Contains(out, "created T-1") || !strings.Contains(out, "doesn't name") {
+		t.Fatalf("plan task: %s", out)
+	}
+}
