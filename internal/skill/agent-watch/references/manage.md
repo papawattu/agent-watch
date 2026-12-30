@@ -14,7 +14,22 @@ Change a task with `aw task amend`, not by mail. The description is what its bui
 ## Working from the plan
 - `aw plan list`: the project's plans (PLAN*.md and the like), their status, and slices done out of the total.
 - `aw plan show PLAN-BETA`: a plan's slices, with the task linked to each.
-- `aw plan task PLAN-BETA B1`: make the task for a slice. Its title, text and link (`--spec docs/PLAN-BETA.md#b1`) come from the plan, so progress shows up in the plan. Assign it as usual.
+- `aw plan task PLAN-BETA B1`: make the task for a slice. Its title, text and link (`--spec docs/PLAN-BETA.md#b1`) come from the plan. aw writes `**Task:** T-n` under the slice's heading, or `(T-n)` in its table row, and commits the plan. Assign the task as usual.
+- `aw plan new beta`: start a plan. It writes `PLAN-BETA.md` with example slices to replace.
+- aw only finds slices written like this. A numbered list of steps isn't found, and `aw plan list` says so:
+
+```markdown
+**Status:** draft
+
+## Slices
+
+### A1. First slice
+What to do, and numbered acceptance criteria.
+
+### A2. Second slice. Needs **A1**
+```
+
+  `## Phase 1: Title` counts as progress too, but `aw plan task` can't make a task from a phase.
 - `aw backlog [--kind decision]`: deferred work, open owner decisions, risks and known limitations across every plan.
 
 ## Watching the team
