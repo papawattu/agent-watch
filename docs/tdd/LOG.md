@@ -4753,3 +4753,11 @@ The gap: when a remote task's Loop fails, D118 blocks the task. When the human u
 - **Why.** On moneymanager, T-1 approved and not merged yet left its builder free, so D235's mail asked the human to assign the 11 tasks held behind it.
 - **D266.** With `assign = "rules"` a free builder is news only once no task moves. The slot count isn't raised meanwhile, so the mail still comes then.
 - **Tests:** TestFreeWhileAwAssigns.
+
+## Cycle 169: conflicts that a Loop can resolve (D267)
+
+- **Why.** On moneymanager, T-6 was approved twice and conflicted with main both times. It had been handed out while T-3 was approved and not merged. Told to merge main, its Loop started from its old branch and could only add commits to it, so it conflicted again, and would have until max_rounds.
+- **D267.** See docs/specs/auto-loops.md, A2a and A5. aw makes the merge commit with `git merge-tree` (git 2.38), without a worktree.
+- **The mail** that the Loops can't be counted waits until it has lasted 10 minutes: a loaded machine sent it five times in an hour.
+- **Limits.** A task whose merge the rules refuse holds its builder until a person merges it. Of a file changed on one side and deleted on the other, git leaves one version and no marker.
+- **Tests:** TestRoundAfterConflict (remote), TestRoomAndOrder (assign), TestClusterMailWaits (watch).

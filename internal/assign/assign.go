@@ -27,10 +27,11 @@ type Row struct {
 }
 
 // underWay reports whether a task takes up its owner's room. One in review does, as it may come back.
-// A blocked one doesn't: it can wait for days, and what depends on it is held anyway.
+// So does an approved one until it is merged (D267): the next task would start without its work, and
+// conflict with it. A blocked one doesn't: it can wait for days, and what depends on it is held anyway.
 func underWay(t *task.Task) bool {
 	switch t.State {
-	case task.Assigned, task.InProgress, task.InReview, task.ChangesRequested, task.QAFailed:
+	case task.Assigned, task.InProgress, task.InReview, task.ChangesRequested, task.Approved, task.QAFailed:
 		return true
 	}
 	return false

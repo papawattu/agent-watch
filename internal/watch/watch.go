@@ -398,6 +398,8 @@ type state struct {
 	Approvals map[string]approval `json:"approvals,omitempty"`
 	LoopsDown string              `json:"loops_down,omitempty"`
 	LoopsAt   time.Time           `json:"loops_at,omitempty"`
+	// ClusterSince is since when every project's Loops can't be counted (D267).
+	ClusterSince time.Time `json:"cluster_since,omitzero"`
 	// Dispatch problems already mailed, "T-n: message" (D111).
 	RemoteProblems []string `json:"remote_problems,omitempty"`
 	// RemoteWaiting is each task waiting for a cluster slot, and why, as last reported (D159).
@@ -2392,7 +2394,15 @@ func (w *Watcher) remote(st *state, ls []coxswain.Loop, r *Report) error {
 	st.RemoteWaiting = rr.Waiting
 	r.NotDispatched = problems
 	var now []string
+	if _, ok := problems["cluster"]; !ok {
+		st.ClusterSince = time.Time{}
+	} else if st.ClusterSince.IsZero() {
+		st.ClusterSince = w.Now()
+	}
 	for _, id := range slices.Sorted(maps.Keys(problems)) {
+		if id == "cluster" && w.Now().Sub(st.ClusterSince) < clusterQuiet {
+			continue // D267: a busy machine misses an answer now and then
+		}
 		key := id + ": " + problems[id]
 		now = append(now, key)
 		if slices.Contains(st.RemoteProblems, key) {
@@ -2429,6 +2439,9 @@ func (w *Watcher) remote(st *state, ls []coxswain.Loop, r *Report) error {
 	st.RemoteProblems = now
 	return nil
 }
+
+// clusterQuiet is how long the Loops can go uncounted before the human hears of it.
+const clusterQuiet = 10 * time.Minute
 
 // taskRef is id if it names a task (problems may be about something else, such as "tasks").
 func taskRef(id string) string {

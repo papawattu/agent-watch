@@ -109,7 +109,7 @@ func TestRoomAndOrder(t *testing.T) {
 		t.Fatalf("%v, want %s", got, want)
 	}
 	for state, busy := range map[string]bool{task.Assigned: true, task.InProgress: true, task.InReview: true, task.ChangesRequested: true,
-		task.QAFailed: true, task.Blocked: false, task.Approved: false, task.InQA: false, task.Accepted: false} {
+		task.QAFailed: true, task.Blocked: false, task.Approved: true, task.InQA: false, task.Accepted: false} {
 		m := next([]*task.Task{mk("T-1", state, "a", ""), mk("T-2", task.New, "", "")}, Builder{"a", 1})
 		if (m["T-2"] == "|every builder is busy") != busy {
 			t.Errorf("owner's task %s: %q", state, m["T-2"])

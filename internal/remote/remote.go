@@ -531,7 +531,7 @@ func (d *Dispatcher) Pass(loops []coxswain.Loop) Result {
 			default:
 				continue // the re-run delivery hasn't finished
 			}
-		case t.State == task.ChangesRequested && prevDone && n-1 >= x.MaxRounds:
+		case t.State == task.ChangesRequested && prevDone && n-1 >= x.MaxRounds+conflictRounds(t, x.MaxRounds):
 			kind, err = "blocked", d.block(*a, t, fmt.Sprintf("changes requested after %d review round(s); max_rounds is %d, so a person should look at it", n-1, x.MaxRounds))
 		case (t.State == task.InProgress || t.State == task.ChangesRequested) && !has && n == 0 && t.Branch != "" && active[a.Name] < x.MaxLoops:
 			// D137: a task carried over from a local harness. Its first Loop starts from the
@@ -1196,6 +1196,19 @@ func (d *Dispatcher) dispatchSteps(a config.Agent, t *task.Task, name string, ca
 			goal = strings.TrimSpace(goal) + "\n\nReview feedback to address:\n\n" + fb
 		}
 	}
+	var conflicts []string
+	if !carry && t.State == task.ChangesRequested && base != "" {
+		ref, files, err := d.withMain(a, t)
+		if err != nil {
+			return err
+		}
+		if len(files) > 0 {
+			base, conflicts = ref, files
+			goal = strings.TrimSpace(goal) + fmt.Sprintf("\n\n%s has moved on and conflicts with this task's work. The branch you start from has it merged in already, "+
+				"so don't merge or rebase: git's conflict markers are in the files below. Resolve every one so that both sides' work is kept, "+
+				"look at the rest of those files, and leave no marker. Then see to the feedback above.\n  %s", integ, strings.Join(files, "\n  "))
+		}
+	}
 	fresh := carry || t.State != task.ChangesRequested || base == "" // D156: built from the integration branch
 	var folded []string
 	if d.FoldMail {
@@ -1231,6 +1244,9 @@ func (d *Dispatcher) dispatchSteps(a config.Agent, t *task.Task, name string, ca
 		if len(checks) > 0 {
 			set(m, checks, "spec", "verify", "acceptanceChecks")
 		}
+		if len(conflicts) > 0 {
+			set(m, append(acceptanceChecks(m), noMarkers(conflicts)), "spec", "verify", "acceptanceChecks")
+		}
 		if steps > 0 {
 			set(m, steps, "spec", "loop", "maxSteps")
 		}
@@ -1253,6 +1269,82 @@ func (d *Dispatcher) dispatchSteps(a config.Agent, t *task.Task, name string, ca
 		}
 	}
 	return nil
+}
+
+// withMain is the base for t's next round when its branch conflicts with the integration branch (D267),
+// with the files that do; none when it doesn't. A Loop delivers plain commits on its base, so it can't
+// merge: aw makes the merge commit, with the conflict markers in it, for the Loop to resolve on top.
+func (d *Dispatcher) withMain(a config.Agent, t *task.Task) (ref string, files []string, err error) {
+	integ := d.Config.Settings.IntegrationBranch
+	head, err := runGit(d.Root, "rev-parse", "--verify", "refs/heads/"+integ+"^{commit}")
+	if err != nil {
+		return "", nil, err
+	}
+	tip, err := runGit(d.Root, "rev-parse", "--verify", "refs/heads/"+t.Branch+"^{commit}")
+	if err != nil {
+		return "", nil, nil // not here: aw merge says so
+	}
+	var stderr strings.Builder
+	cmd := exec.Command("git", "-C", d.Root, "merge-tree", "--write-tree", "--name-only", "--no-messages", tip, head)
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err == nil {
+		return "", nil, nil
+	}
+	if e := (*exec.ExitError)(nil); !errors.As(err, &e) || e.ExitCode() != 1 { // 1: conflicts
+		return "", nil, fmt.Errorf("trying %s with %s: %w: %s", t.Branch, integ, err, strings.TrimSpace(stderr.String()))
+	}
+	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
+	if files = lines[1:]; len(files) == 0 {
+		return "", nil, fmt.Errorf("trying %s with %s: git names no file", t.Branch, integ)
+	}
+	commit, err := runGit(d.Root, "commit-tree", lines[0], "-p", tip, "-p", head, "-m",
+		fmt.Sprintf("Merge %s into %s, conflicts to resolve", integ, t.ID))
+	if err != nil {
+		return "", nil, err
+	}
+	ref = "aw/" + a.Name + "/" + t.ID + "-base"
+	if _, err := runGit(d.Root, "push", "-q", "--force", d.Config.Coxswain.GitRemote, commit+":refs/heads/"+ref); err != nil {
+		return "", nil, err
+	}
+	return ref, files, nil
+}
+
+// noMarkers is a check that fails while a file has a conflict marker.
+func noMarkers(files []string) string {
+	q := make([]string, len(files))
+	for i, f := range files {
+		q[i] = "'" + strings.ReplaceAll(f, "'", `'\''`) + "'"
+	}
+	return "! grep -nE '^(<<<<<<<|>>>>>>>) ' -- " + strings.Join(q, " ")
+}
+
+// acceptanceChecks are the checks in a Loop's manifest.
+func acceptanceChecks(m map[string]any) []string {
+	spec, _ := m["spec"].(map[string]any)
+	verify, _ := spec["verify"].(map[string]any)
+	switch cs := verify["acceptanceChecks"].(type) {
+	case []string:
+		return slices.Clone(cs)
+	case []any:
+		var out []string
+		for _, c := range cs {
+			out = append(out, fmt.Sprint(c))
+		}
+		return out
+	}
+	return nil
+}
+
+// conflictRounds is how many rounds t needed because the integration branch had moved on, which says
+// nothing about the work: they come on top of max_rounds, at most as many again (D267).
+func conflictRounds(t *task.Task, limit int) (n int) {
+	for _, e := range t.History {
+		if e.From == task.Approved && e.To == task.ChangesRequested && strings.Contains(e.Note, "merge conflict with") {
+			n++
+		}
+	}
+	return min(n, limit)
 }
 
 // template reads the agent's Loop template, .aw/loops/<template>.yaml.
