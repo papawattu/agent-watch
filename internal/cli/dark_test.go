@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -173,7 +174,10 @@ func TestDarkFactory(t *testing.T) {
 	type obj = map[string]any
 	var loops []obj
 	var approved []string
-	e.respond = func(argv []string) ([]byte, error) {
+	var mu sync.Mutex // the health job lists the Loops beside the watcher's pass
+	cluster := func(argv []string) ([]byte, error) {
+		mu.Lock()
+		defer mu.Unlock()
 		line := strings.Join(argv, " ")
 		find := func(name string) obj {
 			for _, l := range loops {
@@ -232,6 +236,7 @@ func TestDarkFactory(t *testing.T) {
 
 	var out bytes.Buffer
 	d := e.deps("", &out, &out, "")
+	d.Run = cluster
 	p, err := d.load()
 	if err != nil {
 		t.Fatal(err)
@@ -241,6 +246,7 @@ func TestDarkFactory(t *testing.T) {
 	}
 	p.checkGrace = time.Minute
 	w := p.watcher(d)
+	defer w.Schedule.Wait() // its jobs write in the project
 	for range 40 {
 		r, err := w.Tick()
 		printReport(&out, r)

@@ -67,40 +67,52 @@ func (p *project) cleaner(d Deps) *cleanup.Cleaner {
 }
 
 // jobs is the scheduler with the built-in jobs that run in it: cleanup and health, when they're on.
+//
+// Each runs beside the watcher's pass, which changes the agents' runtimes in p.Config (D137), so it
+// loads a project of its own (D263).
 func (p *project) jobs(d Deps) *schedule.Runner {
+	own := func(run func(*project, io.Writer) error) func(io.Writer) error {
+		return func(w io.Writer) error {
+			p, err := d.load()
+			if err != nil {
+				return err
+			}
+			return run(p, w)
+		}
+	}
 	r := p.scheduler(d.Now)
 	r.Jobs, r.Builtins = slices.Clone(r.Jobs), map[string]func(io.Writer) error{}
 	if p.healthOn() { // D201: its own mail is the alert, so a failed run is only recorded
 		r.Jobs = append(r.Jobs, config.ScheduleJob{Name: "health", Every: config.Duration{D: p.Config.Schedule.HealthEvery()},
 			Timeout: config.Duration{D: 10 * time.Minute}, OnFail: "summary"})
-		r.Builtins["health"] = func(w io.Writer) error { return p.healthJob(d, w) }
+		r.Builtins["health"] = own(func(p *project, w io.Writer) error { return p.healthJob(d, w) })
 	}
 	if p.groomOn() { // D202: its findings and its mail are the run's output
 		r.Jobs = append(r.Jobs, config.ScheduleJob{Name: "groom", Every: config.Duration{D: p.Config.Schedule.GroomEvery()},
 			Timeout: config.Duration{D: 10 * time.Minute}, OnFail: "summary"})
-		r.Builtins["groom"] = func(w io.Writer) error { return p.groomJob(d, w) }
+		r.Builtins["groom"] = own(func(p *project, w io.Writer) error { return p.groomJob(d, w) })
 	}
 	if p.lessonsOn() { // D203: looks hourly; mails a digest once a period, outside quiet hours
 		r.Jobs = append(r.Jobs, config.ScheduleJob{Name: "lessons", Every: config.Duration{D: p.lessonsCheck()},
 			Timeout: config.Duration{D: 10 * time.Minute}, OnFail: "summary"})
-		r.Builtins["lessons"] = func(w io.Writer) error { return p.lessonsJob(d, w, false) }
+		r.Builtins["lessons"] = own(func(p *project, w io.Writer) error { return p.lessonsJob(d, w, false) })
 	}
 	if p.reviewOn() { // D219: looks hourly; asks once a week, outside quiet hours
 		r.Jobs = append(r.Jobs, config.ScheduleJob{Name: "review", Every: config.Duration{D: time.Hour},
 			Timeout: config.Duration{D: 10 * time.Minute}, OnFail: "summary"})
-		r.Builtins["review"] = func(w io.Writer) error { return p.reviewJob(d, w, false) }
+		r.Builtins["review"] = own(func(p *project, w io.Writer) error { return p.reviewJob(d, w, false) })
 	}
 	if p.cleanupOn() {
 		r.Jobs = append(r.Jobs, config.ScheduleJob{Name: "cleanup", At: p.Config.Schedule.CleanupTime(),
 			Timeout: config.Duration{D: 30 * time.Minute}, OnFail: "mail"})
-		r.Builtins["cleanup"] = func(w io.Writer) error {
+		r.Builtins["cleanup"] = own(func(p *project, w io.Writer) error {
 			rep, err := p.cleaner(d).Run(filepath.Join(p.Home, "state"), false)
 			if err != nil {
 				return err
 			}
 			fmt.Fprint(w, cleanup.Format(rep))
 			return nil
-		}
+		})
 	}
 	return r
 }

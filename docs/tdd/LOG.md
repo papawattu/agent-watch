@@ -4726,3 +4726,9 @@ The gap: when a remote task's Loop fails, D118 blocks the task. When the human u
 - **Approving** is also done on the watcher's first look and without `approval` among the alerts; a plan that waited while the watcher was down would otherwise wait for ever.
 - **Limits.** The rules read a plan's words, not its sense: the reviewer and the merge check judge the work. The push takes along whatever commits a person left on the integration branch. The reviewer and the builder can be the same model.
 - **Tests:** TestDarkFactory (three tasks through a fake coxswain, one sent back once, one stopped), TestWatcherApprovesByRules, TestRulesWaitForBudget, TestPushByRules (cli); TestApproveByRules, TestPushFailureMail (watch); TestDark (config); TestMaxBlocked (assign).
+
+## Cycle 165: background jobs load their own project (D263)
+
+- **Why.** `make test` before v0.3.0 found a data race: the watcher's pass writes each agent's runtime into the config (`ApplyOverrides`, D137) while a built-in job (health, groom, lessons, review, cleanup) reads it. It is older than dark mode; TestDarkFactory is the first test to run both at once.
+- **D263.** Each run of a built-in job loads the project afresh, so it shares no memory with the pass. It sees aw.toml as it is then, not as it was when the watcher started.
+- **Red:** TestDarkFactory with `-race`. The runs before the merge were without it.
