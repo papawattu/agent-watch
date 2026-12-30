@@ -330,8 +330,19 @@ func (c *Config) AutoOn() bool {
 // (such as agent-watch's) doesn't count until review Loops exist.
 func (c *Config) AutoProblem() string {
 	if c.Auto.Dark { // D262: nobody looks, so something must
-		if !slices.ContainsFunc(c.Agents, func(a Agent) bool { return a.Remote() && a.Persona != nil && a.Persona.Name == "builder" }) {
-			return "[auto] dark = true runs coxswain Loops, and there is no remote builder: add an [[agent]] with persona = \"builder\" and runtime = \"coxswain\""
+		builder := func(remote bool) bool {
+			return slices.ContainsFunc(c.Agents, func(a Agent) bool { return a.Remote() == remote && a.Persona != nil && a.Persona.Name == "builder" })
+		}
+		if !builder(true) && !builder(false) {
+			return "[auto] dark = true needs a builder: add builder = 1 to [team], or an [[agent]] with persona = \"builder\" and runtime = \"coxswain\""
+		}
+		if builder(false) { // D264: an agent merges a local builder's work, with aw merge
+			if !slices.ContainsFunc(c.Agents, func(a Agent) bool { return !a.Remote() && a.Persona.Has("merge") }) {
+				return "[auto] dark = true has a local builder, and nobody to merge its work: add devops = 1 to [team]"
+			}
+			if c.Auto.BeforeMergeCheck == "" {
+				return "[auto] dark = true has a local builder, and nothing checks a merge of its work: set before_merge_check, e.g. \"go test ./...\""
+			}
 		}
 		if c.Auto.Merge == "rules" && c.Auto.BeforeMergeCheck == "" && c.Auto.AfterMergeCheck == "" {
 			return "[auto] dark = true merges with nobody watching, and nothing checks a merge: set before_merge_check, e.g. \"go test ./...\", or merge = \"human\""

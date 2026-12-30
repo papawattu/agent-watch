@@ -88,11 +88,17 @@ func (a *App) nextMove(t *task.Task) string {
 	case task.InReview:
 		return cmp.Or(t.Reviewer, task.Human)
 	case task.Approved:
-		return a.holders("merge")
+		if who := a.holders("merge"); who != task.Human || !a.snap.AwMerges {
+			return who
+		}
+		return "aw" // D265
 	case task.InQA:
 		return a.holders("qa")
 	case task.QAPassed:
 		return a.holders("accept")
+	}
+	if t.State == task.New && a.snap.AwAssigns { // D265: the watcher gives it to a builder
+		return "aw"
 	}
 	return a.holders("task.manage")
 }
@@ -144,15 +150,12 @@ type listed struct {
 	since                time.Time
 }
 
-// rank puts what is stuck or the human's to move first, then what is active, then what waits.
+// rank puts what is stuck or the human's to move first. The rest keeps the tasks' order (D265).
 func (l listed) rank() int {
-	switch {
-	case l.group == groupStuck || l.who == task.Human:
+	if l.group == groupStuck || l.who == task.Human {
 		return 0
-	case l.group == groupActive:
-		return 1
 	}
-	return 2
+	return 1
 }
 
 // openTasks are the open tasks in the list's order, without those in QA, and how many each group has.
@@ -168,7 +171,7 @@ func (a *App) openTasks() (ls []listed, counts [numGroups]int) {
 		}
 	}
 	slices.SortStableFunc(ls, func(x, y listed) int {
-		return cmp.Or(cmp.Compare(x.rank(), y.rank()), x.since.Compare(y.since))
+		return cmp.Compare(x.rank(), y.rank()) // stable: the board lists the tasks by number
 	})
 	return ls, counts
 }

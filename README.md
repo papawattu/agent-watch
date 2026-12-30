@@ -7,6 +7,8 @@ make build            # bin/aw (needs Go 1.24+; the Makefile uses /usr/local/go/
 make install          # build and put aw in ~/.local/bin (BINDIR=... to change)
 cd your-project
 aw init               # .aw/aw.toml + .aw/personas/*.md
+                      #   --dark: a team that runs with nobody watching, every agent a coxswain Loop;
+                      #   --dark --local: the same with agents on this machine
 aw up                 # start the team + watcher (builder/reviewer/qa need a git repo with a commit)
 aw tui                # k9s-style UI: :agents :tasks :mail :inbox :threads :log (tab completes), / filter, enter pane (a remote agent's: its Loop),
                       #   ! (or :terminal, :sh) your shell in the project's root, in place of the TUI: ctrl-q comes back and

@@ -128,12 +128,12 @@ func TestTaskStates(t *testing.T) {
 	}
 }
 
-// K2: stuck and the human's first, then active, then waiting, the longest in its state first; what is
+// K2, D265: stuck and the human's first, then the rest, each by number; what is
 // in QA is counted, what is finished isn't there.
 func TestTaskListOrder(t *testing.T) {
 	h := newWith(t, listTeam(), 120, 40)
 	got := listLines(t, h)
-	if ids := listedIDs(got); ids != "T-8 T-5 T-9 T-4 T-3 T-7 T-6" {
+	if ids := listedIDs(got); ids != "T-5 T-8 T-9 T-3 T-4 T-6 T-7" {
 		t.Errorf("order: %s", ids)
 	}
 	if got[0] != " Tasks" || got[len(got)-2] != "" || got[len(got)-1] != " ● 3 active   ✗ 1 stuck   ○ 3 waiting   ◆ 2 in QA" {
@@ -244,7 +244,7 @@ func TestTaskListOneLine(t *testing.T) {
 	f.snap.Tasks[1].Title = bad
 	h := newWith(t, f, 160, 24)
 	got := listLines(t, h) // fails when the frame is higher than the terminal
-	if len(got) != 5 || !strings.Contains(got[1], " T-9 merged and checked ") || !strings.Contains(got[2], " after T-9 merged and checked ") {
+	if len(got) != 5 || !strings.Contains(got[1], " after T-9 merged and checked ") || !strings.Contains(got[2], " T-9 merged and checked  building") {
 		t.Errorf("the list:\n%q", got)
 	}
 	if s := strings.Join(h.a.taskList(), ""); strings.ContainsAny(s, "\n\r\t\v\x07\x1b") {
@@ -339,4 +339,30 @@ func TestTaskListColours(t *testing.T) {
 // K8: the list as it looks, without colours.
 func TestTaskListGolden(t *testing.T) {
 	golden(t, "agents-tasks", newWith(t, listTeam(), 100, 26).view())
+}
+
+// D265, issue 32: with aw assigning, new tasks aren't the human's, and tasks are listed by number
+// whatever their state and however long they have been in it.
+func TestTaskListInOrder(t *testing.T) {
+	ids := func(s Snapshot) string {
+		a := &App{snap: s}
+		ls, _ := a.openTasks()
+		var out []string
+		for _, l := range ls {
+			out = append(out, l.id+":"+l.who)
+		}
+		return strings.Join(out, " ")
+	}
+	tasks := []*task.Task{inState("T-1", task.InProgress, time.Minute, ""), inState("T-2", task.New, time.Hour, ""), inState("T-3", task.Approved, 2*time.Hour, ""),
+		inState("T-9", task.InReview, time.Second, ""), inState("T-10", task.New, 3*time.Hour, "")}
+	if got, want := ids(Snapshot{Tasks: tasks, AwAssigns: true, AwMerges: true}), "T-1:cox-builder-1 T-2:aw T-3:aw T-9:reviewer T-10:aw"; got != want {
+		t.Errorf("got  %s\nwant %s", got, want)
+	}
+	if got, want := ids(Snapshot{Tasks: tasks}), "T-2:human T-3:human T-10:human T-1:cox-builder-1 T-9:reviewer"; got != want {
+		t.Errorf("without the rules\ngot  %s\nwant %s", got, want)
+	}
+	tasks[3].State = task.Blocked
+	if got := ids(Snapshot{Tasks: tasks, AwAssigns: true, AwMerges: true}); !strings.HasPrefix(got, "T-9:") {
+		t.Errorf("a stuck task isn't first: %s", got)
+	}
 }

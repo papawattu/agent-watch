@@ -96,10 +96,15 @@ watcher.sock
 var optionalPersonas = map[string]bool{"coach.md": true}
 
 func initCmd(d Deps) *cobra.Command {
-	return &cobra.Command{
+	var dark darkInit
+	c := &cobra.Command{
 		Use:   "init",
 		Short: "Create .aw/ with a default team and editable persona files",
-		Args:  cobra.NoArgs,
+		Long: "Creates .aw/ with a team of local agents and editable persona files.\n\n" +
+			"--dark sets up a team that runs with nobody watching: aw assigns ready tasks, approves plans that pass its\n" +
+			"rules, merges after a check, and pushes the integration branch. Every agent is a coxswain Loop on the\n" +
+			"cluster of the current kubectl context; with --local they are agents on this machine instead.",
+		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			cwd, err := d.Getwd()
 			if err != nil {
@@ -109,9 +114,21 @@ func initCmd(d Deps) *cobra.Command {
 			if _, err := os.Stat(filepath.Join(home, configFile)); err == nil {
 				return fmt.Errorf("already initialised: %s exists", filepath.Join(home, configFile))
 			}
+			conf, next := fmt.Sprintf(defaultConfig, filepath.Base(cwd)), ""
+			loops := map[string]string{}
+			if dark.on {
+				if conf, loops, next, err = d.darkConfig(cwd, dark); err != nil {
+					return fmt.Errorf("aw init --dark: %w", err)
+				}
+			} else if dark.check != "" || dark.secret != "" {
+				return fmt.Errorf("--check and --git-secret are for --dark")
+			}
 			files := map[string][]byte{
-				configFile:   []byte(fmt.Sprintf(defaultConfig, filepath.Base(cwd))),
+				configFile:   []byte(conf),
 				".gitignore": []byte(homeGitignore),
+			}
+			for n, y := range loops {
+				files[filepath.Join("loops", n+".yaml")] = []byte(y)
 			}
 			builtins := persona.BuiltinFiles()
 			names, err := fs.Glob(builtins, "*.md")
@@ -136,7 +153,13 @@ func initCmd(d Deps) *cobra.Command {
 			d.remember(home) // D134
 			fmt.Fprintf(cmd.OutOrStdout(), "initialised %s\n  edit %s to change the team, personas/*.md to change roles\n  then: aw up\n",
 				home, filepath.Join(homeDir, configFile))
+			fmt.Fprint(cmd.OutOrStdout(), next)
 			return nil
 		},
 	}
+	c.Flags().BoolVar(&dark.on, "dark", false, "run with nobody watching, every agent a coxswain Loop")
+	c.Flags().BoolVar(&dark.local, "local", false, "agents on this machine (the default without --dark)")
+	c.Flags().StringVar(&dark.check, "check", "", "with --dark: the command each merge must pass (default: by the project's files)")
+	c.Flags().StringVar(&dark.secret, "git-secret", "", "with --dark: the cluster's secret with the repo's git token (default git-cred-<project>)")
+	return c
 }

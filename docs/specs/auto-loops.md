@@ -85,7 +85,9 @@ With `rules`, each pass of the watcher gives ready tasks to builders with room, 
 
 `[auto] dark = true` runs a project's Loops from a new task to a pushed merge without a person or an orchestrator. It sets `assign`, `approve`, `merge` and `push` to `rules`; one that is set in aw.toml keeps its value.
 
-- **It needs** a remote builder, a reviewer (a remote one with `review_loops`), and `before_merge_check` or `after_merge_check`. `aw up` and `aw doctor` refuse it otherwise.
+- **`aw init --dark`** (D264) sets a project up for it: every agent a coxswain Loop, with the Loop templates. With `--local` the agents run on this machine. `--check` is the command each merge must pass, `--git-secret` the cluster's secret for the repo. The model, its endpoint and the namespace are this cluster's: edit them for another.
+- **It needs** a builder, a reviewer (a remote one with `review_loops`), and `before_merge_check` or `after_merge_check`. `aw up` and `aw doctor` refuse it otherwise.
+- **With local builders** (D264) somebody with `merge` merges (devops), and `before_merge_check` is required: an agent's `aw merge` runs it on a trial merge first, and a failure sends the task back. `protect` isn't enforced for their work; `after_merge_check` isn't run.
 - **`approve = "rules"`:** the watcher approves each plan that passes A3's rules. It does so only for a Loop with this project's label, whose task is in progress and belongs to the Loop's agent. A stopped plan waits for the human, who is mailed once. With today's budget spent, a plan waits for the next day. A failed read or approval is tried again.
 - **`push = "rules"`:** the watcher pushes the integration branch when its remote lacks its commits, whoever made them. It never forces, and waits while a check after a merge may still revert it. When a push fails, the human is mailed once and aw tries again every 10 minutes.
 - **`max_blocked`** (3): with this many tasks blocked, `assign` hands out no more. Work under way goes on.

@@ -3,6 +3,7 @@ package cli
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -116,6 +117,19 @@ func mergeCmd(d Deps) *cobra.Command {
 			if m := t.NotPushed(); m != nil { // D233
 				fmt.Fprintf(cmd.OutOrStdout(), "%s is already merged into %s (%.10s), %s\n", t.ID, integ, m.Head, p.pushHint())
 				return nil
+			}
+			if p.Config.Auto.Dark && me != mail.Human { // D264: nobody watches, so aw checks, not only the agent
+				p.checkGrace = p.checkTimeout + time.Minute // wait for it here
+				if res, _, busy := p.beforeMerge(t); busy {
+					switch {
+					case res.Err != nil:
+						return res.Err
+					case res.Checked != "":
+						return fmt.Errorf("not merged: %s. Sent back to its owner as changes-requested", res.Checked)
+					}
+					return fmt.Errorf("not merged: %s", res.Wait)
+				}
+				p.dropPre(t.ID)
 			}
 			head, told, notes, err := mergeTask(p, me, t, nil)
 			if err != nil {
