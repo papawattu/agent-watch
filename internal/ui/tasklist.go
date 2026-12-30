@@ -10,6 +10,7 @@ import (
 
 	"github.com/charmbracelet/x/ansi"
 
+	"agent-watch/internal/progress"
 	"agent-watch/internal/task"
 )
 
@@ -148,6 +149,7 @@ type listed struct {
 	group                taskGroup
 	id, title, word, who string
 	since                time.Time
+	detail               string // the round and the calls of a Loop's task, where there is room (D268)
 }
 
 // rank puts what is stuck or the human's to move first. The rest keeps the tasks' order (D265).
@@ -167,7 +169,13 @@ func (a *App) openTasks() (ls []listed, counts [numGroups]int) {
 		g, word := groupOf(t)
 		counts[g]++
 		if g != groupQA {
-			ls = append(ls, listed{group: g, id: t.ID, title: oneLine(t.Title), word: word, who: oneLine(a.nextMove(t)), since: inStateSince(t)})
+			l := listed{group: g, id: t.ID, title: oneLine(t.Title), word: word, who: oneLine(a.nextMove(t)), since: inStateSince(t)}
+			if g == groupActive && a.snap.LoopsErr == "" { // D268; an old list of Loops would show an old stage
+				if p, ok := progress.Of(t, a.snap.Loops, a.snap.Project); ok {
+					l.word, l.detail = p.Short(), p.Detail()
+				}
+			}
+			ls = append(ls, l)
 		}
 	}
 	slices.SortStableFunc(ls, func(x, y listed) int {
@@ -190,7 +198,12 @@ func (a *App) taskList() []string {
 	if n < 0 || (n == 0 && counts[groupQA] == 0) || (n == 0 && len(ls) > 0) {
 		return nil
 	}
-	out := append([]string{" " + titleStyle.Render("Tasks")}, a.taskLines(ls)[:n]...)
+	head := " " + titleStyle.Render("Tasks")
+	if a.snap.Coxswain != "" { // D268
+		merged, total := progress.Count(a.snap.Tasks)
+		head = clip(head+styles[""].Render("  "+progress.Bar(merged, total, 12)), a.w)
+	}
+	out := append([]string{head}, a.taskLines(ls)[:n]...)
 	if n > 0 && room > n+2 {
 		out = append(out, "")
 	}
@@ -204,12 +217,19 @@ func (a *App) taskList() []string {
 	return append(out, clip(" "+strings.Join(totals, "   "), a.w))
 }
 
+// detailWidth is the width from which the list has the round and the calls of a Loop's task.
+const detailWidth = 120
+
 // taskLines draws the tasks in columns. The title gives way first, then the end of the line: who and
 // the age come after the word for the state.
 func (a *App) taskLines(ls []listed) []string {
 	var idW, titleW, wordW, whoW, ageW int
 	ages := make([]string, len(ls))
 	for i, l := range ls {
+		if l.detail != "" && a.w >= detailWidth {
+			ls[i].word += ", " + l.detail
+			l = ls[i]
+		}
 		ages[i] = age(a.now(), l.since)
 		idW, titleW = max(idW, ansi.StringWidth(l.id)), max(titleW, ansi.StringWidth(l.title))
 		wordW, whoW = max(wordW, ansi.StringWidth(l.word)), max(whoW, ansi.StringWidth(l.who))

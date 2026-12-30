@@ -11,6 +11,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	"github.com/muesli/termenv"
 
+	"agent-watch/internal/coxswain"
 	"agent-watch/internal/task"
 )
 
@@ -364,5 +365,33 @@ func TestTaskListInOrder(t *testing.T) {
 	tasks[3].State = task.Blocked
 	if got := ids(Snapshot{Tasks: tasks, AwAssigns: true, AwMerges: true}); !strings.HasPrefix(got, "T-9:") {
 		t.Errorf("a stuck task isn't first: %s", got)
+	}
+}
+
+// D268: a task that a Loop builds has its stage for its word, and the round and calls on a wide screen;
+// the heading has how many tasks are merged. Without an answer from coxswain the stages aren't known.
+func TestTaskListProgress(t *testing.T) {
+	f := listTeam()
+	f.snap.Project, f.snap.Coxswain = "p", "kc"
+	f.snap.Loops = []coxswain.Loop{{Name: "cox-builder-1-t-3-2", Phase: "Implementing", Requests: 38, Created: ago(time.Minute),
+		Labels: map[string]string{coxswain.AgentLabel: "cox-builder-1", coxswain.TaskLabel: "T-3", coxswain.ProjectLabel: "p"}}}
+	line := func(ls []string) string {
+		for _, l := range ls {
+			if strings.Contains(l, " T-3 ") {
+				return l
+			}
+		}
+		return ""
+	}
+	got := listLines(t, newWith(t, f, 120, 40))
+	if !strings.HasPrefix(got[0], " Tasks  ███░░░░░░░░░ 3/10 merged") || !strings.Contains(line(got), "✓▶···· build, round 2, 38 calls  cox-builder-1") {
+		t.Errorf("wide:\n%s", strings.Join(got, "\n"))
+	}
+	if got := line(listLines(t, newWith(t, f, 80, 40))); !strings.Contains(got, "✓▶···· build") || strings.Contains(got, "calls") {
+		t.Errorf("narrow: %s", got)
+	}
+	f.snap.LoopsErr = "no answer"
+	if got := line(listLines(t, newWith(t, f, 120, 40))); !strings.Contains(got, "building") {
+		t.Errorf("unreachable: %s", got)
 	}
 }

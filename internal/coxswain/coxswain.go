@@ -18,6 +18,7 @@ type Loop struct {
 	Name, Namespace, Goal, Repo, Phase string
 	Created, Active                    time.Time // creation; status.progress.lastActivityTime
 	Iteration, PlanAttempt, Tokens     int
+	Requests                           int // budget.requests: the model calls so far (D268)
 	PausedFrom, PausedReason           string
 	Blocked, Rejection, Judge          string    // progress.blockedReason, approval.lastRejectionReason, judgeSummary
 	Branch, PR, Cost                   string    // delivery.branch, delivery.prURL, budget.costUsd
@@ -99,6 +100,7 @@ type wire struct {
 			}
 			Budget struct {
 				PromptTokens, CompletionTokens int
+				Requests                       int
 				CostUsd                        string
 			}
 			Conditions []struct {
@@ -141,6 +143,7 @@ func Decode(raw []byte) ([]Loop, error) {
 				}
 			}
 			l.Tokens, l.Cost = s.Budget.PromptTokens+s.Budget.CompletionTokens, s.Budget.CostUsd
+			l.Requests = s.Budget.Requests
 			for _, c := range s.Conditions {
 				if c.Type == "Delivered" {
 					l.DeliveryAt = c.LastTransitionTime
@@ -280,6 +283,8 @@ func oneLine(s string) string {
 const (
 	AgentLabel = "agent-watch/agent"
 	TaskLabel  = "agent-watch/task"
+	// ProjectLabel is the project they are of.
+	ProjectLabel = "agent-watch/project"
 )
 
 // AgentStatus is a remote agent's status from the Loops labelled for it (D108): busy while any
