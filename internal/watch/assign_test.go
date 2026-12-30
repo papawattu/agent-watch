@@ -103,3 +103,33 @@ func TestPushFailureMail(t *testing.T) {
 		t.Fatalf("%d mails", len(ms))
 	}
 }
+
+// D266: with aw assigning, nobody is asked to assign a task that is held behind one still moving, such as
+// one approved and not merged yet. Once nothing moves, the managers hear of the free builder, once.
+func TestFreeWhileAwAssigns(t *testing.T) {
+	for _, on := range []bool{true, false} {
+		fx := freeFixture(t)
+		mine, other := fx.task("T-1", task.InReview, "builder-1", 0), fx.task("T-2", task.InProgress, "builder-2", 0)
+		fx.setTasks(mine, other, fx.task("T-3", task.New, "", 0))
+		if on {
+			fx.w.Assign = func([]*task.Task) ([]string, error) { return nil, nil } // T-3 is held
+		}
+		told := func() int { return len(fx.tick().Free) }
+		told()
+		mine.State = task.Approved
+		if n := told(); (n == 0) != on {
+			t.Errorf("assigning %v, approved: told of %d", on, n)
+		}
+		mine.State = task.Accepted
+		if n := told(); n != 0 {
+			t.Errorf("assigning %v, T-2 still moves: told of %d", on, n)
+		}
+		other.State = task.Blocked
+		if n := told(); n == 0 {
+			t.Errorf("assigning %v: nothing moves, and nobody is told", on)
+		}
+		if n := told(); n != 0 {
+			t.Errorf("assigning %v: told again", on)
+		}
+	}
+}
