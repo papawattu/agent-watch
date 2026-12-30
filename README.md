@@ -73,7 +73,10 @@ aw task accept T-1 T-2 -m "does what we asked"   # accept tasks that passed QA (
                      # builder: aw task start T-1 (branch aw/builder-1/T-1); reviewer: aw review checkout T-1
 aw plan list         # plans found in the project (PLAN*.md and anything with slices, phases or a
                      #   backlog), status and slices done; aw plan show PLAN-BETA; TUI :plans, :backlog
-aw plan task PLAN-BETA B1   # a task from a slice, linked by --spec docs/PLAN-BETA.md#b1 (task.manage)
+aw plan new beta     # a new plan, PLAN-BETA.md, in the layout aw reads: ### A1. Title under ## Slices.
+                     #   aw plan list names the plans it finds no slices in
+aw plan task PLAN-BETA B1   # a task from a slice, linked by --spec docs/PLAN-BETA.md#b1 (task.manage);
+                     #   the plan names it too (**Task:** T-5), in a commit of its own
 aw backlog --kind decision  # deferred, decision, risk, limitation items across every plan
                      #   (skip files with [settings] plans_exclude = ["docs/REVIEW-*"])
 aw usage             # tokens, cost, tool calls and errors per agent (--by model|wake|task, --since
@@ -376,7 +379,7 @@ A persona can list harnesses in order of preference, and the MCP servers and too
 ```yaml
 harnesses:                 # the first whose program is on PATH starts; a fallback mails you
   - runtime: pi            # claude-code | pi | shell
-    model: vllm/qwen3.8-27b
+    model: vllm/qwen4-35b-a3b-pool
   - runtime: claude-code
     model: claude-sonnet-5-5
 mcp: [honcho]              # names from .aw/mcp.json {"mcpServers": {...}}; [] = none; absent = harness default

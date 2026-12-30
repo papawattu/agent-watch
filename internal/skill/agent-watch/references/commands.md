@@ -36,7 +36,8 @@ One line each. `aw <command> --help` has the flags and the detail; most lists ta
 
 ## Plans
 - `aw plan list`, `aw plan show <name>`: plans and their slices.
-- `aw plan task <plan> <slice>`: make a task from a slice [task.manage].
+- `aw plan new <name>`: write a new plan, `PLAN-<NAME>.md`, in the layout aw reads (`docs/<name>` puts it in `docs/`).
+- `aw plan task <plan> <slice>`: make a task from a slice; the plan then names it [task.manage].
 - `aw backlog [--kind decision]`: deferred work, open decisions, risks and limitations.
 
 ## coxswain Loops (remote agents)

@@ -333,3 +333,68 @@ func TestParseLookAlikes(t *testing.T) {
 		t.Fatalf("runtime backlog: %+v", p.Backlog)
 	}
 }
+
+// A new plan is one aw can read: its slices are found, and none of the template is taken for backlog.
+func TestTemplateIsReadable(t *testing.T) {
+	p := Parse("PLAN-X.md", []byte(Template("x")))
+	if p.Title != "Plan: x" || p.Status != "draft" || p.Kind != "plan" || len(p.Slices) != 2 || len(p.Backlog) != 0 {
+		t.Fatalf("template read as %+v", p)
+	}
+	if p.Slices[0].ID != "A1" || p.Slices[1].ID != "A2" || len(p.Slices[1].Markers) != 1 {
+		t.Fatalf("slices %+v", p.Slices)
+	}
+}
+
+func TestNewPath(t *testing.T) {
+	for in, want := range map[string]string{
+		"beta": "PLAN-BETA.md", "PLAN-beta.md": "PLAN-BETA.md", "plan": "PLAN.md", "photo share": "PLAN-PHOTO-SHARE.md",
+		"docs/v0.2": "docs/PLAN-V0.2.md", "docs/": "", "": "", "../x": "", "/etc/x": "", ".aw/x": "", "a/../../x": "", "a#b": "", "-x": "",
+		"vendor/x": "", "docs//x": "",
+	} {
+		got, err := NewPath(in)
+		if got != want || (err == nil) != (want != "") {
+			t.Errorf("NewPath(%q) = %q, %v; want %q", in, got, err, want)
+		}
+	}
+}
+
+// The plan names a slice's tasks: under its heading, or in its table row. The rest stays as it was.
+func TestAddTask(t *testing.T) {
+	const doc = "# P\n\n## Slices\n\n### A1. One\n\nDo it.\n\n### A2. Two\nDo that.\n\n| ID | What |\n|---|---|\n| A3 | Three |\n"
+	add := func(s, slice, id string) string {
+		t.Helper()
+		b, err := AddTask([]byte(s), slice, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if p := Parse("PLAN.md", b); len(p.Slices) != 3 {
+			t.Fatalf("slices lost:\n%s", b)
+		}
+		return string(b)
+	}
+	for _, c := range []struct{ slice, old, new string }{
+		{"A1", "One\n\nDo", "One\n\n**Task:** T-5\n\nDo"},
+		{"a2", "Two\nDo", "Two\n\n**Task:** T-5\n\nDo"},
+		{"A3", "| Three |", "| Three (T-5) |"},
+	} {
+		if got, want := add(doc, c.slice, "T-5"), strings.Replace(doc, c.old, c.new, 1); got != want {
+			t.Errorf("%s:\n%s\nwant\n%s", c.slice, got, want)
+		}
+		crlf := strings.ReplaceAll(doc, "\n", "\r\n")
+		if got, want := add(crlf, c.slice, "T-5"), strings.ReplaceAll(strings.Replace(doc, c.old, c.new, 1), "\n", "\r\n"); got != want {
+			t.Errorf("%s with CRLF:\n%q", c.slice, got)
+		}
+	}
+	twice := add(add(doc, "A1", "T-5"), "A1", "T-9")
+	if !strings.Contains(twice, "**Task:** T-5, T-9\n") || strings.Count(twice, "**Task:**") != 1 {
+		t.Errorf("a second task:\n%s", twice)
+	}
+	for _, s := range Parse("PLAN.md", []byte(twice)).Slices {
+		if body := WithoutTasks(s.Text); s.ID == "A1" && body != "### A1. One\n\nDo it." {
+			t.Errorf("body %q", body)
+		}
+	}
+	if _, err := AddTask([]byte(doc), "A9", "T-5"); err == nil {
+		t.Error("a slice that isn't there was named")
+	}
+}

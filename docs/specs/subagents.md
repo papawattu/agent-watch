@@ -14,7 +14,7 @@ Both harnesses can fan out:
 
 aw can also add teammates: PLAN §5 plans `aw team scale` and `aw team request scale`, and the orchestrator holds `team.scale`, but neither is built.
 
-**The catch is local models.** A vLLM server on one GPU serves a few requests well. With more, every request slows down and the KV cache thrashes, so fan-out makes the whole team slower, not faster. The human's machine has **three vLLM endpoints serving the same model** (`vllm` 192.168.1.20, `vllm-pi6` .36 and `vllm-pi8` .37, all `qwen3.8-27b`). So capacity belongs to an *endpoint*, not to a model. Hosted models (Anthropic, or pi with a hosted provider) take parallel requests at a cost, not at the expense of the rest of the team.
+**The catch is local models.** A vLLM server on one GPU serves a few requests well. With more, every request slows down and the KV cache thrashes, so fan-out makes the whole team slower, not faster. The human's machine has **three vLLM endpoints serving the same model** (`vllm` 192.168.1.20, `vllm-pi6` .36 and `vllm-pi8` .37, all `qwen4-35b-a3b-pool`). So capacity belongs to an *endpoint*, not to a model. Hosted models (Anthropic, or pi with a hosted provider) take parallel requests at a cost, not at the expense of the rest of the team.
 
 ## The idea: one capacity model, two kinds of fan-out
 
@@ -30,7 +30,7 @@ aw can also add teammates: PLAN §5 plans `aw team scale` and `aw team request s
   ```
 - **Local or hosted:** an endpoint whose pi `baseUrl` is a loopback, private or `.local` address is *local*. Without an entry, a local endpoint gets `slots = 1` and a hosted one is unlimited (`slots = 0`).
 - **Load:** an endpoint's load is the number of aw agents on it whose hook status is `busy`, plus the sub-agents they're running (§2).
-- **Pools:** a harness entry may name a pool instead of one provider (`model: pool:qwen`, with `[pools] qwen = ["vllm/qwen3.8-27b", "vllm-pi6/qwen3.8-27b", "vllm-pi8/qwen3.8-27b"]`). At every start aw picks the pool member with the fewest agents assigned, so a team of eight spreads 3/3/2 instead of 8/0/0. This is the cheapest win for local models, and it needs no sub-agents at all.
+- **Pools:** a harness entry may name a pool instead of one provider (`model: pool:qwen`, with `[pools] qwen = ["vllm/qwen4-35b-a3b-pool", "vllm-pi6/qwen4-35b-a3b-pi6", "vllm-pi8/qwen4-35b-a3b-pi8"]`). At every start aw picks the pool member with the fewest agents assigned, so a team of eight spreads 3/3/2 instead of 8/0/0. This is the cheapest win for local models, and it needs no sub-agents at all.
 - **The watcher respects capacity:** it doesn't wake an idle agent (📬 or ⏰) while that agent's endpoint is full. The nudge waits, and goes out when a slot frees (it's recorded, so it isn't lost). Mail from the human is the exception: it always goes out.
 
 ### 2. In-harness sub-agents (short, inside one turn)
