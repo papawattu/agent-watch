@@ -33,6 +33,7 @@ One line each. `aw <command> --help` has the flags and the detail; most lists ta
 - `aw merge T-n`: merge an approved task [merge].
 - `aw check`: files changed outside a persona's `writes`.
 - `aw queue`: tasks queued for remote agents, and why each waits.
+- `aw progress`: the stage of each task under way, and how many tasks are merged.
 
 ## Plans
 - `aw plan list`, `aw plan show <name>`: plans and their slices.

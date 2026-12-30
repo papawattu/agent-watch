@@ -33,6 +33,8 @@ aw tui                # k9s-style UI: :agents :tasks :mail :inbox :threads :log 
                       #   colours: [ui] color_profile = auto (from NO_COLOR, COLORTERM and TERM), truecolor,
                       #   256, 16 or ascii; try truecolor if ssh drops COLORTERM and the colours look coarse
 aw loop list          # coxswain Loops ([coxswain] context/namespaces in aw.toml); show/history/plan/diff/logs <loop>
+aw progress           # the tasks under way with their stage (plan, build, checks, deliver, review, merge),
+                      # and a bar of the tasks merged; `watch aw progress` keeps it on screen
 aw loop approve <loop> # human only, as are reject --reason, pause, resume, retry, redeliver
 aw loop purge         # human only: delete finished Loops aw no longer needs, and finished tasks'
                       # branches on git_remote, now (--dry-run, --all); the watcher does it itself

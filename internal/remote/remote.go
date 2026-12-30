@@ -30,7 +30,7 @@ import (
 // Labels on every Loop aw creates.
 const (
 	TaskLabel    = coxswain.TaskLabel
-	ProjectLabel = "agent-watch/project"
+	ProjectLabel = coxswain.ProjectLabel
 )
 
 // Dispatcher turns remote agents' assigned tasks into Loops.

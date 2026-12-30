@@ -221,6 +221,10 @@ time in this state.
   | ○ waiting | `status.stopped` | new; and an active one that waits for something: waiting |
   | ◆ in QA | `status.waiting` | in-qa: only counted |
 
+- **Loops** (D268). A task that a coxswain Loop builds has its stage for its word: `✓▶···· build`, of plan,
+  build, checks, deliver, review and merge, and from 120 columns its round and model calls. With coxswain on,
+  the heading has a bar of the tasks merged. There is no percentage for a Loop: it doesn't know how much is
+  left. While coxswain is unreachable the word is the state's. `aw progress` prints the same.
 - **Who** has the next move, as the watcher's `movers` has it: the owner, the reviewer, or the agents with
   `merge`, `qa`, `accept` or `task.manage`, and the human where no agent of the team has it. A task that
   waits says for what, cut to fit: `after T-24 approved`, or `human`.

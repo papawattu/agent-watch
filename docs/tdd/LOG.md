@@ -4761,3 +4761,10 @@ The gap: when a remote task's Loop fails, D118 blocks the task. When the human u
 - **The mail** that the Loops can't be counted waits until it has lasted 10 minutes: a loaded machine sent it five times in an hour.
 - **Limits.** A task whose merge the rules refuse holds its builder until a person merges it. Of a file changed on one side and deleted on the other, git leaves one version and no marker.
 - **Tests:** TestRoundAfterConflict (remote), TestRoomAndOrder (assign), TestClusterMailWaits (watch).
+
+## Cycle 170: how far a Loop's task is (D268)
+
+- **Why.** The human asked for a progress indicator for coxswain builds: `aw loop list` shows that a Loop lives, not how far its task is.
+- **D268.** `internal/progress` takes a task's stage from its state and its newest Loop. The TUI's task list and `aw progress` show it, with the round, the model calls (`status.budget.requests`) and a bar of the tasks merged. No percentage for a Loop: its step limit isn't its length, and a review can start a new round.
+- **Limits.** A failed Loop doesn't say in which phase it failed. The TUI's stages are as old as its last list of Loops.
+- **Tests:** TestOf, TestBar (progress), TestProgress (cli), TestTaskListProgress (ui).
