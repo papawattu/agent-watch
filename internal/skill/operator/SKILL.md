@@ -32,7 +32,7 @@ aw mail inbox --unread          # what the team wrote to the human
 ## Switch what an agent runs on
 ```sh
 aw harness qa claude-code claude-sonnet-5-5 --handoff   # the watcher switches it once its notes are written
-aw harness qa pi vllm/qwen3.8-27b                       # at once
+aw harness qa pi vllm/qwen4-35b-a3b-pool                       # at once
 aw harness qa --clear                                   # back to aw.toml
 ```
 Always name the model. Without one, an agent with its own model in aw.toml can keep a name the new runtime can't run. Check with `aw who`.

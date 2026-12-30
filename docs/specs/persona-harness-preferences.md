@@ -6,7 +6,7 @@
 
 A persona's frontmatter can name one `runtime` and one `model`, and only two runtimes exist (`claude-code`, `shell`). The human wants builders and QA on **pi with qwen on vLLM**, and other personas on Claude. They also want each persona to say which MCP servers and tools it gets. Today:
 
-- `runtime`/`model` is a single pair. Model IDs differ across harnesses (`claude-sonnet-5-5` vs `vllm/qwen3.8-27b`), so one `model` cannot serve a fallback harness.
+- `runtime`/`model` is a single pair. Model IDs differ across harnesses (`claude-sonnet-5-5` vs `vllm/qwen4-35b-a3b-pool`), so one `model` cannot serve a fallback harness.
 - There is no `pi` runtime (`internal/runtime/runtime.go:34-41`).
 - MCP servers are whatever the harness's user config loads. A builder gets every MCP server the human has, including ones it should not use.
 - Tool limits exist only as `readonly` → `--disallowedTools Edit,Write,NotebookEdit`, and only for claude-code.
@@ -25,7 +25,7 @@ A persona's frontmatter can name one `runtime` and one `model`, and only two run
 ```yaml
 harnesses:                      # in order of preference
   - runtime: pi
-    model: vllm/qwen3.8-27b
+    model: vllm/qwen4-35b-a3b-pool
   - runtime: claude-code
     model: claude-sonnet-5-5
 ```
@@ -90,7 +90,7 @@ tools:
 2. With the first program **not** on `PATH`, the same persona launches with the second entry, `aw who` shows the fallback, and `human` gets exactly one mail per start naming the agent and the skipped runtime.
 3. With no entry usable, the agent does not start, and the error names every entry and why it was skipped.
 4. A persona using only the legacy `runtime:`/`model:` produces exactly the same launch command as before (the existing R1/R2 tests pass unchanged). A persona with both forms fails to parse with an error naming both keys.
-5. `runtime: pi` with model `vllm/qwen3.8-27b` launches `pi --model vllm/qwen3.8-27b --append-system-prompt <prompt> --name <agent> --approve -e <ext>`, and the extension file is written before the session starts.
+5. `runtime: pi` with model `vllm/qwen4-35b-a3b-pool` launches `pi --model vllm/qwen4-35b-a3b-pool --append-system-prompt <prompt> --name <agent> --approve -e <ext>`, and the extension file is written before the session starts.
 6. A pi agent started under `aw up` reports `idle` after start, `busy` while running a prompt, and `idle` once settled, as seen in `aw who` (shown on a real pi session in tmux, not only a unit test).
 7. An `AwBin` path containing quotes, `;` or newlines produces a valid extension in which the path is a string literal (a test loads the generated file with node/jiti and confirms it does not run the injected code).
 8. `mcp: [honcho]` on claude-code launches with `--strict-mcp-config` and a config holding only `honcho`. `mcp: []` holds no servers. With the key absent, no MCP flags are added.
@@ -105,8 +105,8 @@ tools:
 
 | Persona | harnesses | mcp | tools |
 |---|---|---|---|
-| builder | pi `vllm/qwen3.8-27b` → claude-code `claude-sonnet-5-5` | `[]` | default |
-| qa | pi `vllm/qwen3.8-27b` → claude-code `claude-sonnet-5-5` | `[]` | default |
+| builder | pi `vllm/qwen4-35b-a3b-pool` → claude-code `claude-sonnet-5-5` | `[]` | default |
+| qa | pi `vllm/qwen4-35b-a3b-pool` → claude-code `claude-sonnet-5-5` | `[]` | default |
 | reviewer, architect, orchestrator, product-owner, devops | claude-code (current models) | `[honcho]` (D3) | as now (`readonly` where set) |
 
 ## Decisions (human, 2026-12-05)
