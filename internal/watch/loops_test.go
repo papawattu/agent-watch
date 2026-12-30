@@ -501,6 +501,8 @@ func TestRemoteWaitingReport(t *testing.T) {
 	waiting, problems = map[string]string{}, map[string]string{"cluster": "loops is forbidden"}
 	fx.clk.t = fx.clk.t.Add(time.Minute)
 	fx.tick()
+	fx.clk.t = fx.clk.t.Add(10 * time.Minute) // D267: mailed once it has lasted
+	fx.tick()
 	if ms := human(fx, "couldn't count the cluster's Loops"); len(ms) != 1 || !strings.Contains(ms[0].Body, "loops is forbidden") ||
 		!strings.Contains(ms[0].Body, "max_active") {
 		t.Fatalf("cluster problem mail: %+v", ms)
@@ -865,4 +867,29 @@ func TestApprovalMailWakesDecider(t *testing.T) {
 			}
 		})
 	}
+}
+
+// D267: a machine too busy to answer now and then mails nobody; 10 minutes without an answer does, once,
+// and the time starts again after an answer.
+func TestClusterMailWaits(t *testing.T) {
+	fx, _ := loopFixture(t)
+	down := map[string]string{"cluster": "no answer in 10s"}
+	problems := down
+	fx.w.Remote = func([]coxswain.Loop) RemoteResult { return RemoteResult{Problems: problems} }
+	step := func(d time.Duration, p map[string]string, want int) {
+		t.Helper()
+		problems = p
+		fx.clk.t = fx.clk.t.Add(d)
+		fx.tick()
+		if ms := human(fx, "couldn't count the cluster's Loops"); len(ms) != want {
+			t.Fatalf("%d mails, want %d", len(ms), want)
+		}
+	}
+	step(time.Minute, down, 0)
+	step(9*time.Minute, down, 0)
+	step(time.Minute/2, map[string]string{}, 0)
+	step(time.Minute, down, 0)
+	step(9*time.Minute, down, 0)
+	step(time.Minute, down, 1)
+	step(time.Minute, down, 1)
 }

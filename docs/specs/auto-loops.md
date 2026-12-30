@@ -76,7 +76,7 @@ slots     = 2                # the hardware's real capacity: pi6 + pi8
 With `rules`, each pass of the watcher gives ready tasks to builders with room, as `aw task assign` does, and names the project's reviewer when the task has none.
 - **Ready:** the task is new, has no owner and waits for nothing (`aw task wait`), and everything it comes after is merged: the tasks in its `after` list (`--after`), and those of the slices its plan says it needs (`Needs **S1**`). A need that aw can't follow, such as a decision, holds the task for a person.
 - **Merged:** in QA, passed or accepted, or closed after that. Merged but not pushed (D233) isn't enough. Closed or rejected without a merge holds what depends on it.
-- **Room:** one task under way for a local builder, `max_loops` for a remote one. A task in review counts, an approved or blocked one doesn't.
+- **Room:** one task under way for a local builder, `max_loops` for a remote one. A task counts until it is merged (D267), as the next one would start without its work. A blocked one doesn't.
 - **Order:** priority, then the oldest. The builder with the most room gets it.
 - While any task moves, nobody is asked to assign one (D266). When nothing moves and new tasks are still held, the managers are told, or the human without any.
 - It works without an orchestrator, for local and remote builders, and doesn't turn on auto mode (its jobs, summary and refill).
@@ -129,7 +129,7 @@ With `rules`, an `approved` task is merged by the watcher, sent as `devops` or a
 - the reviewer approved this round's branch, not an earlier one;
 - the diff against the integration branch touches no `protect` path;
 - if the task has `paths`, the diff stays inside them;
-- `aw merge` finds no conflicts. A conflict sends `changes-requested` as today (D12).
+- `aw merge` finds no conflicts. A conflict sends `changes-requested` as today (D12). A Loop can't merge, so its next round starts from the task's branch with the integration branch merged in and the conflict markers left for it (D267); a check fails while one is there. Rounds for conflicts come on top of `max_rounds`, at most as many again.
 
 **The check before merging (D199):** `[auto] before_merge_check`, if set, runs before anything merges. The watcher makes a trial merge of the approved branch into the integration branch in a worktree of its own (`.aw/state/pre-merge/<task>.tree`, removed afterwards) and runs the check there, with `AW_TASK`, `AW_MERGE_HEAD` (the trial merge) and `AW_HOME` (the project's `.aw`, so `aw run` works from the trial worktree). A check written for `after_merge_check` runs unchanged.
 - **It fails:** nothing is merged. The task goes back to its owner as `changes-requested` with the check's output, and the managers get a copy. A remote builder's next round starts from that mail.
