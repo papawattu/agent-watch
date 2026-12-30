@@ -4747,3 +4747,9 @@ The gap: when a remote task's Loop fails, D118 blocks the task. When the human u
 - **D265.** Stuck and the human's first, then all others, each by number. A new task is aw's to move with `assign = "rules"`, and an approved one with `merge = "rules"` when nobody on the team merges.
 - **Limits.** An approved task that the merge rules refused also says aw; the decisions have it.
 - **Tests:** TestTaskListInOrder, TestTaskListOrder.
+
+## Cycle 168: no "tasks to assign" mail while aw assigns (D266)
+
+- **Why.** On moneymanager, T-1 approved and not merged yet left its builder free, so D235's mail asked the human to assign the 11 tasks held behind it.
+- **D266.** With `assign = "rules"` a free builder is news only once no task moves. The slot count isn't raised meanwhile, so the mail still comes then.
+- **Tests:** TestFreeWhileAwAssigns.

@@ -32,6 +32,11 @@ func holdsBuilder(t *task.Task) bool {
 	return false
 }
 
+// moving reports whether t gets on without a manager: somebody has it, or it is on its way to accepted.
+func moving(t *task.Task) bool {
+	return holdsBuilder(t) || slices.Contains([]string{task.Approved, task.InQA, task.QAPassed, task.QAFailed}, t.State)
+}
+
 // slots is how many more tasks each running builder can take: a local one works on one at a time,
 // a remote one on [coxswain] max_loops.
 func (w *Watcher) slots(statuses []agent.Status, tasks []*task.Task) map[string]int {
@@ -78,12 +83,21 @@ func (w *Watcher) freed(st *state, statuses []agent.Status, tasks []*task.Task, 
 	if first {
 		st.Slots = map[string]int{}
 	}
+	// D266: with aw assigning, a free builder is news only once nothing moves: until then a new task without
+	// an owner is held behind one that does. The count stays as it was, so the news isn't lost.
+	aw := w.Assign != nil && slices.ContainsFunc(tasks, moving)
 	for name, n := range slots { // a builder that isn't running keeps its last count
+		if aw && !first && n > st.Slots[name] {
+			continue
+		}
 		more = more || n > st.Slots[name]
 		st.Slots[name] = n
 	}
 	freed := more && !first
 	b := w.board(tasks)
+	if aw {
+		b.unowned = nil
+	}
 	began := false // a task's wait ended since the last pass
 	told := map[string]string{}
 	for id, wait := range b.waits {

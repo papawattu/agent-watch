@@ -78,6 +78,7 @@ With `rules`, each pass of the watcher gives ready tasks to builders with room, 
 - **Merged:** in QA, passed or accepted, or closed after that. Merged but not pushed (D233) isn't enough. Closed or rejected without a merge holds what depends on it.
 - **Room:** one task under way for a local builder, `max_loops` for a remote one. A task in review counts, an approved or blocked one doesn't.
 - **Order:** priority, then the oldest. The builder with the most room gets it.
+- While any task moves, nobody is asked to assign one (D266). When nothing moves and new tasks are still held, the managers are told, or the human without any.
 - It works without an orchestrator, for local and remote builders, and doesn't turn on auto mode (its jobs, summary and refill).
 - `aw task next` shows the same answer at any time and changes nothing.
 
