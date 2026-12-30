@@ -61,6 +61,14 @@ aw mail purge         # mark stale unread mail read (nothing deleted): older tha
                       #   name agents (aw mail purge qa builder-2) or --all; --dry-run lists them
 aw task new -s "Login form" -m "Acceptance: ..."   # tasks live in .aw/tasks/T-<n>.md
 aw task assign T-1 builder-1 --reviewer reviewer   # also mails builder-1
+aw task new -s "Tests" --after T-1   # aw won't assign it by itself until T-1 is merged (amend: --after T-1,T-2 or none)
+aw task next          # which new tasks are ready, who would get each, and why the others are held.
+                      #   [auto] assign = "rules" in aw.toml makes the watcher assign the ready ones: by priority,
+                      #   then the oldest, to builders with room (one task each; [coxswain] max_loops for a remote
+                      #   one). Ready: all it comes after is merged, both --after and the slices its plan says it
+                      #   needs (### S2. Title. Needs **S1**). The default is "human": nothing by itself
+                      #   [auto] dark = true runs a Loops project with nobody watching: the watcher also approves plans
+                      #   that pass aw's rules, merges and pushes. See docs/specs/auto-loops.md, A2b
 aw task list         # or: aw task show T-1, aw task mine (as an agent)
                      #   --changed: what others changed since you last asked, and how
 aw task note T-1 -m "half done"   # progress on a task: no mail, no wake, and the task doesn't move. Whole in

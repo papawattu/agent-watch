@@ -19,6 +19,9 @@ type Rules struct {
 	Spent        int64    // today's Loop tokens
 }
 
+// Spent starts Check's answer when only the day's budget stops a plan: tomorrow it won't.
+const Spent = "today's Loop budget is spent"
+
 // Check is the first rule plan breaks, as a reason a person can act on, or "" when it passes.
 // A protected path the plan only mentions doesn't stop it, one it says it will change does (D197).
 func (r Rules) Check(plan string) string {
@@ -39,7 +42,7 @@ func (r Rules) Check(plan string) string {
 		}
 	}
 	if r.TokensPerDay > 0 && r.Spent >= r.TokensPerDay {
-		return fmt.Sprintf("today's Loop budget is spent (%s of %s tokens)", capacity.Tokens(r.Spent), capacity.Tokens(r.TokensPerDay))
+		return fmt.Sprintf(Spent+" (%s of %s tokens)", capacity.Tokens(r.Spent), capacity.Tokens(r.TokensPerDay))
 	}
 	return ""
 }

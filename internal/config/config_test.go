@@ -578,3 +578,53 @@ func TestNudgeSettings(t *testing.T) {
 		}
 	}
 }
+
+// D261: [auto] assign is human unless set to rules, and isn't auto mode by itself.
+func TestAutoAssign(t *testing.T) {
+	const team = "[team]\norchestrator = 1\n[auto]\n"
+	if c := parse(t, team); c.Auto.Assign != "human" {
+		t.Fatalf("default: %q", c.Auto.Assign)
+	}
+	if c := parse(t, team+"assign = \"rules\"\n"); c.Auto.Assign != "rules" || c.AutoOn() {
+		t.Fatalf("rules: %q, auto mode %v", c.Auto.Assign, c.AutoOn())
+	}
+	if _, err := Parse([]byte(team+"assign = \"yolo\"\n"), personas(t)); err == nil {
+		t.Fatal("accepted assign = yolo")
+	}
+}
+
+// D262: dark sets assign, approve, merge and push to rules unless they are set, and needs a remote
+// builder, a reviewer and a check of each merge. unprotect takes paths out of the defaults, but not .aw.
+func TestDark(t *testing.T) {
+	const loops = "[team]\n[[agent]]\nname = \"b\"\npersona = \"builder\"\nruntime = \"coxswain\"\n[[agent]]\nname = \"r\"\npersona = \"reviewer\"\nruntime = \"coxswain\"\n" +
+		"[coxswain]\ncontext = \"kc\"\nnamespaces = [\"aw\"]\nrepo = \"https://x/y.git\"\ngit_remote = \"cox\"\n"
+	const review, check = "review_loops = true\n", "before_merge_check = \"go test ./...\"\n"
+	c := parse(t, loops+review+"[auto]\ndark = true\n"+check)
+	if a := c.Auto; a.Assign != "rules" || a.Approve != "rules" || a.Merge != "rules" || a.Push != "rules" || a.MaxBlocked != 3 || !c.AutoOn() || c.AutoProblem() != "" {
+		t.Fatalf("%+v %q", a, c.AutoProblem())
+	}
+	if a := parse(t, loops+review+"[auto]\ndark = true\npush = \"human\"\napprove = \"orchestrator\"\n"+check).Auto; a.Push != "human" || a.Approve != "orchestrator" || a.Merge != "rules" {
+		t.Fatalf("what is set wins: %+v", a)
+	}
+	if a := parse(t, loops+review).Auto; a.Assign != "human" || a.Approve != "human" || a.Merge != "human" || a.Push != "human" {
+		t.Fatalf("defaults: %+v", a)
+	}
+	for want, cfg := range map[string]string{
+		"nothing checks a merge": loops + review + "[auto]\ndark = true\n",
+		"no reviewer":            loops + "[auto]\ndark = true\n" + check,
+		"no remote builder":      "[team]\nbuilder = 1\nreviewer = 1\n[auto]\ndark = true\n" + check,
+	} {
+		if p := parse(t, cfg).AutoProblem(); !strings.Contains(p, want) {
+			t.Errorf("want %q, got %q", want, p)
+		}
+	}
+	a := parse(t, "[team]\norchestrator = 1\n[auto]\nunprotect = [\"go.mod\", \"go.sum\"]\nprotect = [\"x\"]\n").Auto
+	if slices.Contains(a.Protect, "go.mod") || slices.Contains(a.Protect, "go.sum") || !slices.Contains(a.Protect, ".aw/**") || !slices.Contains(a.Protect, "x") || !slices.Contains(DefaultProtect, "go.mod") {
+		t.Fatalf("unprotect: %v, defaults %v", a.Protect, DefaultProtect)
+	}
+	for _, bad := range []string{`unprotect = [".aw/**"]`, `unprotect = ["nope"]`, `push = "force"`, `approve = "yolo"`, `max_blocked = -1`} {
+		if _, err := Parse([]byte("[team]\norchestrator = 1\n[auto]\n"+bad+"\n"), personas(t)); err == nil {
+			t.Errorf("accepted %s", bad)
+		}
+	}
+}
