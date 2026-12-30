@@ -155,7 +155,16 @@ type Watcher struct {
 	Gates map[string]*capacity.Gate
 	// AfterAccept runs [auto] after_accept (D176); nil = off. Its output goes in a failure mail.
 	AfterAccept func() (string, error)
-	CheckPlan   func(l coxswain.Loop) (stop, note string, err error)
+	// ApproveLoop approves a Loop's plan that CheckPlan passed, with Approve = "rules" (D262).
+	ApproveLoop func(coxswain.Loop) error
+	// Push pushes the integration branch when it is ahead ([auto] push, D262) and says what it did, or
+	// "" when there was nothing to do; nil = off. told is false when a failure is new, so the human
+	// hears of it once.
+	Push func() (did string, told bool, err error)
+	// Assign gives ready tasks to builders with room ([auto] assign, D261) and returns "T-n agent" for
+	// each; nil = off.
+	Assign    func(tasks []*task.Task) ([]string, error)
+	CheckPlan func(l coxswain.Loop) (stop, note string, err error)
 	// Refill (D205): while fewer than RefillMin open tasks hold builder work for RefillAfter (0 =
 	// 30m), the product owner is asked for the next work, reminded after RefillRemind (0 = 2h),
 	// and the human told after RefillEscalate (0 = never). RefillMin 0 = off.
@@ -247,6 +256,12 @@ var (
 // Report says what one Tick did.
 type Report struct {
 	AfterAccept     string              // what after_accept did or why it waits (D176)
+	Assigned        []string            // "T-n agent" per ready task given to a builder (D261)
+	PlansApproved   []string            // Loops whose plan the rules approved (D262)
+	ApproveErr      string              // checking or approving a plan failed; it's tried again (D262)
+	PushedBranch    string              // what the watcher pushed (D262)
+	PushFailed      string              // pushing failed; it's tried again later (D262)
+	AssignErr       string              // assigning ready tasks failed; the rest of the pass went ahead (D261)
 	LoopEvents      []string            // Loop events mailed this pass (D103)
 	Dispatched      []string            // "T-n loop-name" per task dispatched to a remote agent (D109)
 	RemoteMoved     []string            // "T-n <kind>" per task move sent as a remote agent (D117-D119)
@@ -450,6 +465,19 @@ func (w *Watcher) Tick() (Report, error) {
 	if w.Usage != nil && (w.DailyBudget > 0 || w.BurnAlert > 0 || w.ContextHandoff > 0 || w.Manager.Config.WarmerOn()) {
 		w.turns, w.turnsErr = w.Usage()
 	}
+	if w.Push != nil { // D262: before looking for pushed merges, so they are announced in this pass
+		did, told, err := w.Push()
+		r.PushedBranch = did
+		if err != nil {
+			r.PushFailed = err.Error()
+			if !told {
+				if _, err := w.Store.Send(&mail.Message{From: mail.Watcher, To: []string{mail.Human}, Kind: "status", Subject: "couldn't push the integration branch",
+					Body: "[auto] push = \"rules\", but pushing failed. aw tries again every 10 minutes, and never forces.\n\n" + err.Error() + "\n"}); err != nil {
+					return r, fmt.Errorf("push mail: %w", err)
+				}
+			}
+		}
+	}
 	if w.Pushed != nil {
 		var err error
 		if r.Pushed, err = w.Pushed(); err != nil {
@@ -471,6 +499,17 @@ func (w *Watcher) Tick() (Report, error) {
 	}
 	if err := w.afterAccept(st, tasks, &r); err != nil {
 		return r, err
+	}
+	if w.Assign != nil && w.Tasks != nil { // before the managers hear which builders are free (D261)
+		var err error
+		if r.Assigned, err = w.Assign(tasks); err != nil {
+			r.AssignErr = err.Error()
+		}
+		if len(r.Assigned) > 0 {
+			if tasks, err = w.Tasks(); err != nil {
+				return r, fmt.Errorf("tasks: %w", err)
+			}
+		}
 	}
 	if w.Tasks != nil { // before the 📬s, so its mail wakes the managers in this pass
 		if err := w.freed(st, statuses, tasks, now, &r); err != nil {
@@ -2159,7 +2198,26 @@ func (w *Watcher) watchLoops(st *state, now time.Time, r *Report) error {
 			if slices.Contains(st.Loops[ref], e.key) {
 				continue
 			}
-			if !st.LoopsInit || !alerts[e.kind] {
+			stopped := ""
+			if e.kind == "approval" && w.Approve == "rules" && w.CheckPlan != nil && w.ApproveLoop != nil {
+				// D262: also on the first pass and with no approval alerts, or a plan that waits when the
+				// watcher starts would wait for ever.
+				reason, _, err := w.CheckPlan(l)
+				if err == nil && reason == "" {
+					err = w.ApproveLoop(l)
+				}
+				if err != nil {
+					r.ApproveErr = l.Name + ": " + oneLine(err.Error(), 200)
+					continue // not recorded: tried again at the next poll
+				}
+				if reason == "" {
+					st.Loops[ref] = append(st.Loops[ref], e.key)
+					r.PlansApproved = append(r.PlansApproved, ref)
+					continue
+				}
+				stopped = reason
+			}
+			if stopped == "" && (!st.LoopsInit || !alerts[e.kind]) {
 				st.Loops[ref] = append(st.Loops[ref], e.key)
 				continue // the first pass and unwanted kinds are recorded, not mailed
 			}
@@ -2172,9 +2230,9 @@ func (w *Watcher) watchLoops(st *state, now time.Time, r *Report) error {
 			if e.kind == "approval" { // D146: an agent that may decide on a plan hears of it too
 				to = append(to, w.planDeciders()...)
 			}
-			if e.kind == "approval" && w.Approve == "orchestrator" { // D170: the rules, then the orchestrator
-				reason, note := "", ""
-				if w.CheckPlan != nil {
+			if e.kind == "approval" && (w.Approve == "orchestrator" || stopped != "") { // D170: the rules, then the orchestrator
+				reason, note := stopped, ""
+				if w.CheckPlan != nil && stopped == "" {
 					var err error
 					if reason, note, err = w.CheckPlan(l); err != nil {
 						continue // not recorded: tried again at the next poll
@@ -2190,7 +2248,7 @@ func (w *Watcher) watchLoops(st *state, now time.Time, r *Report) error {
 							return fmt.Errorf("recording the stopped plan: %w", err)
 						}
 					}
-					body = "Loop " + ref + "\nGoal: " + l.Goal + "\n\naw's rules kept this plan from the orchestrator: " + reason + ". Decide on it yourself.\n\n" + e.body
+					body = "Loop " + ref + "\nGoal: " + l.Goal + "\n\naw's rules stopped this plan: " + reason + ". Decide on it yourself.\n\n" + e.body
 				case len(deciders) > 0:
 					to = deciders
 					if note != "" { // D197: what the plan mentions, for the orchestrator to weigh

@@ -73,6 +73,7 @@ type Task struct {
 	Reviewer    string    `yaml:"reviewer,omitempty"`
 	Spec        string    `yaml:"spec,omitempty"`
 	Priority    string    `yaml:"priority,omitempty"` // urgent | normal | low; empty is normal (D163)
+	After       []string  `yaml:"after,omitempty"`    // tasks that must be merged before aw assigns this one (D261)
 	Branch      string    `yaml:"branch,omitempty"`   // set by Start for owners with a worktree
 	Parent      string    `yaml:"parent,omitempty"`   // bugs: the task that failed QA
 	Bugs        []string  `yaml:"bugs,omitempty"`
@@ -500,6 +501,7 @@ func parseCached(p string, raw []byte) (*Task, error) {
 func (t *Task) clone() *Task {
 	c := *t
 	c.Bugs = slices.Clone(t.Bugs)
+	c.After = slices.Clone(t.After)
 	c.History = slices.Clone(t.History)
 	c.Notes = slices.Clone(t.Notes)
 	return &c
@@ -587,7 +589,11 @@ func (b *Board) create(by string, t Task) (*Task, error) {
 	if err != nil {
 		return nil, err
 	}
-	k := Task{ID: id, Title: t.Title, Type: "task", Spec: t.Spec, Priority: stored(t.Priority), Body: t.Body, Created: b.now()}
+	after, err := b.checkAfter(id, t.After)
+	if err != nil {
+		return nil, err
+	}
+	k := Task{ID: id, Title: t.Title, Type: "task", Spec: t.Spec, Priority: stored(t.Priority), After: after, Body: t.Body, Created: b.now()}
 	k.Updated = k.Created
 	k.History = []Event{{At: k.Created, By: by, To: New}}
 	k.State = New
@@ -837,6 +843,74 @@ func (b *Board) SetPriority(by, id, priority string) (*Task, error) {
 		b.record(t, by, t.State, "priority "+note)
 		return nil
 	}, nil)
+}
+
+// SetAfter sets the tasks that must be merged before aw assigns an open task by itself (D261); none
+// clears them. It doesn't stop anyone from assigning the task by hand.
+func (b *Board) SetAfter(by, id string, after []string) (*Task, error) {
+	return b.update(id, func(t *Task) error {
+		if err := open(t); err != nil {
+			return err
+		}
+		ids, err := b.checkAfter(id, after)
+		if err != nil {
+			return err
+		}
+		t.After = ids
+		note := "after nothing"
+		if len(ids) > 0 {
+			note = "after " + strings.Join(ids, ", ")
+		}
+		b.record(t, by, t.State, note)
+		return nil
+	}, nil)
+}
+
+// checkAfter returns the tasks id comes after without repeats, or an error when one doesn't exist or
+// comes after id itself, as neither could ever be assigned then.
+func (b *Board) checkAfter(id string, after []string) ([]string, error) {
+	var ids []string
+	for _, a := range after {
+		if slices.Contains(ids, a) {
+			continue
+		}
+		if a == id {
+			return nil, fmt.Errorf("%s can't come after itself", id)
+		}
+		seen := map[string]bool{}
+		for todo := []string{a}; len(todo) > 0; {
+			next := todo[0]
+			todo = todo[1:]
+			if seen[next] {
+				continue
+			}
+			seen[next] = true
+			t, err := b.read(next)
+			if err != nil {
+				return nil, fmt.Errorf("after %s: %w", next, err)
+			}
+			if slices.Contains(t.After, id) {
+				return nil, fmt.Errorf("%s can't come after %s: %s comes after %s", id, a, next, id)
+			}
+			todo = append(todo, t.After...)
+		}
+		ids = append(ids, a)
+	}
+	return ids, nil
+}
+
+// Merged reports whether the task's work is in the integration branch: it is merged and announced, or
+// got further. A task closed after its merge counts, one closed or rejected instead doesn't (D261).
+func (t *Task) Merged() bool {
+	state := t.State
+	if state == Closed && len(t.History) > 0 {
+		state = t.History[len(t.History)-1].From
+	}
+	switch state {
+	case InQA, QAPassed, Accepted:
+		return true
+	}
+	return false
 }
 
 // Hold records that by merged a task, which nobody is told until the merge is pushed (D233). The

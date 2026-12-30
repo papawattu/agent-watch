@@ -69,9 +69,33 @@ slots     = 2                # the hardware's real capacity: pi6 + pi8
 - **Fairness:** when several projects wait on the same gate, the project whose Loop started least recently goes first. Each watcher reads the others' newest Loop start time from the cluster.
 - **Budget spent:** the queue holds, and the human gets one mail per day per project. Running Loops aren't stopped.
 
+### A2a. Handing out tasks (D261, the human's request, 2026-12-30)
+
+`[auto] assign = "human" | "rules"` (default `human`: the human or an agent with task.manage assigns, as before).
+
+With `rules`, each pass of the watcher gives ready tasks to builders with room, as `aw task assign` does, and names the project's reviewer when the task has none.
+- **Ready:** the task is new, has no owner and waits for nothing (`aw task wait`), and everything it comes after is merged: the tasks in its `after` list (`--after`), and those of the slices its plan says it needs (`Needs **S1**`). A need that aw can't follow, such as a decision, holds the task for a person.
+- **Merged:** in QA, passed or accepted, or closed after that. Merged but not pushed (D233) isn't enough. Closed or rejected without a merge holds what depends on it.
+- **Room:** one task under way for a local builder, `max_loops` for a remote one. A task in review counts, an approved or blocked one doesn't.
+- **Order:** priority, then the oldest. The builder with the most room gets it.
+- It works without an orchestrator, for local and remote builders, and doesn't turn on auto mode (its jobs, summary and refill).
+- `aw task next` shows the same answer at any time and changes nothing.
+
+### A2b. Dark mode: nobody watching (D262, the human's request, 2026-12-30)
+
+`[auto] dark = true` runs a project's Loops from a new task to a pushed merge without a person or an orchestrator. It sets `assign`, `approve`, `merge` and `push` to `rules`; one that is set in aw.toml keeps its value.
+
+- **It needs** a remote builder, a reviewer (a remote one with `review_loops`), and `before_merge_check` or `after_merge_check`. `aw up` and `aw doctor` refuse it otherwise.
+- **`approve = "rules"`:** the watcher approves each plan that passes A3's rules. It does so only for a Loop with this project's label, whose task is in progress and belongs to the Loop's agent. A stopped plan waits for the human, who is mailed once. With today's budget spent, a plan waits for the next day. A failed read or approval is tried again.
+- **`push = "rules"`:** the watcher pushes the integration branch when its remote lacks its commits, whoever made them. It never forces, and waits while a check after a merge may still revert it. When a push fails, the human is mailed once and aw tries again every 10 minutes.
+- **`max_blocked`** (3): with this many tasks blocked, `assign` hands out no more. Work under way goes on.
+- **`unprotect`** takes paths out of the default `protect` list, for example `["go.mod", "go.sum"]` in a new project. `.aw/**` can't be taken out.
+- **What still waits for the human:** stopped plans, protected paths in a diff, blocked tasks, and tasks held by a decision. The daily summary has them.
+- **What bounds the cost:** `max_rounds`, and cluster.toml's `max_active` and `tokens_per_day`. Without `tokens_per_day` nothing limits a day's tokens.
+
 ### A3. Plan approval: the rules, then the orchestrator
 
-`[auto] approve = "human" | "orchestrator"` (default `human`, today's behaviour).
+`[auto] approve = "human" | "orchestrator" | "rules"` (default `human`, today's behaviour; `rules` is A2b's).
 
 With `orchestrator`, when a Loop reaches AwaitingApproval, aw first checks the rules:
 - **Protected paths:** the plan doesn't say it will change any path matching `[auto] protect`. Since D197 a plan that only mentions one (plans and backlogs name `.github/workflows/ci.yml` as context) isn't stopped: a protected path counts as changed when a change word (edit, update, add, replace, delete, touch, …) comes before it in its sentence and no negation (not, don't, never, leave, keep, …) does. The orchestrator's mail lists every protected path the plan mentions, and the merge still refuses a diff that touches one. The default is `[".github/**", "go.mod", "go.sum", "**/*secret*", "**/*credential*", ".aw/**"]`, and the project can add to it. PLAN.md was in it until D181: coxswain's planner writes its plan as PLAN.md, so every plan names it; a repo whose own PLAN.md matters adds it. A plain match on the plan text would have caught T-2's first plan, which said it would replace PLAN.md.
@@ -122,7 +146,7 @@ Why: pixme's T-226 and T-229 merged with tests that a run on the cluster had alr
 
 **After a revert (D190, D239):** git counts the commits of a reverted merge as merged, so merging the branch again would bring in only what is new on it. aw puts the reverted work back first. With new commits on the branch, all of it is one merge commit, and its message names the revert it undoes. With none it is a commit `Reapply T-n: …`. The check before merging, `protect` and the check after merging judge all of it. A conflict leaves the integration branch as it was, and the owner gets the commands that put the work back on their branch.
 
-**Not automatic:** pushing the integration branch, and closing PRs on the forge, stay outside aw as today. GitHub marks the PRs merged when the branch is pushed.
+**Not automatic:** pushing the integration branch (unless `push = "rules"`, A2b), and closing PRs on the forge, stay outside aw as today. GitHub marks the PRs merged when the branch is pushed.
 
 ### A6. Failures with no one watching
 
@@ -140,7 +164,8 @@ Why: pixme's T-226 and T-229 merged with tests that a run on the cluster had alr
 
 ```toml
 [auto]
-approve = "orchestrator"            # human | orchestrator
+dark = false                        # true: assign, approve, merge and push are "rules" unless set (A2b)
+approve = "orchestrator"            # human | orchestrator | rules
 merge   = "rules"                   # human | rules
 protect = ["internal/cli/init.go"]  # added to the defaults
 approve_wait = "30m"
@@ -155,7 +180,7 @@ after_accept = ""                   # e.g. "make install"
 - The rules come before any LLM decision, and an agent can't approve past them (A3).
 - Merging needs a green verify, a real reviewer's approval of the latest round, and a diff clear of protected paths. A failed check after merging is reverted automatically (A5).
 - aw counts other projects' Loops but acts only on its own (D158).
-- Pushing stays with the human.
+- Pushing stays with the human, unless `push = "rules"` (A2b).
 - `[auto]` is off unless set, per project. The cluster file only adds limits.
 
 ## Order (one cycle each)

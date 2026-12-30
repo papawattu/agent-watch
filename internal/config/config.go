@@ -265,8 +265,12 @@ type file struct {
 
 // Auto is [auto] in aw.toml (docs/specs/auto-loops.md).
 type Auto struct {
-	// Approve is who decides on a Loop's plan: "human" (the default) or "orchestrator", which
-	// may approve only a plan that passes aw's rules (A3, D170).
+	// Dark runs the project's Loops with nobody watching (D262): Assign, Approve, Merge and Push are
+	// "rules" unless set. AutoProblem says what it needs.
+	Dark bool `toml:"dark"`
+	// Approve is who decides on a Loop's plan: "human" (the default), "orchestrator", which may
+	// approve only a plan that passes aw's rules (A3, D170), or "rules": the watcher approves each plan
+	// that passes them (D262).
 	Approve string `toml:"approve"`
 	// Protect are path globs a plan the orchestrator approves mustn't change (D197); the project's are
 	// added to DefaultProtect.
@@ -276,6 +280,18 @@ type Auto struct {
 	// Merge is who merges a remote agent's approved task: "human" (the default: devops or the
 	// human runs aw merge) or "rules", the watcher, when aw's rules pass (A5, D174).
 	Merge string `toml:"merge"`
+	// Assign is who hands out tasks: "human" (the default: the human or an agent with task.manage) or
+	// "rules", the watcher, which gives ready tasks to builders with room (D261). It isn't auto mode by
+	// itself (AutoOn).
+	Assign string `toml:"assign"`
+	// MaxBlocked stops Assign while this many tasks are blocked, so that a fault which blocks every
+	// task doesn't go through the whole board (D262); 0 = 3.
+	MaxBlocked int `toml:"max_blocked"`
+	// Push is who pushes the integration branch: "human" (the default) or "rules", the watcher, once
+	// no check of a merge is running (D262). It never forces.
+	Push string `toml:"push"`
+	// Unprotect takes paths out of DefaultProtect, such as go.mod in a new project (D262).
+	Unprotect []string `toml:"unprotect"`
 	// AfterMergeCheck runs after the watcher merges, e.g. "aw run -- go test ./..."; a failure
 	// reverts the merge (D175). AfterAccept runs after a task is accepted, e.g. "make install".
 	AfterMergeCheck string `toml:"after_merge_check"`
@@ -305,12 +321,22 @@ func (c *Config) Reviewer() (string, bool) {
 
 // AutoOn reports whether the project runs in auto mode: the orchestrator approves plans or the
 // watcher merges by rules (D177).
-func (c *Config) AutoOn() bool { return c.Auto.Approve == "orchestrator" || c.Auto.Merge == "rules" }
+func (c *Config) AutoOn() bool {
+	return c.Auto.Approve != "" && c.Auto.Approve != "human" || c.Auto.Merge == "rules"
+}
 
 // AutoProblem is why the project can't run in auto mode as configured, or "" (D173): merging by
 // rules needs a real reviewer, a local agent whose persona may review. A remote placeholder
 // (such as agent-watch's) doesn't count until review Loops exist.
 func (c *Config) AutoProblem() string {
+	if c.Auto.Dark { // D262: nobody looks, so something must
+		if !slices.ContainsFunc(c.Agents, func(a Agent) bool { return a.Remote() && a.Persona != nil && a.Persona.Name == "builder" }) {
+			return "[auto] dark = true runs coxswain Loops, and there is no remote builder: add an [[agent]] with persona = \"builder\" and runtime = \"coxswain\""
+		}
+		if c.Auto.Merge == "rules" && c.Auto.BeforeMergeCheck == "" && c.Auto.AfterMergeCheck == "" {
+			return "[auto] dark = true merges with nobody watching, and nothing checks a merge: set before_merge_check, e.g. \"go test ./...\", or merge = \"human\""
+		}
+	}
 	if c.Auto.Merge != "rules" {
 		return ""
 	}
@@ -453,12 +479,32 @@ func Parse(data []byte, personas map[string]*persona.Persona) (*Config, error) {
 			x.FoldMail = &t
 		}
 	}
+	if f.Auto.Dark { // D262: what is set wins
+		for _, s := range []*string{&f.Auto.Assign, &f.Auto.Approve, &f.Auto.Merge, &f.Auto.Push} {
+			if *s == "" {
+				*s = "rules"
+			}
+		}
+	}
+	switch f.Auto.Push { // D262
+	case "":
+		f.Auto.Push = "human"
+	case "human", "rules":
+	default:
+		return nil, fmt.Errorf("auto: push must be human or rules, got %q", f.Auto.Push)
+	}
+	if f.Auto.MaxBlocked < 0 {
+		return nil, fmt.Errorf("auto: max_blocked must not be negative")
+	}
+	if f.Auto.MaxBlocked == 0 {
+		f.Auto.MaxBlocked = 3
+	}
 	switch f.Auto.Approve { // D170
 	case "":
 		f.Auto.Approve = "human"
-	case "human", "orchestrator":
+	case "human", "orchestrator", "rules":
 	default:
-		return nil, fmt.Errorf("auto: approve must be human or orchestrator, got %q", f.Auto.Approve)
+		return nil, fmt.Errorf("auto: approve must be human, orchestrator or rules, got %q", f.Auto.Approve)
 	}
 	switch f.Auto.Merge { // D173
 	case "":
@@ -466,6 +512,13 @@ func Parse(data []byte, personas map[string]*persona.Persona) (*Config, error) {
 	case "human", "rules":
 	default:
 		return nil, fmt.Errorf("auto: merge must be human or rules, got %q", f.Auto.Merge)
+	}
+	switch f.Auto.Assign { // D261
+	case "":
+		f.Auto.Assign = "human"
+	case "human", "rules":
+	default:
+		return nil, fmt.Errorf("auto: assign must be human or rules, got %q", f.Auto.Assign)
 	}
 	if f.Auto.MaxPlanBytes < 0 {
 		return nil, fmt.Errorf("auto: max_plan_bytes must not be negative")
@@ -476,7 +529,18 @@ func Parse(data []byte, personas map[string]*persona.Persona) (*Config, error) {
 	if f.Auto.ApproveWait.D == 0 {
 		f.Auto.ApproveWait.D = 30 * time.Minute
 	}
-	f.Auto.Protect = append(slices.Clone(DefaultProtect), f.Auto.Protect...)
+	protect := slices.Clone(DefaultProtect)
+	for _, u := range f.Auto.Unprotect { // D262
+		if u == ".aw/**" {
+			return nil, fmt.Errorf("auto: unprotect can't have .aw/**: a Loop could change the rules it runs under")
+		}
+		i := slices.Index(protect, u)
+		if i < 0 {
+			return nil, fmt.Errorf("auto: unprotect %q is not one of the paths aw protects by itself (%s)", u, strings.Join(DefaultProtect, ", "))
+		}
+		protect = slices.Delete(protect, i, i+1)
+	}
+	f.Auto.Protect = append(protect, f.Auto.Protect...)
 	if f.UI.RefreshMS == 0 {
 		f.UI.RefreshMS = 1000
 	}

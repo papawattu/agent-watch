@@ -31,7 +31,7 @@ func taskGuard(b *task.Board) func(*mail.Message, func() error) error {
 func taskCmd(d Deps) *cobra.Command {
 	c := &cobra.Command{Use: "task", Short: "Create, assign and track tasks"}
 	c.AddCommand(taskNewCmd(d), taskReportCmd(d), taskListCmd(d), taskMineCmd(d), taskShowCmd(d),
-		taskAssignCmd(d), taskStartCmd(d), taskBlockCmd(d), taskUnblockCmd(d), taskCloseCmd(d), taskAmendCmd(d), taskWaitCmd(d), taskNoteCmd(d), taskAcceptCmd(d))
+		taskAssignCmd(d), taskStartCmd(d), taskBlockCmd(d), taskUnblockCmd(d), taskCloseCmd(d), taskAmendCmd(d), taskWaitCmd(d), taskNoteCmd(d), taskAcceptCmd(d), taskNextCmd(d))
 	return c
 }
 
@@ -81,6 +81,7 @@ func managed(d Deps, use, short string, run func(p *project, me string, args []s
 
 func taskNewCmd(d Deps) *cobra.Command {
 	var title, msg, spec, priority string
+	var after []string
 	c := &cobra.Command{
 		Use: "new", Short: "Create a task (task.manage)", Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -91,7 +92,7 @@ func taskNewCmd(d Deps) *cobra.Command {
 			if err := require(p, me, "task.manage"); err != nil {
 				return err
 			}
-			t, err := p.Tasks.New(me, task.Task{Title: title, Spec: spec, Priority: priority, Body: msg})
+			t, err := p.Tasks.New(me, task.Task{Title: title, Spec: spec, Priority: priority, After: after, Body: msg})
 			if err != nil {
 				return err
 			}
@@ -103,6 +104,7 @@ func taskNewCmd(d Deps) *cobra.Command {
 	c.Flags().StringVarP(&msg, "message", "m", "", "description and acceptance criteria")
 	c.Flags().StringVar(&spec, "spec", "", "path to the spec")
 	c.Flags().StringVar(&priority, "priority", "", "urgent, normal (the default) or low")
+	c.Flags().StringSliceVar(&after, "after", nil, "tasks that must be merged before aw assigns this one by itself, e.g. T-1,T-2")
 	return c
 }
 
@@ -263,15 +265,34 @@ func taskUnblockCmd(d Deps) *cobra.Command {
 // taskAmendCmd appends to an open task's description and tells its owner (D145).
 func taskAmendCmd(d Deps) *cobra.Command {
 	var text, priority string
-	c := managed(d, "amend <id>", "Add to an open task's description or change its priority, and tell its owner (task.manage)",
+	var after []string
+	c := managed(d, "amend <id>", "Add to an open task's description, or change its priority or what it comes after (task.manage)",
 		func(p *project, me string, args []string) (string, error) {
 			var pri string
+			if len(after) > 0 { // D261
+				ids := after
+				if len(ids) == 1 && ids[0] == "none" {
+					ids = nil
+				}
+				t, err := p.Tasks.SetAfter(me, args[0], ids)
+				if err != nil {
+					return "", err
+				}
+				pri = t.ID + " comes after nothing"
+				if len(t.After) > 0 {
+					pri = t.ID + " comes after " + strings.Join(t.After, ", ")
+				}
+				if text == "" && priority == "" {
+					return pri, nil
+				}
+				pri += "; "
+			}
 			if priority != "" {
 				t, err := p.Tasks.SetPriority(me, args[0], priority)
 				if err != nil {
 					return "", err
 				}
-				pri = t.ID + " is now " + priority
+				pri += t.ID + " is now " + priority
 				if text == "" { // a priority change alone tells no one: it orders the queue
 					return pri, nil
 				}
@@ -285,6 +306,7 @@ func taskAmendCmd(d Deps) *cobra.Command {
 		})
 	c.Flags().StringVarP(&text, "message", "m", "", "the text to add")
 	c.Flags().StringVar(&priority, "priority", "", "set the priority: urgent, normal or low")
+	c.Flags().StringSliceVar(&after, "after", nil, "set the tasks that must be merged before aw assigns this one by itself, e.g. T-1,T-2; none clears them")
 	return c
 }
 
@@ -576,6 +598,9 @@ func showTask(w io.Writer, p *project, t *task.Task) {
 	}
 	if wf := t.Waiting(); wf != "" { // D171
 		fmt.Fprintf(w, "Waiting for: %s\n", wf)
+	}
+	if len(t.After) > 0 { // D261
+		fmt.Fprintf(w, "After: %s\n", strings.Join(t.After, ", "))
 	}
 	if t.Spec != "" {
 		fmt.Fprintf(w, "Spec: %s\n", t.Spec)

@@ -4710,3 +4710,19 @@ The gap: when a remote task's Loop fails, D118 blocks the task. When the human u
 - **Looked at** as pictures only: `:agents`, `:tasks`, the harness dialog and the command list in light, drawn by a browser on white in truecolor and in 16 colours with xterm's shades. Not in a real light terminal. The first picture in 16 colours showed yellow and cyan nobody could read, which the test had passed: it reckoned with termenv's darker shades. It uses xterm's now, and the colours were changed for it.
 - **Tests:** TestThemeOrder, TestLightColours (contrast, meter levels and states apart in truecolor, 256 and 16), TestLightOnScreen (every colour drawn on ten screens at three widths in all four profiles, and dark's text), TestDefaultThemeIsDark, more in TestThemes and TestSkinRefuses (ui); more in TestUISettings (config); TestTUITheme (cli).
 - **Mutants caught:** 12, among them `extends` ignored, any name accepted, the built-in theme itself changed, a colour too pale, two states alike, brown for waiting, and the setting not passed on.
+
+## Cycle 163: the watcher hands out ready tasks (D261)
+
+- **Why.** Nothing gave a new task to a builder but a person or an LLM orchestrator. A project of Loops only has no orchestrator, so its human had to assign each task after each merge.
+- **D261.** `[auto] assign = "rules"`: see docs/specs/auto-loops.md, A2a. Tasks have an `after` list (`aw task new|amend --after`), and `aw task next` shows what is ready and why the rest is held. The rules are in `internal/assign`, which changes nothing; the watcher and the command share them.
+- **In the pass,** it comes before the managers hear of free builders (D235), so an orchestrator isn't asked to assign the same task. Each task is checked again under the board's lock: one that somebody took meanwhile is left alone.
+- **Limits.** A stopped local builder gets a task too, and finds it when it starts. Two tasks that touch the same files can go to two builders at once: say so with `--after`. A blocked task frees its builder, so with many independent tasks a fault that blocks them all goes through the board. `--after` isn't in the TUI.
+- **Tests:** TestHeld, TestWaitingIsHeld, TestRoomAndOrder (assign); TestAfter (task); TestAutoAssign (config); TestAssignReady, TestAssignReport, TestTaskNext (cli); TestAssignBeforeFree (watch).
+
+## Cycle 164: dark mode (D262)
+
+- **Why.** After D261 a project of Loops only still stopped at each plan, as only a person or a local orchestrator could approve one, and at the push.
+- **D262.** `[auto] dark`, `approve = "rules"`, `push = "rules"`, `max_blocked` and `unprotect`: see docs/specs/auto-loops.md, A2b. Merging is D174's, unchanged.
+- **Approving** is also done on the watcher's first look and without `approval` among the alerts; a plan that waited while the watcher was down would otherwise wait for ever.
+- **Limits.** The rules read a plan's words, not its sense: the reviewer and the merge check judge the work. The push takes along whatever commits a person left on the integration branch. The reviewer and the builder can be the same model.
+- **Tests:** TestDarkFactory (three tasks through a fake coxswain, one sent back once, one stopped), TestWatcherApprovesByRules, TestRulesWaitForBudget, TestPushByRules (cli); TestApproveByRules, TestPushFailureMail (watch); TestDark (config); TestMaxBlocked (assign).

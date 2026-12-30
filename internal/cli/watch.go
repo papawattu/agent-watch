@@ -2,6 +2,7 @@ package cli
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -15,6 +16,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"agent-watch/internal/agent"
+	"agent-watch/internal/auto"
 	"agent-watch/internal/capacity"
 	"agent-watch/internal/cleanup"
 	"agent-watch/internal/config"
@@ -105,6 +107,12 @@ func (p *project) watcher(d Deps) *watch.Watcher {
 	if len(p.Config.Schedule.Jobs) > 0 || w.Summary || p.cleanupOn() || p.healthOn() || p.groomOn() || p.lessonsOn() || p.reviewOn() { // D192; D200-D203, D219: built-in jobs
 		w.Schedule = p.jobs(d)
 	}
+	if p.Config.Auto.Push == "rules" { // D262
+		w.Push = p.pusher(d.Now)
+	}
+	if p.Config.Auto.Assign == "rules" { // D261
+		w.Assign = p.assignReady
+	}
 	if line := p.Config.Auto.AfterAccept; line != "" { // D176
 		w.AfterAccept = func() (string, error) { return p.runHook(p.Root, line) }
 	}
@@ -112,6 +120,22 @@ func (p *project) watcher(d Deps) *watch.Watcher {
 		w.Loops, w.LoopAlerts, w.LoopPoll = cx.List, p.Config.Coxswain.Alert, p.Config.Coxswain.Poll.D
 		w.Approve, w.ApproveWait = p.Config.Auto.Approve, p.Config.Auto.ApproveWait.D // D170
 		w.CheckPlan = func(l coxswain.Loop) (string, string, error) { return p.checkPlan(cx, l) }
+		if w.Approve == "rules" { // D262
+			w.CheckPlan = func(l coxswain.Loop) (string, string, error) {
+				if why := p.notOurs(l); why != "" {
+					return why, "", nil
+				}
+				stop, note, err := p.checkPlan(cx, l)
+				if err == nil && strings.HasPrefix(stop, auto.Spent) { // no matter for a person: it waits for the next day
+					return "", "", errors.New(stop)
+				}
+				return stop, note, err
+			}
+			w.ApproveLoop = func(l coxswain.Loop) error {
+				_, err := cx.Cox(l.Namespace, "approve", l.Name)
+				return err
+			}
+		}
 		if p.Cluster.Loops.Endpoint != "" { // D161: every project's Loops count on the model
 			every := *cx
 			every.Selector = ""
@@ -160,6 +184,25 @@ func watcherCommand(d Deps) string {
 func printReport(w io.Writer, r watch.Report) {
 	for _, e := range r.LoopEvents {
 		fmt.Fprintf(w, "mailed human: %s\n", e)
+	}
+	for _, x := range r.Assigned { // D261
+		id, name, _ := strings.Cut(x, " ")
+		fmt.Fprintf(w, "assigned %s to %s\n", id, name)
+	}
+	if r.AssignErr != "" {
+		fmt.Fprintf(w, "couldn't assign ready tasks: %s\n", r.AssignErr)
+	}
+	for _, x := range r.PlansApproved { // D262
+		fmt.Fprintf(w, "approved the plan of %s by rules\n", x)
+	}
+	if r.ApproveErr != "" {
+		fmt.Fprintf(w, "couldn't decide on a plan: %s\n", r.ApproveErr)
+	}
+	if r.PushedBranch != "" {
+		fmt.Fprintf(w, "%s\n", r.PushedBranch)
+	}
+	if r.PushFailed != "" {
+		fmt.Fprintf(w, "couldn't push: %s\n", r.PushFailed)
 	}
 	for _, x := range r.Dispatched {
 		id, loop, _ := strings.Cut(x, " ")
@@ -337,19 +380,8 @@ func (p *project) refillMin() int {
 		return *r
 	}
 	n := 0
-	for _, a := range p.Config.Agents {
-		if a.Persona == nil || a.Persona.Name != "builder" {
-			continue
-		}
-		if a.Remote() {
-			loops := 1
-			if x := p.Config.Coxswain; x != nil {
-				loops = max(x.MaxLoops, 1)
-			}
-			n += loops
-		} else {
-			n++
-		}
+	for _, b := range p.builders() {
+		n += b.Room
 	}
 	return n
 }
