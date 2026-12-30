@@ -224,8 +224,8 @@ time in this state.
 - **Who** has the next move, as the watcher's `movers` has it: the owner, the reviewer, or the agents with
   `merge`, `qa`, `accept` or `task.manage`, and the human where no agent of the team has it. A task that
   waits says for what, cut to fit: `after T-24 approved`, or `human`.
-- **Order.** What is stuck and what is the human's to move first, then active, then waiting; in each the
-  longest in its state first.
+- **Order.** What is stuck and what is the human's to move first, then the rest; in each by task number
+  (D265, before that by state and by time in it). Where aw assigns or merges by its rules, the move is `aw`'s.
 - **Not listed:** tasks in QA, which the totals count, and finished ones (accepted, closed, rejected).
 - **The totals** are always there with the list, and count every open task. `+3 more` after them is how many
   don't fit.

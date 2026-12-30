@@ -281,7 +281,8 @@ func (b *tuiBackend) Load() (ui.Snapshot, error) {
 	team := *p.Manager             // with tmux asked once per Load, not two or three times per agent (T-44)
 	sessions := listSessions(p.Tmux)
 	team.Tmux = sessions
-	s := ui.Snapshot{Project: p.Config.Settings.Project, WatcherUp: sessions.HasSession(tmux.WatcherSession), ConfigErr: b.cfgErr}
+	s := ui.Snapshot{Project: p.Config.Settings.Project, WatcherUp: sessions.HasSession(tmux.WatcherSession), ConfigErr: b.cfgErr,
+		AwAssigns: p.Config.Auto.Assign == "rules", AwMerges: p.Config.Auto.Merge == "rules"}
 	if s.Project == "" {
 		s.Project = filepath.Base(p.Root)
 	}

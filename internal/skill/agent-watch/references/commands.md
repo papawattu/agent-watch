@@ -12,7 +12,7 @@ One line each. `aw <command> --help` has the flags and the detail; most lists ta
 - `aw restart [agent...]`: stop and start agents; the watcher is left alone. A persona edit takes effect here. **Human.**
 - `aw harness <agent> [<runtime> [model]]`: show an agent's runtime and model, or switch it (claude-code, pi, shell, coxswain). `--handoff` waits for its notes first, `--clear` undoes the switch, `--save` writes it to aw.toml. An agent on coxswain can't come back while one of its tasks is in progress. **Human** for a switch.
 - `aw tui`: the full-screen view of all of this.
-- `aw init`: create `.aw/` in a project.
+- `aw init`: create `.aw/` in a project. `--dark`: a team that runs with nobody watching, as coxswain Loops, or with `--local` as agents on this machine.
 
 ## Mail
 - `aw mail inbox [--unread]`, `aw mail read <id|latest>`, `aw mail thread <id>`.

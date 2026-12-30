@@ -4732,3 +4732,18 @@ The gap: when a remote task's Loop fails, D118 blocks the task. When the human u
 - **Why.** `make test` before v0.3.0 found a data race: the watcher's pass writes each agent's runtime into the config (`ApplyOverrides`, D137) while a built-in job (health, groom, lessons, review, cleanup) reads it. It is older than dark mode; TestDarkFactory is the first test to run both at once.
 - **D263.** Each run of a built-in job loads the project afresh, so it shares no memory with the pass. It sees aw.toml as it is then, not as it was when the watcher started.
 - **Red:** TestDarkFactory with `-race`. The runs before the merge were without it.
+
+## Cycle 166: aw init --dark [--local] (D264)
+
+- **Why.** The human wants a dark factory from one command, on the cluster or on this machine.
+- **D264.** See docs/specs/auto-loops.md, A2b. `aw init` finds the repo, the branch, kubectl's context and the test command, and refuses with what is missing instead of writing a team that `aw up` refuses.
+- **Local builders** were refused by dark mode. An agent merges their work, and only its persona told it to run the tests, so `aw merge` runs `before_merge_check` itself in dark mode.
+- **Limits.** Nothing makes tasks of a plan's slices: `aw plan task` does, one at a time.
+- **Tests:** TestInitDark, TestInitDarkLocal, TestInitDarkRefuses, TestDarkLocalMergeIsChecked (cli); more in TestDark (config).
+
+## Cycle 167: the task list in task order (D265, issue 32)
+
+- **Why.** On :agents a team of Loops only had every new task above the one being built: with nobody to assign, a new task counted as the human's to move. The rest changed places as tasks moved.
+- **D265.** Stuck and the human's first, then all others, each by number. A new task is aw's to move with `assign = "rules"`, and an approved one with `merge = "rules"` when nobody on the team merges.
+- **Limits.** An approved task that the merge rules refused also says aw; the decisions have it.
+- **Tests:** TestTaskListInOrder, TestTaskListOrder.

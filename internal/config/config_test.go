@@ -612,7 +612,9 @@ func TestDark(t *testing.T) {
 	for want, cfg := range map[string]string{
 		"nothing checks a merge": loops + review + "[auto]\ndark = true\n",
 		"no reviewer":            loops + "[auto]\ndark = true\n" + check,
-		"no remote builder":      "[team]\nbuilder = 1\nreviewer = 1\n[auto]\ndark = true\n" + check,
+		"needs a builder":        "[team]\nreviewer = 1\ndevops = 1\n[auto]\ndark = true\n" + check,
+		"nobody to merge":        "[team]\nbuilder = 1\nreviewer = 1\n[auto]\ndark = true\n" + check, // D264: local
+		"a merge of its work":    "[team]\nbuilder = 1\nreviewer = 1\ndevops = 1\n[auto]\ndark = true\nafter_merge_check = \"true\"\n",
 	} {
 		if p := parse(t, cfg).AutoProblem(); !strings.Contains(p, want) {
 			t.Errorf("want %q, got %q", want, p)

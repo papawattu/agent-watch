@@ -14,13 +14,13 @@
 │                                                                                                  │
 └──────────────────────────────────────────────────────────────────────────────────────────────────┘
  Tasks
- ● T-8  Title of T-8  to merge   human                  5h
  ✗ T-5  Title of T-5  blocked    orchestrator           2h
+ ● T-8  Title of T-8  to merge   human                  5h
  ○ T-9  Title of T-9  waiting    human                  1h
- ● T-4  Title of T-4  in review  reviewer               3h
  ● T-3  Title of T-3  building   cox-builder-1         14m
- ○ T-7  Title of T-7  new        orchestrator          20m
+ ● T-4  Title of T-4  in review  reviewer               3h
  ○ T-6  Title of T-6  waiting    after T-3 approved,…   9m
+ ○ T-7  Title of T-7  new        orchestrator          20m
 
  ● 3 active   ✗ 1 stuck   ○ 3 waiting   ◆ 2 in QA
  <agents>                                                      Tokens: 20.50M today · - · 2.00M/min 

@@ -50,15 +50,17 @@ type OlderMail struct{ N, Unread int }
 
 // Snapshot is everything the views show: Load's fields, and Turns when they have been read.
 type Snapshot struct {
-	Project   string
-	Agents    []AgentRow
-	Tasks     []*task.Task
-	Mail      []MailRow            // the newest of each mailbox
-	MailOlder map[string]OlderMail // the rest, by mailbox; a mailbox listed whole isn't in it
-	WatcherUp bool
-	Plans     []*plan.Plan // plan and backlog documents (D64)
-	Turns     []usage.Turn // model turns of the sessions aw started (D70); from Backend.Turns, not Load
-	BurnAlert int          // tokens per minute per agent; above it a row shows burning (D78); 0 = off
+	Project string
+	Agents  []AgentRow
+	Tasks   []*task.Task // by number
+	// AwAssigns and AwMerges: the watcher makes these moves by aw's rules ([auto] assign, merge; D265).
+	AwAssigns, AwMerges bool
+	Mail                []MailRow            // the newest of each mailbox
+	MailOlder           map[string]OlderMail // the rest, by mailbox; a mailbox listed whole isn't in it
+	WatcherUp           bool
+	Plans               []*plan.Plan // plan and backlog documents (D64)
+	Turns               []usage.Turn // model turns of the sessions aw started (D70); from Backend.Turns, not Load
+	BurnAlert           int          // tokens per minute per agent; above it a row shows burning (D78); 0 = off
 	// ContextHandoff is the % of its context at which the watcher asks an agent for a hand-off; 0 = off (D224).
 	ContextHandoff int
 	Personas       []PersonaRow // every persona the project knows (D79)
